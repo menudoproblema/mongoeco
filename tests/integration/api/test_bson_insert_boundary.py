@@ -11,7 +11,7 @@ from bson import BSON, Binary
 from bson.errors import InvalidDocument
 
 from mongoeco import AsyncMongoClient, MongoClient
-from mongoeco.api._async import _collection_insert, collection as collection_module
+from mongoeco.api import bson_input
 from mongoeco.engines import MemoryEngine, SQLiteEngine
 from mongoeco.errors import BulkWriteError, WriteError
 from mongoeco.types import CodecOptions
@@ -102,18 +102,16 @@ def test_single_and_many_encode_once_without_input_decoders():
         codec_options=CodecOptions(type_registry={int: callbacks.append}),
     ) as client:
         collection = client.test.records
-        for owner, invoke in (
-            (collection_module, lambda: collection.insert_one({"_id": 0})),
-            (
-                _collection_insert,
-                lambda: collection.insert_many([{"_id": 1}, {"_id": 2}]),
-            ),
-        ):
-            with patch.object(
-                owner, "encode_bson_request", wraps=owner.encode_bson_request
-            ) as encoder:
-                invoke()
+        with patch.object(
+            bson_input, "_encode_bson_document", wraps=bson_input._encode_bson_document
+        ) as encoder:
+            collection.insert_one({"_id": 0})
             assert encoder.call_count == 1
+            encoder.reset_mock()
+            collection.insert_many([{"_id": 1}, {"_id": 2}])
+            header, first, second = [call.args[0] for call in encoder.call_args_list]
+            assert header["insert"] == collection.name
+            assert [first, second] == [{"_id": 1}, {"_id": 2}]
         assert callbacks == []
 
 

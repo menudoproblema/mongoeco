@@ -9,8 +9,8 @@ from mongoeco.core.bson_size import (
     MAX_DOCUMENT_BYTES,
     MAX_INTERNAL_DOCUMENT_BYTES,
     bson_document_size,
+    oversized_bson_message,
 )
-from mongoeco.core.error_documents import render_bson_diagnostic
 from mongoeco.core.codec import DocumentCodec
 from mongoeco.core.collation import CollationSpec, normalize_collation
 from mongoeco.core.compiled_query import CompiledQuery
@@ -184,12 +184,7 @@ def validate_updated_size(
     if size <= MAX_DOCUMENT_BYTES:
         return
     if size > MAX_INTERNAL_DOCUMENT_BYTES and dialect.key != "9.0":
-        key, value = next(iter(document.items()))
-        message = (
-            f"BSONObj size: {size} (0x{size:X}) is invalid. Size must be "
-            f"between 0 and {MAX_INTERNAL_DOCUMENT_BYTES}(16MB) First element: "
-            f"{key}: {render_bson_diagnostic(value)}"
-        )
+        message = oversized_bson_message(size, document)
         code = BSON_OBJECT_TOO_LARGE
     elif upsert:
         message = f"Document to upsert is larger than {MAX_DOCUMENT_BYTES}"

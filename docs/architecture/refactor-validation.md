@@ -11,6 +11,13 @@ el primer documento. Las actualizaciones que hacían crecer el documento se
 probaron también con operandos pequeños, para que la petición cupiera en el
 mensaje y el servidor llegara a comprobar la imagen resultante.
 
+La repetición contra Memory y SQLite con PyMongo 4.20.2 cubrió 144 casos
+(ocho rutas, tres tamaños, tres dialectos y dos motores). Coincidieron con el
+servidor correspondiente la clase de resultado o excepción, el código
+comprobado y el conteo final. En el caso de la secuencia sobredimensionada, el
+proxy devuelve un error de comando también en el dialecto 9.0. El SDK mantiene
+la conexión utilizable.
+
 En replica sets temporales de un miembro de esas mismas versiones se probaron
 seis vías de duplicado de un índice único. Inserción individual, comando
 `insert`, lote ordenado, lote no ordenado, actualización y `findAndModify`
@@ -31,12 +38,12 @@ persistido fuera del intervalo cronometrado.
 
 | Motor y entrada | 200 documentos | 400 | 800 |
 |---|---:|---:|---:|
-| Memory, colección | 11,7 → 11,8 | 23,5 → 23,8 | 49,8 → 50,2 |
-| Memory, comando | 75,0 → 11,6 | 256,2 → 23,5 | 911,9 → 49,3 |
-| Memory, wire | 77,9 → 11,2 | 250,6 → 23,1 | 895,7 → 47,1 |
-| SQLite, colección | 24,3 → 24,8 | 48,2 → 49,3 | 94,1 → 101,3 |
-| SQLite, comando | 213,0 → 25,3 | 656,2 → 51,5 | 2.353,9 → 101,1 |
-| SQLite, wire | 212,7 → 26,2 | 664,0 → 49,6 | 2.328,0 → 99,1 |
+| Memory, colección | 11,7 → 12,9 | 23,5 → 25,3 | 49,8 → 54,4 |
+| Memory, comando | 75,0 → 12,7 | 256,2 → 26,0 | 911,9 → 52,4 |
+| Memory, wire | 77,9 → 12,3 | 250,6 → 25,2 | 895,7 → 50,9 |
+| SQLite, colección | 24,3 → 26,8 | 48,2 → 52,6 | 94,1 → 104,9 |
+| SQLite, comando | 213,0 → 26,3 | 656,2 → 52,0 | 2353,9 → 102,8 |
+| SQLite, wire | 212,7 → 26,6 | 664,0 → 51,2 | 2328,0 → 99,8 |
 
 En todas las repeticiones, el comando y wire pasaron de 200, 400 u 800
 admisiones físicas a una. La colección ya hacía una por lote. El contador de

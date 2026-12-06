@@ -24,7 +24,10 @@ from mongoeco.api._async._collection_bulk import (
     PreparedBulkWriteRequest as _PreparedBulkWriteRequest,  # noqa: F401
     execute_bulk_write,
 )
-from mongoeco.api._async._collection_insert import execute_insert_many
+from mongoeco.api._async._collection_insert import (
+    execute_insert_many,
+    insert_acknowledged,
+)
 from mongoeco.api._async._collection_runtime import (
     CollectionRuntimeCoordinator,
 )
@@ -850,24 +853,38 @@ class AsyncCollection:
     ) -> InsertOneResult[DocumentId]:
         self._ensure_session_active(session)
         original = self._prepare_insert_document(document)
-        request = {}
+        acknowledged = insert_acknowledged(self, session)
+        request = {"insert": self.name, "ordered": True}
         if comment is not None:
             request["comment"] = comment
-        request["document"] = original
-        encoded = encode_bson_request(request, codec_options=self._codec_options)
+        if bypass_document_validation:
+            request["bypassDocumentValidation"] = bypass_document_validation
+        if not acknowledged:
+            request["writeConcern"] = self.write_concern.document
+        request["documents"] = [original]
+        encoded = encode_bson_request(
+            request,
+            codec_options=self._codec_options,
+            command_database=self._db_name,
+            acknowledged=acknowledged,
+        )
         try:
             await self._insert_one(
-                encoded["document"],
+                encoded["documents"][0],
                 bypass_document_validation=bypass_document_validation,
                 session=session,
                 comment=encoded.get("comment"),
                 _execution_context=_execution_context,
             )
         except WriteError as error:
-            raise materialize_write_error(
-                error, codec_options=self._codec_options
-            ) from error
-        return InsertOneResult(inserted_id=DocumentCodec.to_pymongo(original["_id"]))
+            if acknowledged:
+                raise materialize_write_error(
+                    error, codec_options=self._codec_options
+                ) from error
+        return InsertOneResult(
+            inserted_id=DocumentCodec.to_pymongo(original["_id"]),
+            acknowledged=acknowledged,
+        )
 
     async def _insert_one(
         self,

@@ -14,7 +14,12 @@ from mongoeco.api._async._write_failures import record_write_failure
 from mongoeco.api._command_bson import command_boolean
 from mongoeco.api.admin_parsing import normalize_command_ordered
 from mongoeco.api.argument_validation import replacement_document, update_document
-from mongoeco.api.bson_input import iter_bson_write_frames
+from mongoeco.api.bson_input import (
+    MAX_WRITE_BATCH_COUNT as _CLASSIC_BULK_BATCH_LIMIT,
+    MAX_WRITE_MESSAGE_BYTES as _CLASSIC_BULK_MESSAGE_LIMIT,
+    SESSION_ID_ELEMENT_BYTES as _CLASSIC_BULK_SESSION_BYTES,
+    iter_bson_write_frames,
+)
 
 
 try:
@@ -299,6 +304,7 @@ def _encoded_bulk_batches(  # noqa: PLR0913 - one command header owns its frame 
             operations(),
             codec_options=collection._codec_options,
             sequence_name=sequence,
+            dialect=collection._mongodb_dialect.key,
             max_message_size=_CLASSIC_BULK_MESSAGE_LIMIT - _CLASSIC_BULK_SESSION_BYTES,
         ):
             frame = batch[offset : offset + len(specs)]
@@ -358,12 +364,6 @@ def _admit_bulk_batch(collection, batch, encoded):
                 )
         item.request = replace(request, **fields)
     return encoded.get("comment"), encoded.get("let"), bypass, frame_ordered
-
-
-_CLASSIC_BULK_BATCH_LIMIT = 100_000
-_CLASSIC_BULK_MESSAGE_LIMIT = 48_000_000
-# A UUID lsid subdocument in every native command: implicit or explicit session.
-_CLASSIC_BULK_SESSION_BYTES = 36
 
 
 def _bulk_family(request: WriteModel) -> str:

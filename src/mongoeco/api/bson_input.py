@@ -7,7 +7,11 @@ from uuid import UUID
 from mongoeco.core import codec
 from mongoeco.core.bson_raw import decode_bson_document
 from mongoeco.core.bson_scalars import INT64_MAX, INT64_MIN
-from mongoeco.core.bson_size import bson_document_size
+from mongoeco.core.bson_size import (
+    BSON_OBJECT_TOO_LARGE, MAX_DOCUMENT_BYTES, MAX_INTERNAL_DOCUMENT_BYTES,
+    bson_document_size, bson_element_size, oversized_sequence_message,
+)
+from mongoeco.core.server_errors import ErrorScope, server_error
 from mongoeco.core.bson_values import regex_parts
 from mongoeco.core.codec import DocumentCodec
 from mongoeco.types import (
@@ -164,51 +168,136 @@ def _encode_bson_document(document, *, codec_options: CodecOptions):
     return decode_bson_document(raw), len(raw)
 
 
-def encode_bson_request(document, *, codec_options: CodecOptions):
-    """Admit and normalize one client request at its actual encoding boundary."""
-    return _encode_bson_document(document, codec_options=codec_options)[0]
+MAX_WRITE_BATCH_COUNT = 100_000
+MAX_WRITE_MESSAGE_BYTES = 48_000_000
+SESSION_ID_ELEMENT_BYTES = 36
+# PyMongo reserves two bytes less than the server's 16 KiB internal allowance.
+_COMMAND_LIMIT = MAX_INTERNAL_DOCUMENT_BYTES - 2
+_WRITE_SEQUENCES = {"insert": "documents", "update": "updates", "delete": "deletes"}
 
 
-def iter_bson_write_frames(
-    command, operations, *, codec_options, sequence_name, max_message_size
+def encode_bson_request(
+    document, *, codec_options: CodecOptions, command_database=None, acknowledged=True
 ):
-    """Encode a BSON sequence once, retaining one lookahead across frames.
+    """Admit and normalize one client request at its actual encoding boundary."""
+    encoded, length = _encode_bson_document(document, codec_options=codec_options)
+    if command_database is not None:
+        _check_write_command_size(encoded, length, command_database, acknowledged)
+    return encoded
 
-    As in OP_MSG, encoding an invalid lookahead fails the still-unsent frame.
-    Only a valid document proving byte overflow permits publishing its prefix.
-    """
-    header, header_size = _encode_bson_document(command, codec_options=codec_options)
-    header_size = header_size or bson_document_size(header)
-    # Message header, flags, section-0 tag, section-1 tag/size/cstring.
-    overhead = 16 + 4 + 1 + 1 + 4 + len(sequence_name.encode("utf-8")) + 1
-    size = overhead + header_size
-    current = []
-    for operation in operations:
-        encoded, length = _encode_bson_document(operation, codec_options=codec_options)
-        length = length or bson_document_size(encoded)
-        if current and size + length > max_message_size:
-            yield header, current
-            header, header_size = _encode_bson_document(
-                command, codec_options=codec_options
+
+def _check_write_command_size(command, length, database, acknowledged):
+    name = next(iter(command), "")
+    sequence = _WRITE_SEQUENCES.get(name)
+    if sequence is None and name.lower() != "findandmodify":
+        return
+    size = length or bson_document_size(command)
+    size += bson_element_size("$db", database)
+    if "$db" in command:
+        size -= bson_element_size("$db", command["$db"])
+    if acknowledged and "lsid" not in command:
+        size += SESSION_ID_ELEMENT_BYTES
+    if size <= (_COMMAND_LIMIT if acknowledged else MAX_DOCUMENT_BYTES):
+        return
+    entries = command.get(sequence)
+    if isinstance(entries, list):
+        # OP_MSG replaces the embedded BSON array with a document sequence.
+        size -= 2 + sum(2 + len(str(i)) for i in range(len(entries)))
+        if not acknowledged and any(
+            bson_document_size(doc) > MAX_DOCUMENT_BYTES for doc in entries
+        ):
+            raise _document_too_large(sequence, size)
+    if size > _COMMAND_LIMIT:
+        if name == "insert":
+            message = (
+                f"BSON document too large ({size} bytes) - the connected server "
+                f"supports BSON document sizes up to {_COMMAND_LIMIT} bytes."
             )
-            header_size = header_size or bson_document_size(header)
-            current = []
-            size = overhead + header_size
-        if size + length > max_message_size:
-            if sequence_name == "documents":
-                message = (
-                    f"BSON document too large ({length} bytes)"
-                    " - the connected server supports"
-                    f" BSON document sizes up to {16 * 1024 * 1024} bytes."
+        else:
+            message = f"{name} command document too large"
+        raise DocumentTooLarge(message)
+
+
+def _document_too_large(sequence_name, size):
+    if sequence_name == "documents":
+        message = (
+            f"BSON document too large ({size} bytes) - the connected server "
+            f"supports BSON document sizes up to {MAX_DOCUMENT_BYTES} bytes."
+        )
+    else:
+        operation = "update" if sequence_name == "updates" else "delete"
+        message = f"{operation} command document too large"
+    return DocumentTooLarge(message)
+
+
+def iter_bson_write_frames(  # noqa: PLR0913 - physical frame and negotiated limits
+    command,
+    operations,
+    *,
+    codec_options,
+    sequence_name,
+    max_message_size,
+    max_count=MAX_WRITE_BATCH_COUNT,
+    acknowledged=True,
+    dialect="7.0",
+):
+    """Admit a whole physical frame before publishing any of its documents."""
+    # For ordered w=0, PyMongo observes each frame until a single operation
+    # remains. Only that final singleton uses an unacknowledged message.
+    ordered_count = (
+        len(operations) if not acknowledged and command.get("ordered") else 0
+    )
+    sent = 0
+    operations = iter(operations)
+    overhead = 16 + 4 + 1 + 1 + 4 + len(sequence_name.encode("utf-8")) + 1
+    lookahead = None
+    exhausted = False
+    while not exhausted:
+        frame_ack = acknowledged or ordered_count - sent > 1
+        frame_command = command if frame_ack else {**command, "writeConcern": {"w": 0}}
+        header, length = _encode_bson_document(
+            frame_command, codec_options=codec_options
+        )
+        size = overhead + (length or bson_document_size(header))
+        current = []
+        server_error_message = None
+        while len(current) < max_count:
+            if lookahead is None:
+                try:
+                    operation = next(operations)
+                except StopIteration:
+                    exhausted = True
+                    break
+                encoded, length = _encode_bson_document(
+                    operation, codec_options=codec_options
                 )
+                length = length or bson_document_size(encoded)
             else:
-                operation_name = "update" if sequence_name == "updates" else "delete"
-                message = f"{operation_name} command document too large"
-            raise DocumentTooLarge(message)
-        current.append(encoded)
-        size += length
-    if current:
-        yield header, current
+                encoded, length = lookahead
+                lookahead = None
+            if not frame_ack and length > MAX_DOCUMENT_BYTES:
+                raise _document_too_large(sequence_name, length)
+            if size + length > max_message_size:
+                if not current:
+                    raise _document_too_large(sequence_name, length)
+                lookahead = encoded, length
+                break
+            if length > MAX_INTERNAL_DOCUMENT_BYTES and server_error_message is None:
+                server_error_message = oversized_sequence_message(
+                    length, encoded, dialect
+                )
+            current.append(encoded)
+            size += length
+        # Invalid BSON elsewhere in the unsent frame wins over server-side size errors.
+        if server_error_message is not None:
+            raise server_error(
+                server_error_message,
+                code=BSON_OBJECT_TOO_LARGE,
+                scope=ErrorScope.COMMAND,
+            )
+        if current:
+            sent += len(current)
+            yield header, current
 
 
 _BSON_ARGUMENTS = frozenset(
@@ -283,47 +372,72 @@ def encode_operation_bson(options, *, codec_options):
     return {**options, **encoded}
 
 
-def encode_write_operation_bson(options, *, codec_options, find_modify=False):
-    """Admit one write frame; command headers precede batched q/u entries."""
-    order = (
-        (
-            "filter_spec",
-            "return_document",
-            "let",
-            "max_time_ms",
-            "update_spec",
-            "replacement",
-            "comment",
-            "projection",
-            "sort",
-            "upsert",
-            "array_filters",
-            "hint",
-            "bypass_document_validation",
-            "collation",
+def encode_write_operation_bson(  # noqa: PLR0913 - command grammar and codec boundary
+    options, *, codec_options, database, collection, change, find_modify=False
+):
+    """Encode the actual command header and entry, preserving client error order."""
+    modifying = change in {"update", "update_many", "replacement"}
+    name = "findAndModify" if find_modify else "update" if modifying else "delete"
+    header = {name: collection}
+    if find_modify:
+        header["query"] = options["filter_spec"]
+        header["new"] = options.get("return_document", False)
+        item = header
+        fields = (
+            ("let", "let"),
+            ("max_time_ms", "maxTimeMS"),
+            ("update_spec", "update"),
+            ("replacement", "update"),
+            ("comment", "comment"),
+            ("projection", "fields"),
+            ("sort", "sort"),
+            ("upsert", "upsert"),
+            ("array_filters", "arrayFilters"),
+            ("hint", "hint"),
+            ("bypass_document_validation", "bypassDocumentValidation"),
+            ("collation", "collation"),
         )
-        if find_modify
-        else (
-            "let",
-            "comment",
-            "bypass_document_validation",
-            "filter_spec",
-            "update_spec",
-            "replacement",
-            "upsert",
-            "collation",
-            "array_filters",
-            "hint",
-            "sort",
+        if not modifying:
+            header["remove"] = True
+    else:
+        header["ordered"] = True
+        item = {"q": options["filter_spec"]}
+        if modifying:
+            item["multi"] = change == "update_many"
+        else:
+            item["limit"] = int(change == "delete_one")
+        fields = (
+            ("let", "let"),
+            ("comment", "comment"),
+            ("bypass_document_validation", "bypassDocumentValidation"),
+            ("update_spec", "u"),
+            ("replacement", "u"),
+            ("upsert", "upsert"),
+            ("collation", "collation"),
+            ("array_filters", "arrayFilters"),
+            ("hint", "hint"),
+            ("sort", "sort"),
         )
+    header_options = {"let", "comment", "bypass_document_validation"}
+    for key, wire_key in fields:
+        value = options.get(key)
+        if value is not None and not (
+            key == "bypass_document_validation" and value is False
+        ):
+            (header if key in header_options else item)[wire_key] = value
+    if not find_modify:
+        header[_WRITE_SEQUENCES[name]] = [item]
+    encoded = encode_bson_request(
+        header, codec_options=codec_options, command_database=database
     )
-    document = {
-        name: options[name]
-        for name in order
-        if name in options and options[name] is not None
-    }
-    encoded = encode_bson_request(document, codec_options=codec_options)
+    entry = encoded if find_modify else encoded[_WRITE_SEQUENCES[name]][0]
+    result = dict(options)
+    result["filter_spec"] = entry["query" if find_modify else "q"]
+    for key, wire_key in fields:
+        owner = encoded if key in header_options else entry
+        if key in options and wire_key in owner and options[key] is not None:
+            result[key] = owner[wire_key]
     for field in ("sort", "hint"):
-        if isinstance(encoded.get(field), dict):
-            encoded[field] = list(encoded[field].items())
-    return {**options, **encoded}
+        if isinstance(result.get(field), dict):
+            result[field] = list(result[field].items())
+    return result

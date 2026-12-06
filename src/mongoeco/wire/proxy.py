@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from mongoeco.api import AsyncMongoClient
+from mongoeco.core.bson_size import BSON_OBJECT_TOO_LARGE
 from mongoeco.errors import OperationFailure
 from mongoeco.wire._diagnostics import WireDiagnostics
 from mongoeco.wire._executor_support import normalize_legacy_query_body
@@ -312,7 +313,9 @@ class AsyncMongoEcoProxyServer:
             if op_msg_flags(payload) & OP_MSG_MORE_TO_COME:
                 state.disposition = "suppress"
                 state.expects_reply = False
-            body = decode_op_msg(header, payload).body
+            body = decode_op_msg(
+                header, payload, dialect=self._client.mongodb_dialect.key
+            ).body
         else:
             request = decode_op_query(header, payload)
             if not request.full_collection_name.endswith(".$cmd"):
@@ -373,8 +376,11 @@ class AsyncMongoEcoProxyServer:
             "codeName": protocol_error.code_name,
             "errmsg": str(protocol_error),
         }
-        # MongoDB 9 closes parse failures that 7/8 return as command errors.
-        if protocol_error.fatal or self._client.mongodb_dialect.key == "9.0":
+        # A well-framed oversized sequence receives a reply on all three servers.
+        if protocol_error.fatal or (
+            self._client.mongodb_dialect.key == "9.0"
+            and protocol_error.code != BSON_OBJECT_TOO_LARGE
+        ):
             state.disposition = "close"
             state.response = "closed"
             if protocol_error is error:

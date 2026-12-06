@@ -3,8 +3,10 @@
 import pytest
 
 from bson import BSON
+from pymongo.errors import DocumentTooLarge
 
 from mongoeco import MongoClient
+from mongoeco.api._async import _collection_insert
 from mongoeco.core.bson_size import BSON_OBJECT_TOO_LARGE
 from mongoeco.engines import MemoryEngine, SQLiteEngine, semantic_core
 from mongoeco.errors import BulkWriteError, OperationFailure, WriteError
@@ -120,3 +122,48 @@ def test_mutations_check_final_image_before_indexes_and_events(
             assert stream.try_next() is None
         finally:
             stream.close()
+
+
+@pytest.mark.parametrize("backend", [MemoryEngine, SQLiteEngine])
+def test_internal_bson_ceiling_rejects_whole_insert_frame(backend):
+    limit = 16 * 1024 * 1024 + 16 * 1024
+    empty = {"_id": 1, "v": ""}
+    large = {**empty, "v": "x" * (limit + 1 - len(BSON.encode(empty)))}
+    with MongoClient(backend()) as client:
+        coll = client.sizes.docs
+        with pytest.raises(OperationFailure) as caught:
+            coll.insert_many([{"_id": 0}, large, {"_id": 2}], ordered=False)
+        assert not isinstance(caught.value, BulkWriteError)
+        assert caught.value.code == BSON_OBJECT_TOO_LARGE
+        assert coll.count_documents({}) == 0
+
+
+@pytest.mark.parametrize("backend", [MemoryEngine, SQLiteEngine])
+def test_insert_many_errors_retain_original_indices_across_frames(backend, monkeypatch):
+    monkeypatch.setattr(_collection_insert, "MAX_WRITE_BATCH_COUNT", 2)
+    with MongoClient(backend()) as client:
+        coll = client.frames.docs
+        docs = [{"_id": key} for key in ("a", "b", "b", "c", "a", "d")]
+        with pytest.raises(BulkWriteError) as caught:
+            coll.insert_many(docs, ordered=False)
+        assert caught.value.details["nInserted"] == len({"a", "b", "c", "d"})
+        assert [e["index"] for e in caught.value.details["writeErrors"]] == [2, 4]
+        assert [d["_id"] for d in coll.find().sort("_id")] == ["a", "b", "c", "d"]
+
+
+def test_single_write_sdk_envelope_is_rejected_before_engine_selection():
+    with MongoClient(MemoryEngine()) as client:
+        coll = client.sizes.docs
+        large = "x" * (16 * 1024 * 1024 + 16 * 1024)
+        for submit in (
+            lambda: coll.insert_one({"v": large}),
+            lambda: coll.database.command(
+                {"insert": "docs", "documents": [{"v": large}]}
+            ),
+            lambda: coll.replace_one({"_id": 0}, {"v": large}),
+            lambda: coll.update_one({"_id": 0}, [{"$set": {"v": large}}]),
+            lambda: coll.find_one_and_update({"_id": 0}, {"$set": {"v": large}}),
+        ):
+            with pytest.raises(DocumentTooLarge):
+                submit()
+        assert coll.count_documents({}) == 0

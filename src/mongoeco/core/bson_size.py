@@ -11,6 +11,7 @@ from mongoeco.core.bson_values import (
     matches_bson_type,
     regex_parts,
 )
+from mongoeco.core.error_documents import render_bson_diagnostic
 from mongoeco.types import UndefinedType
 
 
@@ -19,6 +20,24 @@ MAX_DOCUMENT_BYTES = 16 * 1024 * 1024
 MAX_INTERNAL_DOCUMENT_BYTES = MAX_DOCUMENT_BYTES + 16 * 1024
 
 _NUMERIC_BYTES = {"int": 4, "long": 8, "double": 8, "decimal": 16}
+
+
+def oversized_bson_message(size, document):
+    key, value = next(iter(document.items()))
+    return (
+        f"BSONObj size: {size} (0x{size:X}) is invalid. Size must be "
+        f"between 0 and {MAX_INTERNAL_DOCUMENT_BYTES}(16MB) First element: "
+        f"{key}: {render_bson_diagnostic(value)}"
+    )
+
+
+def oversized_sequence_message(size, document, dialect):
+    if dialect == "9.0":
+        return (
+            "Parsing opMsg DocSequence failed :: caused by :: "
+            f"Size {size} exceeds maximum {MAX_INTERNAL_DOCUMENT_BYTES}"
+        )
+    return oversized_bson_message(size, document)
 
 
 def bson_cstring_size(value: str | bytes) -> int:

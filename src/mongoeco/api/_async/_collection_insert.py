@@ -5,10 +5,16 @@ from __future__ import annotations
 import time
 
 from copy import deepcopy
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from mongoeco.api._async._active_operations import track_active_operation
-from mongoeco.api.bson_input import encode_bson_request
+from mongoeco.api.bson_input import (
+    MAX_WRITE_BATCH_COUNT,
+    MAX_WRITE_MESSAGE_BYTES,
+    SESSION_ID_ELEMENT_BYTES,
+    iter_bson_write_frames,
+)
 from mongoeco.core.bson_size import BSON_OBJECT_TOO_LARGE
 from mongoeco.core.codec import DocumentCodec
 from mongoeco.core.duplicate_keys import duplicate_key_error, write_error_message
@@ -44,6 +50,23 @@ if TYPE_CHECKING:
     from mongoeco.types import Document, DocumentId
 
 
+def insert_acknowledged(collection, session):
+    acknowledged = collection.write_concern.w != 0 or bool(
+        session is not None and session.in_transaction
+    )
+    if not acknowledged and session is not None:
+        concern = ", ".join(
+            f"{key}={value!r}"
+            for key, value in collection.write_concern.document.items()
+        )
+        message = (
+            "Explicit sessions are incompatible with unacknowledged "
+            f"write concern: WriteConcern({concern})"
+        )
+        raise ConfigurationError(message)
+    return acknowledged
+
+
 async def execute_insert_many(  # noqa: PLR0913 - collection options
     collection: AsyncCollection,
     documents: Iterable[Document],
@@ -58,48 +81,73 @@ async def execute_insert_many(  # noqa: PLR0913 - collection options
         message = "ordered must be a bool"
         raise TypeError(message)
     originals = collection._prepare_insert_documents(documents)
-    acknowledged = collection.write_concern.w != 0 or bool(
-        session is not None and session.in_transaction
-    )
-    if not acknowledged:
-        if session is not None:
-            message = (
-                "Explicit sessions are incompatible with unacknowledged "
-                "write concern: WriteConcern(w=0)"
-            )
-            raise ConfigurationError(message)
-        if bypass_document_validation:
-            message = (
-                "Cannot set bypass_document_validation with "
-                "unacknowledged write concern"
-            )
-            raise OperationFailure(message)
-    request = {}
+    acknowledged = insert_acknowledged(collection, session)
+    if not acknowledged and bypass_document_validation:
+        message = (
+            "Cannot set bypass_document_validation with unacknowledged write concern"
+        )
+        raise OperationFailure(message)
+    header = {"insert": collection.name, "ordered": ordered}
     if comment is not None:
-        request["comment"] = comment
-    request["documents"] = originals
-    encoded = encode_bson_request(request, codec_options=collection._codec_options)
-    public_documents = deepcopy(originals)
-    result = await execute_insert_batch(
-        collection,
-        encoded["documents"],
-        ordered=ordered,
-        bypass_document_validation=bypass_document_validation,
-        session=session,
-        comment=encoded.get("comment"),
-        public_documents=public_documents,
+        header["comment"] = comment
+    if bypass_document_validation:
+        header["bypassDocumentValidation"] = bypass_document_validation
+    header["$db"] = collection._db_name
+    session_bytes = SESSION_ID_ELEMENT_BYTES if acknowledged else 0
+    frames = iter_bson_write_frames(
+        header,
+        originals,
+        codec_options=collection._codec_options,
+        sequence_name="documents",
+        max_message_size=MAX_WRITE_MESSAGE_BYTES - session_bytes,
+        max_count=MAX_WRITE_BATCH_COUNT,
+        acknowledged=acknowledged,
+        dialect=collection._mongodb_dialect.key,
     )
-    if acknowledged and result.write_errors:
+    inserted_count = 0
+    errors = []
+    offset = 0
+    result_ids = [doc["_id"] for doc in originals]
+    try:
+        for encoded, frame in frames:
+            originals_in_frame = deepcopy(originals[offset : offset + len(frame)])
+            result_ids[offset : offset + len(frame)] = [
+                doc["_id"] for doc in originals_in_frame
+            ]
+            result = await execute_insert_batch(
+                collection,
+                frame,
+                ordered=ordered,
+                bypass_document_validation=bypass_document_validation,
+                session=session,
+                comment=encoded.get("comment"),
+                public_documents=originals_in_frame,
+            )
+            inserted_count += result.count
+            if result.write_errors:
+                errors.extend(
+                    replace(error, index=offset + error.index)
+                    for error in result.write_errors
+                )
+                if ordered or (session is not None and session._transaction_aborted):
+                    break
+            offset += len(frame)
+    except OperationFailure:
+        if acknowledged or not ordered:
+            raise
+    if acknowledged and errors:
         message = "batch insert failed"
         raise BulkWriteError(
             message,
             details=BulkWriteErrorDetails(
-                write_errors=result.write_errors,
-                inserted_count=result.count,
+                write_errors=errors,
+                inserted_count=inserted_count,
             ).to_document(),
         )
     return InsertManyResult(
-        inserted_ids=[DocumentCodec.to_pymongo(doc["_id"]) for doc in public_documents],
+        inserted_ids=[
+            DocumentCodec.to_pymongo(identifier) for identifier in result_ids
+        ],
         acknowledged=acknowledged,
     )
 

@@ -203,9 +203,11 @@ que a los documentos persistidos, tanto en la API sync como en la async.
 La ejecucion agrupa los modelos en lotes lógicos clásicos
 `insert`/`update`/`delete`
 de hasta 100.000 modelos: runs contiguos en modo ordenado y grupos por familia
-en modo no ordenado. Cada lote comparte un `$$NOW`. No emula todavía límites de
-tamaño BSON/mensaje ni el comando `bulkWrite` introducido para clientes modernos
-de MongoDB 8.0.
+en modo no ordenado. Cada lote comparte un `$$NOW`. La admisión divide las
+secuencias de escritura según el límite de 48.000.000 bytes por mensaje y
+comprueba el límite BSON de 16 MiB de la imagen que se persiste. Un error de
+tamaño del mensaje puede rechazar el lote entero antes de su primera escritura.
+El comando de cliente `bulkWrite` de MongoDB 8.0 queda fuera de esta cobertura.
 
 Los reemplazos y pipelines de actualización permiten convertir el tipo BSON
 numérico de `_id` cuando conserva su valor lógico. El cambio de tipo cuenta como

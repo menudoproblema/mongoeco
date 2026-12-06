@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 import struct
+
+from dataclasses import dataclass
 from typing import Any
+
 
 try:  # pragma: no cover - optional dependency
     from bson import BSON
@@ -11,6 +13,11 @@ except Exception:  # pragma: no cover - bson is optional
 
 from mongoeco.core.bson_raw import decode_bson_document
 from mongoeco.core.bson_scalars import BsonInt64
+from mongoeco.core.bson_size import (
+    BSON_OBJECT_TOO_LARGE,
+    MAX_INTERNAL_DOCUMENT_BYTES,
+    oversized_sequence_message,
+)
 from mongoeco.errors import OperationFailure
 from mongoeco.wire._framing import WireProtocolError, crc32c, op_msg_flags
 from mongoeco.wire.bson_bridge import decode_wire_value, encode_wire_value
@@ -91,7 +98,9 @@ def parse_message_header(data: bytes) -> MessageHeader:
     return MessageHeader(*struct.unpack("<iiii", data))
 
 
-def decode_op_msg(header: MessageHeader, payload: bytes) -> OpMsgRequest:
+def decode_op_msg(
+    header: MessageHeader, payload: bytes, *, dialect: str = "7.0"
+) -> OpMsgRequest:
     _require_bson()
     if header.op_code != OP_MSG:
         raise ValueError(f"unsupported wire opCode: {header.op_code}")
@@ -148,7 +157,13 @@ def decode_op_msg(header: MessageHeader, payload: bytes) -> OpMsgRequest:
                 if document_size <= 0 or position + document_size > section_end:
                     raise ValueError("OP_MSG document sequence entry has invalid size")
                 raw_document = payload[position : position + document_size]
-                sequence.append(decode_wire_value(decode_bson_document(raw_document)))
+                document = decode_wire_value(decode_bson_document(raw_document))
+                if document_size > MAX_INTERNAL_DOCUMENT_BYTES:
+                    raise WireProtocolError(
+                        oversized_sequence_message(document_size, document, dialect),
+                        code=BSON_OBJECT_TOO_LARGE, code_name="BSONObjectTooLarge",
+                    )
+                sequence.append(document)
                 position += document_size
             if body is None:
                 if identifier in pending_sequences:

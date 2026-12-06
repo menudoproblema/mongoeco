@@ -173,6 +173,9 @@ def _admit_write_options(  # noqa: PLR0912 - native validation/session phases
     encoded = encode_write_operation_bson(
         options,
         codec_options=collection._codec_options,
+        database=collection._db_name,
+        collection=collection.name,
+        change=change,
         find_modify=find_modify,
     )
     if "bypass_document_validation" in encoded:

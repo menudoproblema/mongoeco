@@ -1807,7 +1807,9 @@ class AsyncDatabaseCommandService:
         spec.update(kwargs)
         self._ensure_session_can_use_engine(session)
         try:
-            encoded = encode_bson_request(spec, codec_options=options)
+            encoded = encode_bson_request(
+                spec, codec_options=options, command_database=self._admin._db_name
+            )
         except Exception:
             if not isinstance(command_name, str):
                 # SDK monitoring inspects a command name while propagating its
