@@ -8,6 +8,15 @@ usa Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking change.** `UuidRepresentation` is now an `IntEnum` whose
+  `.value` is the PyMongo integer code. `UNSPECIFIED` remains the default
+  and is now false in a boolean context. `CodecOptions` accepts PyMongo's
+  constants and the existing configuration strings. Applications that rely
+  on textual values or truthiness should follow the
+  [UUID migration guide](docs/migrating-to-5.2.md#representaciones-uuid).
+
 ## [5.1.0]
 
 ### Added

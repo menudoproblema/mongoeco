@@ -719,8 +719,8 @@ class ArchitectureTypeMetadataTests(unittest.TestCase):
             ReadPreference("invalid")  # type: ignore[arg-type]
         with self.assertRaises(TypeError):
             CodecOptions(list)  # type: ignore[arg-type]
-        with self.assertRaises(TypeError):
-            CodecOptions(uuid_representation=1)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            CodecOptions(uuid_representation=1)
         with self.assertRaises(ValueError):
             TransactionOptions(max_commit_time_ms=0)
 

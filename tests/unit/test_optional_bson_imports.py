@@ -17,6 +17,7 @@ class OptionalBsonImportTests(unittest.TestCase):
             import asyncio
             import importlib.abc
             import sys
+            from uuid import UUID
 
             class BlockSDK(importlib.abc.MetaPathFinder):
                 def find_spec(self, fullname, path=None, target=None):
@@ -27,7 +28,9 @@ class OptionalBsonImportTests(unittest.TestCase):
             sys.meta_path.insert(0, BlockSDK())
             from mongoeco import MongoClient, AsyncMongoClient
             from mongoeco.engines import MemoryEngine, SQLiteEngine
-            from mongoeco.types import Binary, CodecOptions, ObjectId
+            from mongoeco.types import (
+                Binary, CodecOptions, ObjectId, UuidRepresentation,
+            )
             from mongoeco.core._public_materialization import _InvalidBSON
 
             for whitespace in ["  ", "\\t\\t", "\\n\\n"]:
@@ -42,11 +45,16 @@ class OptionalBsonImportTests(unittest.TestCase):
             assert len(ObjectId("A0" * 12).binary) == 12
 
             async def check():
+                value = UUID("00112233-4455-6677-8899-aabbccddeeff")
+                options = CodecOptions(uuid_representation=4)
+                assert options.uuid_representation is UuidRepresentation.STANDARD
                 for engine in [MemoryEngine, SQLiteEngine]:
                     async with AsyncMongoClient(
-                        engine(), pymongo_profile="4.20",
-                        codec_options=CodecOptions(uuid_representation="standard"),
+                        engine(), pymongo_profile="4.20", codec_options=options,
                     ) as client:
+                        valid = client.test.valid
+                        await valid.insert_one({"_id": value})
+                        assert await valid.find_one({"_id": value}) == {"_id": value}
                         collection = client.test.items
                         await collection.insert_one({"_id": "x", "v": Binary(b"ab", 4)})
                         try:

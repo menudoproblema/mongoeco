@@ -46,7 +46,7 @@ from mongoeco.engines import (
     SearchRequest,
     SnapshotMetadata,
 )
-from mongoeco.types import ChangeEventDocument
+from mongoeco.types import ChangeEventDocument, CodecOptions, UuidRepresentation
 
 from tests.consumer.engine_canary import ExternalCanaryEngine
 
@@ -58,6 +58,10 @@ assert_type(async_client, AsyncMongoClient)
 assert_type(MONGODB_DIALECT_90, MongoDialect90)
 assert_type(PYMONGO_PROFILE_418, PyMongoProfile418)
 assert_type(PYMONGO_PROFILE_419, PyMongoProfile419)
+uuid_mode = CodecOptions(uuid_representation=4).uuid_representation
+assert_type(uuid_mode, UuidRepresentation)
+assert_type(UuidRepresentation("standard"), UuidRepresentation)
+assert_type(uuid_mode.value, int)
 
 
 def check_srv_validator_signature() -> None:

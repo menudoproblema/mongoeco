@@ -10,12 +10,13 @@ from uuid import UUID
 import pytest
 
 from bson import BSON, Binary
-from bson.code import Code
-from bson.dbref import DBRef
 from bson.binary import UuidRepresentation as DriverRepresentation
+from bson.code import Code
 from bson.codec_options import CodecOptions as DriverOptions
+from bson.dbref import DBRef
 from bson.errors import InvalidBSON
 from pymongo import InsertOne
+from pymongo import MongoClient as DriverClient
 
 from mongoeco import AsyncMongoClient, MongoClient
 from mongoeco.engines import MemoryEngine, SQLiteEngine
@@ -86,8 +87,60 @@ WRITERS = (
 )
 
 
+@pytest.mark.parametrize(
+    ["mode", "code", "text"],
+    [
+        (UuidRepresentation.UNSPECIFIED, 0, "unspecified"),
+        (UuidRepresentation.PYTHON_LEGACY, 3, "pythonLegacy"),
+        (UuidRepresentation.STANDARD, 4, "standard"),
+        (UuidRepresentation.JAVA_LEGACY, 5, "javaLegacy"),
+        (UuidRepresentation.CSHARP_LEGACY, 6, "csharpLegacy"),
+    ],
+)
+def test_uuid_modes_match_pymongo_and_normalize_supported_inputs(mode, code, text):
+    driver = getattr(DriverRepresentation, mode.name)
+    assert mode.value == driver == code
+    assert mode == driver
+    assert driver == mode
+    assert hash(mode) == hash(driver)
+    assert {mode: text}[driver] == text
+    assert {driver: text}[mode] == text
+    assert UuidRepresentation(text) is mode
+
+    for value in (mode, code, driver, text):
+        assert CodecOptions(uuid_representation=value).uuid_representation is mode
+
+    options = CodecOptions(uuid_representation=text)
+    with (
+        MongoClient(MemoryEngine(), codec_options=options) as local_client,
+        DriverClient(connect=False) as driver_client,
+    ):
+        local_mode = local_client.test.records.codec_options.uuid_representation
+        driver_collection = driver_client.test.get_collection(
+            "records", codec_options=DriverOptions(uuid_representation=driver)
+        )
+        driver_mode = driver_collection.codec_options.uuid_representation
+        assert local_mode == driver_mode
+        assert (local_mode == DriverRepresentation.STANDARD) is (
+            driver_mode == DriverRepresentation.STANDARD
+        )
+
+
+@pytest.mark.parametrize("value", [False, True, 0.0, 3.0, 4.0, 5.0, 6.0, None])
+def test_uuid_codec_options_reject_non_integer_codes(value):
+    with pytest.raises(TypeError, match="uuid_representation"):
+        CodecOptions(uuid_representation=value)
+
+
+@pytest.mark.parametrize("value", [-1, 1, 2, 7, "4", "STANDARD", "", "legacy"])
+def test_uuid_codec_options_reject_unknown_codes_and_text(value):
+    with pytest.raises(ValueError, match="uuid_representation"):
+        CodecOptions(uuid_representation=value)
+
+
 def test_uuid_default_is_unspecified_in_constructor_and_dataclass():
     assert CodecOptions().uuid_representation is UuidRepresentation.UNSPECIFIED
+    assert not CodecOptions().uuid_representation
     assert (
         next(
             field
@@ -203,6 +256,7 @@ def test_inherited_uuid_writer_and_independent_read_policies(tmp_path, backend, 
             selected = collection.with_options(
                 codec_options=CodecOptions(uuid_representation=reader_mode)
             )
+            assert selected.codec_options.uuid_representation is reader_mode
             row = selected.find_one({"_id": expected_binary})
             expected = BSON(BSON.encode({"v": expected_binary})).decode(
                 codec_options=DriverOptions(
@@ -211,12 +265,19 @@ def test_inherited_uuid_writer_and_independent_read_policies(tmp_path, backend, 
             )["v"]
             assert type(row["_id"]) is type(expected)
             assert row["_id"] == row["u"] == expected
-        overridden = client.get_database(
-            "test", codec_options=CodecOptions()
-        ).get_collection("records")
-        with pytest.raises(ValueError, match="UNSPECIFIED"):
-            overridden.find_one({"_id": VALUE})
-        assert overridden.find_one({"_id": expected_binary})["u"] == expected_binary
+        unspecified = CodecOptions(uuid_representation=DriverRepresentation.UNSPECIFIED)
+        overrides = (
+            collection.database.get_collection("records", codec_options=unspecified),
+            client.get_database("test", codec_options=unspecified).records,
+        )
+        for overridden in overrides:
+            assert (
+                overridden.codec_options.uuid_representation
+                is UuidRepresentation.UNSPECIFIED
+            )
+            with pytest.raises(ValueError, match="UNSPECIFIED"):
+                overridden.find_one({"_id": VALUE})
+            assert overridden.find_one({"_id": expected_binary})["u"] == expected_binary
     if backend == "sqlite-file":
         with MongoClient(SQLiteEngine(path)) as client:
             row = client.test.records.find_one({"_id": expected_binary})

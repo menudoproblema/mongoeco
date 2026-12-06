@@ -7,7 +7,7 @@ import uuid
 
 from typing import Any
 
-from mongoeco._types.concerns import CodecOptions
+from mongoeco._types.concerns import CodecOptions, UuidRepresentation
 from mongoeco.core import codec
 from mongoeco.core.bson_values import decoded_document_reference
 from mongoeco.core.codec import DocumentCodec
@@ -17,7 +17,6 @@ from mongoeco.types import UndefinedType
 
 try:
     from bson import BSON as _BSON
-    from bson.binary import UuidRepresentation as _BsonUuidRepresentation
     from bson.codec_options import (
         CodecOptions as _BsonCodecOptions,
         TypeDecoder as _TypeDecoder,
@@ -66,7 +65,7 @@ def _encode_response_fallback(value):
 
 def _encode_response_document(document):
     encode_options = _BsonCodecOptions(
-        uuid_representation=_BsonUuidRepresentation.STANDARD,
+        uuid_representation=UuidRepresentation.STANDARD.value,
         type_registry=_TypeRegistry(fallback_encoder=_encode_response_fallback),
     )
     return _BSON.encode(
@@ -102,9 +101,7 @@ def _decode_response_document(document, *, codec_options):
         document_class=codec_options.document_class,
         tz_aware=codec_options.tz_aware,
         tzinfo=codec_options.tzinfo,
-        uuid_representation=getattr(
-            _BsonUuidRepresentation, codec_options.uuid_representation.name
-        ),
+        uuid_representation=codec_options.uuid_representation.value,
         type_registry=_TypeRegistry(
             [
                 _ResponseDecoder(kind, transform)
@@ -135,9 +132,7 @@ def _raw_response_value(value, *, codec_options):
         document_class=_RawBSONDocument,
         tz_aware=codec_options.tz_aware,
         tzinfo=codec_options.tzinfo,
-        uuid_representation=getattr(
-            _BsonUuidRepresentation, codec_options.uuid_representation.name
-        ),
+        uuid_representation=codec_options.uuid_representation.value,
     )
     return _RawBSONDocument(_encode_response_document(value), codec_options=options)
 

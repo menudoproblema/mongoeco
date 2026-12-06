@@ -3,8 +3,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 import datetime
-from enum import Enum
-from typing import Callable, Sequence
+from enum import Enum, IntEnum
+from typing import TYPE_CHECKING, Callable, Self, Sequence
 
 
 def _require_non_bool_int(value: object, field_name: str) -> int:
@@ -83,12 +83,33 @@ class ReadPreferenceMode(Enum):
     NEAREST = "nearest"
 
 
-class UuidRepresentation(Enum):
-    STANDARD = "standard"
-    PYTHON_LEGACY = "pythonLegacy"
-    JAVA_LEGACY = "javaLegacy"
-    CSHARP_LEGACY = "csharpLegacy"
-    UNSPECIFIED = "unspecified"
+class UuidRepresentation(IntEnum):
+    """UUID policies with the same representation codes as PyMongo."""
+
+    STANDARD = 4
+    PYTHON_LEGACY = 3
+    JAVA_LEGACY = 5
+    CSHARP_LEGACY = 6
+    UNSPECIFIED = 0
+
+    if TYPE_CHECKING:
+        # The runtime Enum constructor also resolves strings through _missing_.
+        def __new__(cls, value: int | str) -> Self: ...
+
+    @classmethod
+    def _missing_(cls, value: object) -> UuidRepresentation | None:
+        if isinstance(value, str):
+            return _UUID_REPRESENTATION_NAMES.get(value)
+        return None
+
+
+_UUID_REPRESENTATION_NAMES = {
+    "standard": UuidRepresentation.STANDARD,
+    "pythonLegacy": UuidRepresentation.PYTHON_LEGACY,
+    "javaLegacy": UuidRepresentation.JAVA_LEGACY,
+    "csharpLegacy": UuidRepresentation.CSHARP_LEGACY,
+    "unspecified": UuidRepresentation.UNSPECIFIED,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,7 +191,7 @@ class CodecOptions:
         *,
         tz_aware: bool = False,
         tzinfo: datetime.tzinfo | None = None,
-        uuid_representation: UuidRepresentation | str = UuidRepresentation.UNSPECIFIED,
+        uuid_representation: int | str = UuidRepresentation.UNSPECIFIED,
         type_registry: Mapping[type[object], Callable[[object], object]] | None = None,
     ):
         if not isinstance(document_class, type):
@@ -183,17 +204,17 @@ class CodecOptions:
             raise TypeError("tzinfo must be a tzinfo or None")
         if tzinfo is not None and not tz_aware:
             raise ValueError("tzinfo requires tz_aware=True")
-        if isinstance(uuid_representation, str):
-            try:
-                uuid_representation = UuidRepresentation(uuid_representation)
-            except ValueError as exc:
-                supported = ", ".join(member.value for member in UuidRepresentation)
-                raise ValueError(
-                    "uuid_representation must be one of: "
-                    + supported
-                ) from exc
-        elif not isinstance(uuid_representation, UuidRepresentation):
-            raise TypeError("uuid_representation must be a UuidRepresentation or string")
+        if isinstance(uuid_representation, bool) or not isinstance(
+            uuid_representation, (int, str)
+        ):
+            message = "uuid_representation must be an integer code or a string"
+            raise TypeError(message)
+        try:
+            representation = UuidRepresentation(uuid_representation)
+        except ValueError as exc:
+            supported = ", ".join(_UUID_REPRESENTATION_NAMES)
+            message = f"uuid_representation must be one of: {supported} or their codes"
+            raise ValueError(message) from exc
         normalized_type_registry: list[tuple[type[object], Callable[[object], object]]] = []
         if type_registry is not None:
             if not isinstance(type_registry, Mapping):
@@ -207,7 +228,7 @@ class CodecOptions:
         object.__setattr__(self, "document_class", document_class)
         object.__setattr__(self, "tz_aware", tz_aware)
         object.__setattr__(self, "tzinfo", tzinfo)
-        object.__setattr__(self, "uuid_representation", uuid_representation)
+        object.__setattr__(self, "uuid_representation", representation)
         object.__setattr__(self, "type_registry", tuple(normalized_type_registry))
 
 

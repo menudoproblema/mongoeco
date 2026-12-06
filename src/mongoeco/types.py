@@ -8,7 +8,7 @@ from mongoeco._types import (
     ChangeEventDocument as ChangeEventDocument,  # noqa: PLC0414 - public type re-export
     ChangeEventSnapshot,
     ChangeNamespaceDocument,
-    CodecOptions,
+    CodecOptions as CodecOptions,  # noqa: PLC0414 - public type re-export
     CollectionInfoDocument,
     CollectionListingDocument,
     CollectionListingSnapshot,
@@ -107,7 +107,7 @@ from mongoeco._types import (
     TransactionOptions,
     UndefinedType,
     UNDEFINED,
-    UuidRepresentation,
+    UuidRepresentation as UuidRepresentation,  # noqa: PLC0414 - public type re-export
     UpdateMany,
     UpdateOne,
     UpdateResult,

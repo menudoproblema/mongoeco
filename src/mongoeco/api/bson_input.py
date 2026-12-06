@@ -24,7 +24,6 @@ from mongoeco.types import (
 
 try:
     from bson import BSON
-    from bson.binary import UuidRepresentation as DriverUuidRepresentation
     from bson.codec_options import CodecOptions as DriverCodecOptions
     from bson.errors import InvalidDocument, InvalidStringData
     from bson.raw_bson import RawBSONDocument
@@ -47,14 +46,8 @@ if BSON is None:  # pragma: no cover - optional SDK profile
 
 if BSON is not None:
     _DRIVER_CODEC_OPTIONS = {
-        mode: DriverCodecOptions(uuid_representation=representation)
-        for mode, representation in {
-            UuidRepresentation.UNSPECIFIED: DriverUuidRepresentation.UNSPECIFIED,
-            UuidRepresentation.STANDARD: DriverUuidRepresentation.STANDARD,
-            UuidRepresentation.PYTHON_LEGACY: DriverUuidRepresentation.PYTHON_LEGACY,
-            UuidRepresentation.JAVA_LEGACY: DriverUuidRepresentation.JAVA_LEGACY,
-            UuidRepresentation.CSHARP_LEGACY: DriverUuidRepresentation.CSHARP_LEGACY,
-        }.items()
+        mode: DriverCodecOptions(uuid_representation=mode.value)
+        for mode in UuidRepresentation
     }
 
 

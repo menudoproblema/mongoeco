@@ -2377,9 +2377,9 @@
               {
                 "annotation": {
                   "nullable": false,
-                  "rendered": "'UuidRepresentation | str'"
+                  "rendered": "'int | str'"
                 },
-                "default": "mongoeco._types.concerns.UuidRepresentation.UNSPECIFIED",
+                "default": "<UuidRepresentation.UNSPECIFIED: 0>",
                 "kind": "keyword_only",
                 "name": "uuid_representation",
                 "required": false
@@ -2436,7 +2436,7 @@
                 "nullable": false,
                 "rendered": "'UuidRepresentation'"
               },
-              "default": "mongoeco._types.concerns.UuidRepresentation.UNSPECIFIED",
+              "default": "<UuidRepresentation.UNSPECIFIED: 0>",
               "name": "uuid_representation",
               "required": false
             },
@@ -7101,23 +7101,23 @@
           "enumValues": [
             {
               "name": "STANDARD",
-              "value": "standard"
+              "value": 4
             },
             {
               "name": "PYTHON_LEGACY",
-              "value": "pythonLegacy"
+              "value": 3
             },
             {
               "name": "JAVA_LEGACY",
-              "value": "javaLegacy"
+              "value": 5
             },
             {
               "name": "CSHARP_LEGACY",
-              "value": "csharpLegacy"
+              "value": 6
             },
             {
               "name": "UNSPECIFIED",
-              "value": "unspecified"
+              "value": 0
             }
           ],
           "fields": [],
