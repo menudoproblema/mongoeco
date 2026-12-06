@@ -7,6 +7,7 @@ import threading
 import time
 
 from bisect import bisect_right
+from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,9 +18,11 @@ from mongoeco.errors import OperationFailure
 from mongoeco.types import ChangeEventSnapshot, Document
 
 from .journal import (
+    JournalRevision,
     fsync_parent_directory,
     journal_event_entry,
     journal_payload,
+    journal_writer_lock,
     snapshot_from_document,
     snapshot_from_log_entry,
 )
@@ -30,6 +33,7 @@ from .models import (
 )
 
 
+_JOURNAL_POLL_SECONDS = 0.1
 _HUB_CLOSED_MESSAGE = "change stream hub is closed"
 _HISTORY_UNAVAILABLE_MESSAGE = "change stream history is no longer available"
 
@@ -53,6 +57,8 @@ class _ChangeHistory:
     previously_connected: bool = False
     log_entries: int = 0
     log_bytes: int = 0
+    journal_revision: JournalRevision | None = None
+    log_repair_offset: int | None = None
     compactions: int = 0
     last_compaction: float | None = None
     publish_failure: Exception | None = None
@@ -102,9 +108,7 @@ class ChangeStreamHub:
         self._journal_max_log_bytes = journal_max_log_bytes
         self._journal_event_log_path = None if journal_path is None else f"{journal_path}.events"
         self._journal_degraded_path = None if journal_path is None else f"{journal_path}.degraded"
-        self._load_journal()
-        self._restore_gaps_from_history()
-        self._load_degraded_marker()
+        self._refresh_journal_locked()
 
     @property
     def _change_consumer_owner(self) -> object:
@@ -139,6 +143,51 @@ class ChangeStreamHub:
     def _client_disconnected(self) -> None:
         with self._condition:
             self._history.connected_clients -= 1
+
+    def _refresh_journal_locked(self) -> None:
+        path = self._journal_path
+        if path is None:
+            return
+        revision = JournalRevision.read(path)
+        if revision == self._history.journal_revision:
+            return
+        if self._history.journal_revision is None and not any(revision):
+            self._history.journal_revision = revision
+            return
+        with journal_writer_lock(path):
+            self._sync_journal_locked(JournalRevision.read(path))
+
+    def _sync_journal_locked(self, revision: JournalRevision) -> None:
+        history = self._history
+        previous = history.journal_revision
+        if previous == revision:
+            return
+        # A foreign append only needs the new frames. A changed snapshot can
+        # include a retention floor or a trailing gap even with an unchanged log.
+        if (previous and revision.extends_log(previous)
+            and history.log_repair_offset is None
+        ):
+            self._replay_journal_log(history.log_bytes)
+        else:
+            history.events = []
+            history.gaps = []
+            history.next_token = 1
+            history.base_offset = history.log_entries = history.log_bytes = 0
+            history.log_repair_offset = None
+            self._load_journal()
+            self._load_degraded_marker()
+        history.journal_revision = revision
+
+    @contextmanager
+    def _journal_write(self):
+        path = self._journal_path
+        if path is None:
+            yield
+            return
+        with journal_writer_lock(path):
+            self._sync_journal_locked(JournalRevision.read(path))
+            yield
+            self._history.journal_revision = JournalRevision.read(path)
 
     def _restore_gaps_from_history(self) -> None:
         """Existing event coordinates retain holes without a journal migration."""
@@ -188,6 +237,7 @@ class ChangeStreamHub:
     @property
     def state(self) -> ChangeStreamHubState:
         with self._condition:
+            self._refresh_journal_locked()
             history = self._history
             return build_hub_state_document(
                 retained_events=len(history.events),
@@ -214,11 +264,12 @@ class ChangeStreamHub:
             )
 
     def compact_journal(self) -> None:
-        with self._condition:
+        with self._condition, self._journal_write():
             self._compact_locked()
 
     def current_offset(self) -> int:
         with self._condition:
+            self._refresh_journal_locked()
             return self._end_offset_locked()
 
     def resolve_cursor_start(
@@ -358,7 +409,7 @@ class ChangeStreamHub:
             )
 
     def mark_gap(self) -> None:
-        with self._condition:
+        with self._condition, self._journal_write():
             token = self._history.next_token
             self._record_gap_locked(token)
             self._history.next_token += 1
@@ -371,7 +422,7 @@ class ChangeStreamHub:
             raise TypeError('next_sequence must be an integer')
         if next_sequence < 1:
             raise ValueError('next_sequence must be positive')
-        with self._condition:
+        with self._condition, self._journal_write():
             if next_sequence <= self._history.next_token:
                 return
             self._record_gap_range_locked(self._history.next_token, next_sequence - 1)
@@ -389,7 +440,7 @@ class ChangeStreamHub:
             raise TypeError('sequence must be an integer')
         if sequence < 1:
             raise ValueError('sequence must be positive')
-        with self._condition:
+        with self._condition, self._journal_write():
             self._raise_if_degraded_locked()
             if sequence < self._history.next_token:
                 return
@@ -436,7 +487,7 @@ class ChangeStreamHub:
         self._wake_async_waiters_locked()
 
     def mark_publish_failure(self, error: Exception) -> None:
-        with self._condition:
+        with self._condition, self._journal_write():
             if self._history.publish_failure is None:
                 self._history.publish_failure = error
                 self._persist_degraded_locked(error)
@@ -451,6 +502,7 @@ class ChangeStreamHub:
 
     def offset_after_token(self, token: int) -> int:
         with self._condition:
+            self._refresh_journal_locked()
             retained_start = self._retained_start_token_locked()
             if retained_start is not None and token < retained_start and self._history.base_offset > 0:
                 raise OperationFailure("resume token is no longer available in retained change stream history")
@@ -465,6 +517,7 @@ class ChangeStreamHub:
 
     def offset_at_or_after_cluster_time(self, cluster_time: int) -> int:
         with self._condition:
+            self._refresh_journal_locked()
             retained_start = self._retained_start_token_locked()
             if retained_start is not None and cluster_time < retained_start and self._history.base_offset > 0:
                 raise OperationFailure("start_at_operation_time is no longer available in retained change stream history")
@@ -489,7 +542,7 @@ class ChangeStreamHub:
         post_image_available: bool = False,
         to_namespace: dict | None = None,
     ) -> None:
-        with self._condition:
+        with self._condition, self._journal_write():
             self._raise_if_degraded_locked()
             event = ChangeEventSnapshot(
                 token=self._history.next_token,
@@ -517,7 +570,9 @@ class ChangeStreamHub:
                 raise OperationFailure("change stream history is no longer available")
             if timeout_seconds is None:
                 while self._end_offset_locked() <= offset:
-                    self._condition.wait()
+                    self._condition.wait(
+                        None if self._journal_path is None else _JOURNAL_POLL_SECONDS
+                    )
                     self._raise_if_closed_locked()
                     self._raise_if_degraded_locked()
             else:
@@ -526,6 +581,8 @@ class ChangeStreamHub:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         return offset, None
+                    if self._journal_path is not None:
+                        remaining = min(remaining, _JOURNAL_POLL_SECONDS)
                     self._condition.wait(remaining)
                     self._raise_if_closed_locked()
                     self._raise_if_degraded_locked()
@@ -555,13 +612,15 @@ class ChangeStreamHub:
                 return immediate or (offset, None)
             self._async_waiters.add(registration)
         try:
-            if timeout_seconds is None:
-                await waiter
-            else:
+            if self._journal_path is None:
                 try:
                     await asyncio.wait_for(waiter, timeout_seconds)
                 except TimeoutError:
                     return offset, None
+            else:
+                await self._wait_for_journal_update(
+                    waiter, offset, timeout_seconds, stop_event
+                )
         finally:
             with self._condition:
                 self._async_waiters.discard(registration)
@@ -570,6 +629,27 @@ class ChangeStreamHub:
                 return offset, None
             self._raise_if_closed_locked()
             return self._event_at_offset_locked(offset) or (offset, None)
+
+    async def _wait_for_journal_update(
+        self, waiter, offset, timeout_seconds, stop_event
+    ):
+        # A writer in another process cannot signal this loop's local waiter.
+        clock = asyncio.get_running_loop().time
+        deadline = None if timeout_seconds is None else clock() + timeout_seconds
+        while not waiter.done():
+            interval = _JOURNAL_POLL_SECONDS
+            if deadline is not None:
+                interval = min(interval, max(0.0, deadline - clock()))
+            await asyncio.wait((waiter,), timeout=interval)
+            with self._condition:
+                if stop_event is not None and stop_event.is_set():
+                    return
+                self._raise_if_closed_locked()
+                available = self._event_at_offset_locked(offset)
+                if available is not None:
+                    return
+            if deadline is not None and clock() >= deadline:
+                return
 
     def _event_at_offset_locked(
         self,
@@ -585,6 +665,7 @@ class ChangeStreamHub:
     def _raise_if_closed_locked(self) -> None:
         if self._closed:
             raise OperationFailure(_HUB_CLOSED_MESSAGE)
+        self._refresh_journal_locked()
 
     @staticmethod
     def _complete_async_waiter(waiter: asyncio.Future[None]) -> None:
@@ -680,6 +761,18 @@ class ChangeStreamHub:
         if self._max_retained_events is not None:
             floor += max(0, len(self._history.events) + 1 - self._max_retained_events)
         payload = journal_event_entry(event, retained_base_offset=floor)
+        repair_offset = self._history.log_repair_offset
+        if repair_offset is not None:
+            # Discard only a torn final entry. Preserve a checksum-valid entry
+            # whose terminating newline was the only missing byte.
+            with Path(self._journal_event_log_path).open("r+b") as log:
+                log.truncate(repair_offset)
+                if repair_offset:
+                    log.seek(repair_offset - 1)
+                    if log.read(1) != b"\n":
+                        log.write(b"\n")
+                self._history.log_bytes = log.seek(0, os.SEEK_END)
+            self._history.log_repair_offset = None
         with open(self._journal_event_log_path, "a", encoding="utf-8") as handle:
             handle.write(payload)
             handle.write("\n")
@@ -710,6 +803,7 @@ class ChangeStreamHub:
                     fsync_parent_directory(self._journal_event_log_path)
         self._history.log_entries = 0
         self._history.log_bytes = 0
+        self._history.log_repair_offset = None
         self._history.compactions += 1
         self._history.last_compaction = time.monotonic()
 
@@ -739,14 +833,16 @@ class ChangeStreamHub:
             self._history.base_offset = base_offset
             self._history.next_token = next_token
             self._prune_locked()
+        self._restore_gaps_from_history()
         self._replay_journal_log()
 
-    def _replay_journal_log(self) -> None:
+    def _replay_journal_log(self, offset: int = 0) -> None:
         if self._journal_event_log_path is None:
             return
         path = Path(self._journal_event_log_path)
         try:
             with path.open("rb") as handle:
+                handle.seek(offset)
                 self._read_log_entries(handle)
         except FileNotFoundError:
             return
@@ -756,27 +852,34 @@ class ChangeStreamHub:
 
     def _read_log_entries(self, handle) -> None:
         retained_floor = self._history.base_offset
-        entries = 0
+        entries = self._history.log_entries
         message = "change stream journal could not be loaded"
         for line in handle:
             if not line.strip():
                 continue
-            entries += 1
             try:
                 entry = json.loads(line)
+            except (ValueError, UnicodeDecodeError) as exc:
+                if line.endswith(b"\n"):
+                    raise OperationFailure(message) from exc
+                self._history.log_repair_offset = handle.tell() - len(line)
+                break
+            if not line.endswith(b"\n"):
+                self._history.log_repair_offset = handle.tell()
+            entries += 1
+            try:
                 event = snapshot_from_log_entry(entry)
                 floor = entry["event"].get("retained_base_offset", 0)
                 if type(floor) is not int or floor < 0:
                     raise ValueError(message)
             except Exception as exc:
-                if not line.endswith(b"\n"):
-                    break
                 raise OperationFailure(message) from exc
             if event.token < self._history.next_token:
                 continue
             if floor > self._end_offset_locked():
                 raise OperationFailure(message)
             retained_floor = max(retained_floor, floor)
+            self._record_gap_range_locked(self._history.next_token, event.token - 1)
             self._history.events.append(event)
             self._history.next_token = event.token + 1
         byte_count = handle.tell()

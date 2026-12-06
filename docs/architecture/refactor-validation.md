@@ -692,3 +692,27 @@ sobre el wheel. Queda por determinar la causa de esa variación.
   carga. Separar carga en memoria, tiempo del primer uso y tamaño instalado
   al evaluar dependencias. El formato de extras y la retirada de capacidades
   públicas requieren una decisión explícita de producto.
+
+## Verificación posterior al wheel de `75bce876`
+
+El comando `insert` conserva la admisión común y registra el perfil en la
+frontera que recibió la petición. El focal de opciones, perfilado y admisión
+física pasó con PyMongo 4.20.2 en 254 pruebas y 3.744 subpruebas, incluidas
+las 360 subpruebas wire que fallaron en el candidato intermedio.
+
+Se repitió la alternancia entre clientes SQLite independientes con retención
+128 y umbral del journal de 100 bytes. Ambos cursores leyeron los cambios y
+un tercer cliente pudo reanudar desde el primer token entregado después de
+cerrar los escritores. Dos procesos SQLite sobre el mismo fichero conservaron
+las veinte inserciones posteriores al token inicial. Dos procesos que
+publicaron directamente en el journal produjeron 64 tokens consecutivos,
+sin perder identidades al compactar. Las pruebas incluyen volver a escribir
+y abrir después de un último registro parcial o de un terminador perdido.
+
+Con los datos y las tres repeticiones de la sonda de compactación, 1.024
+eventos y retención 256, la coordinación entre escritores conservó las cuatro
+compactaciones, los 237.548 bytes de snapshot y los 360.341 bytes de log.
+En macOS arm64, sin fsync, la mediana de un único escritor respecto a
+`6b88fcb4` pasó de 94,03 a 151,19 ms sin observador y de 95,15 a 147,44 ms
+con uno. El tiempo adicional incluye adquirir el bloqueo y comprobar la
+revisión de los ficheros. El ensayo multiproceso se ejecutó en macOS.

@@ -105,6 +105,18 @@ inicial retenido dentro de su checksum. Se conserva al reabrir con una ventana
 mayor. El hub compacta según el número de entradas, el presupuesto de bytes o
 una solicitud explícita. Los huecos siguen usando las coordenadas del journal.
 
+Los escritores que usan el mismo journal local coordinan la publicación y la
+compactación mediante el fichero auxiliar `.lock`. El sistema operativo libera
+el bloqueo al cerrar su descriptor o terminar el proceso. El fichero conserva
+su nombre entre compactaciones. Bajo ese bloqueo, cada escritor incorpora los
+eventos anexados por los demás o recarga el snapshot si ha cambiado. Un lector
+en espera comprueba también cambios publicados por otros procesos.
+
+Si una interrupción dejó incompleto el último registro del log, el siguiente
+escritor elimina ese fragmento antes de anexar. Si solo falta el salto de
+línea, conserva el evento cuyo checksum es válido. Un registro JSON completo
+con checksum incorrecto produce un error de recuperación.
+
 La arquitectura persigue robustez local, no durabilidad de cluster. Por eso se
 admiten opciones como:
 

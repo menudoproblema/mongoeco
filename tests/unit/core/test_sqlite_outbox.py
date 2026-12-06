@@ -1293,7 +1293,8 @@ class SQLiteOutboxTests(unittest.IsolatedAsyncioTestCase):
         engine = SQLiteEngine(change_outbox_max_entries=2)
         await engine.connect()
         try:
-            hub = ChangeStreamHub(journal_path='lagging-consumer.json')
+            work = self.enterContext(tempfile.TemporaryDirectory())
+            hub = ChangeStreamHub(journal_path=str(Path(work) / 'journal'))
             adapter = EngineSpiAdapter(engine)
             adapter.prepare_change_delivery(hub)
             for index in range(3):
@@ -1321,7 +1322,6 @@ class SQLiteOutboxTests(unittest.IsolatedAsyncioTestCase):
             assert delivery['prunedThrough'] == 1
         finally:
             await engine.disconnect()
-            Path('lagging-consumer.json').unlink(missing_ok=True)
 
     async def test_consumer_checkpoint_cannot_start_ahead_of_history(self):
         engine = SQLiteEngine()
