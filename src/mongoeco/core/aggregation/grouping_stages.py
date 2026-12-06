@@ -688,6 +688,12 @@ class _IncrementalGroup:
     ) -> None:
         spec = _require_group_spec(spec)
         self._id_expression = spec["_id"]
+        self._single_id_field = None
+        if isinstance(self._id_expression, dict) and len(self._id_expression) == 1:
+            field, expression = next(iter(self._id_expression.items()))
+            if isinstance(field, str) and not field.startswith("$"):
+                self._single_id_field = field
+                self._id_expression = expression
         _validate_empty_group_fields(spec, dialect=dialect)
         self._variables = aggregation_environment(variables, collation)
         self._group_uses_slot_semantics = group_uses_slot_semantics
@@ -714,12 +720,14 @@ class _IncrementalGroup:
         return len(self._groups)
 
     def group_id(self, document: Document) -> Any:
-        return evaluate_expression(
-            document,
-            self._id_expression,
-            self._variables,
-            dialect=self._dialect,
+        value = null_if_missing(
+            evaluate_expression(
+                document, self._id_expression, self._variables, dialect=self._dialect
+            )
         )
+        if self._single_id_field is not None:
+            return {self._single_id_field: value}
+        return value
 
     def group_key(self, group_id: Any) -> Any:
         return aggregation_equality_key(group_id, self._collation)
