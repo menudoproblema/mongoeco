@@ -93,7 +93,7 @@ def delete_matching_document(
         if not isinstance(plan, SelectedDocumentId) and (
             semantics.collation is not None
             or sort
-            or not uses_builtin_comparison(effective_dialect)
+            or not uses_builtin_comparison(semantics.dialect)
         ):
             raise NotImplementedError("Selection requires Python delete fallback")
         selected = select_first_document_for_plan(
