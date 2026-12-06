@@ -44,17 +44,10 @@ from mongoeco.core.filtering import QueryEngine
 from mongoeco.core.identity import (
     assert_document_kept_storage_key,
     assert_document_matches_storage_key,
-    assert_valid_replacement_fields,
     assert_valid_root_document_id,
-    assert_valid_upsert_document_id,
     document_matches_root_id_lookup,
-    document_with_id_first,
     materialize_merge_insert_document,
-    materialize_replacement_document,
-    preserve_and_validate_pipeline_id,
-    replacement_document_changed,
     root_id_needs_semantic_lookup,
-    substitute_empty_root_timestamps,
     updated_document_storage_key,
 )
 from mongoeco.core.operation_context import (
@@ -65,7 +58,6 @@ from mongoeco.core.operation_limits import enforce_deadline, operation_deadline
 from mongoeco.core.operators import (
     CompiledUpdatePlan,
     apply_matched_merge,
-    apply_update_with_change,
 )
 from mongoeco.core.projections import apply_projection
 from mongoeco.core.query_plan import (
@@ -156,6 +148,8 @@ from mongoeco.engines.results import (
 )
 from mongoeco.engines.semantic_core import (
     insert_batch_preflight,
+    materialize_matched_update,
+    materialize_upsert,
     EngineFindSemantics,
     EngineReadExecutionPlan,
     build_query_plan_explanation,
@@ -210,7 +204,6 @@ from mongoeco.types import (
     IndexDocument,
     IndexInformation,
     IndexKeySpec,
-    ObjectId,
     PhysicalPlanStep,
     ProfilingCommandResult,
     Projection,
@@ -4202,66 +4195,39 @@ class MemoryEngine(AsyncStorageEngine):
                 ):
                     continue
 
-                original_document = deepcopy(borrowed_document)
-                document = (
-                    materialize_replacement_document(
-                        original_document,
-                        replacement_document,
-                    )
-                    if replacement_document is not None
-                    else deepcopy(borrowed_document)
-                )
+                original_document = borrowed_document
                 assert_document_matches_storage_key(
-                    original_document,
-                    storage_key,
-                    storage_key_for_id=self._storage_key,
+                    original_document, storage_key, storage_key_for_id=self._storage_key
                 )
-                if replacement_document is not None:
-                    assert_valid_replacement_fields(document)
-                    document = substitute_empty_root_timestamps(
-                        document, semantics.variables.now
+                document, modified, change = materialize_matched_update(
+                    original_document, replacement_document, semantics,
+                    capture=captures_changes(operation_context),
+                )
+                if not modified:
+                    enforce_deadline(deadline)
+                    outcome = MutationOutcome(
+                        result=UpdateResult(matched_count=1, modified_count=0),
+                        before_document=original_document, after_document=document,
                     )
-                    preserve_and_validate_pipeline_id(
-                        original_document, document, dialect=semantics.dialect
-                    )
-                change = None
-                if replacement_document is not None:
-                    modified = replacement_document_changed(
-                        original_document, document, replacement_document
-                    )
-                else:
-                    modified, change = apply_update_with_change(
-                        semantics.compiled_update_plan,
-                        document,
-                        variables=semantics.variables,
-                        capture=captures_changes(operation_context),
-                    )
+                    if on_commit is not None:
+                        on_commit(outcome)
+                    return outcome
                 updated_storage_key = updated_document_storage_key(
                     original_document,
                     document,
                     storage_key,
                     storage_key_for_id=self._storage_key,
                 )
-                if modified and (
-                    "_id" not in original_document
-                    or (
-                        replacement_document is None
-                        and isinstance(
-                            semantics.compiled_update_plan, CompiledUpdatePlan
-                        )
-                    )
+                if "_id" not in original_document or (
+                    replacement_document is None
+                    and isinstance(semantics.compiled_update_plan, CompiledUpdatePlan)
                 ):
                     assert_document_kept_storage_key(
-                        document,
-                        storage_key,
-                        storage_key_for_id=self._storage_key,
+                        document, storage_key, storage_key_for_id=self._storage_key,
                     )
-                if modified:
-                    validate_updated_size(
-                        document,
-                        semantics.dialect,
-                        allow_opaque=operation_context is None,
-                    )
+                validate_updated_size(
+                    document, semantics.dialect, allow_opaque=operation_context is None,
+                )
                 if not bypass_document_validation:
                     enforce_collection_document_validation(
                         document,
@@ -4320,46 +4286,37 @@ class MemoryEngine(AsyncStorageEngine):
                         indexes_view=indexes_view,
                     )
                     enforce_deadline(deadline)
-                    result = UpdateResult(
-                        matched_count=1,
-                        modified_count=1 if modified else 0,
+                    change_context = operation_context
+                    if change_context is not None and "_id" not in document:
+                        change_context = change_context.for_unpublishable_change()
+                    content = committed_change_content(
+                        change_context,
+                        original_document,
+                        document,
+                        (
+                            operation_context.change_operation_type
+                            if operation_context is not None
+                            else None
+                        )
+                        or "update",
+                        change,
+                    )
+                    commit_sequence = self._record_committed_change(
+                        change_context,
+                        self._change_payload(
+                            db_name=db_name, coll_name=coll_name, **content,
+                            post_image_available=post_image_enabled(collection_options),
+                        ),
                     )
                     captured = MutationOutcome(
-                        result=result,
+                        result=UpdateResult(matched_count=1, modified_count=1),
                         before_document=original_document,
-                        after_document=deepcopy(document),
-                        change=change,
+                        after_document=document,
+                        commit_sequence=commit_sequence,
+                        change=content
+                        if captures_changes(change_context)
+                        else None,
                     )
-                    if modified:
-                        change_context = operation_context
-                        if change_context is not None and "_id" not in document:
-                            change_context = change_context.for_unpublishable_change()
-                        content = committed_change_content(
-                            change_context,
-                            original_document,
-                            document,
-                            (
-                                operation_context.change_operation_type
-                                if operation_context is not None
-                                else None
-                            )
-                            or "update",
-                            change,
-                        )
-                        commit_sequence = self._record_committed_change(
-                            change_context,
-                            self._change_payload(
-                                db_name=db_name, coll_name=coll_name, **content,
-                                post_image_available=post_image_enabled(collection_options),
-                            ),
-                        )
-                        captured = replace(
-                            captured,
-                            commit_sequence=commit_sequence,
-                            change=content
-                            if captures_changes(change_context)
-                            else None,
-                        )
                 if on_commit is not None:
                     on_commit(captured)
                 return captured
@@ -4369,32 +4326,7 @@ class MemoryEngine(AsyncStorageEngine):
                 result = UpdateResult(matched_count=0, modified_count=0)
                 return MutationOutcome(result=result)
 
-            new_doc = deepcopy(
-                (
-                    upsert_seed
-                    if replacement_document is not None and upsert_seed is not None
-                    else (
-                        replacement_document
-                        if replacement_document is not None
-                        else (upsert_seed or {})
-                    )
-                ),
-            )
-            if replacement_document is None:
-                semantics.compiled_upsert_plan.apply(
-                    new_doc,
-                    variables=semantics.variables,
-                )
-            if "_id" not in new_doc:
-                new_doc["_id"] = ObjectId()
-            if replacement_document is not None:
-                new_doc = substitute_empty_root_timestamps(
-                    new_doc, semantics.variables.now
-                )
-            new_doc = document_with_id_first(new_doc)
-            assert_valid_upsert_document_id(
-                new_doc["_id"], is_replacement=replacement_document is not None
-            )
+            new_doc = materialize_upsert(upsert_seed, replacement_document, semantics)
             validate_updated_size(
                 new_doc,
                 semantics.dialect,

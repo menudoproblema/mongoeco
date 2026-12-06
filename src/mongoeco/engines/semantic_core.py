@@ -1,5 +1,6 @@
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass, field
 
 from mongoeco.api.operations import FindOperation, UpdateOperation
@@ -19,9 +20,21 @@ from mongoeco.core.expression_context import (
     ensure_expression_context,
 )
 from mongoeco.core.filtering import QueryEngine
+from mongoeco.core.identity import (
+    assert_valid_replacement_fields,
+    assert_valid_upsert_document_id,
+    document_with_id_first,
+    materialize_replacement_document,
+    preserve_and_validate_pipeline_id,
+    replacement_document_changed,
+    substitute_empty_root_timestamps,
+)
 from mongoeco.core.operation_context import OperationContext
 from mongoeco.core.operation_limits import enforce_deadline, operation_deadline
-from mongoeco.core.operators import CompiledExecutableUpdatePlan
+from mongoeco.core.operators import (
+    CompiledExecutableUpdatePlan,
+    apply_update_with_change,
+)
 from mongoeco.core.projections import _ProjectionExecutor
 from mongoeco.core.query_plan import MatchAll, QueryNode, ensure_query_plan
 from mongoeco.core.schema_validation import (
@@ -38,6 +51,8 @@ from mongoeco.errors import DocumentValidationFailure, WriteError
 from mongoeco.types import (
     CollationDocument,
     Document,
+    DocumentId,
+    ObjectId,
     ExecutionLineageStep,
     Filter,
     PhysicalPlanStep,
@@ -141,6 +156,49 @@ class EngineUpdateSemantics:
         if self.variables is not self.operation_context.expressions:
             message = "update variables diverge from OperationContext"
             raise ValueError(message)
+
+
+def materialize_matched_update(
+    original: Document,
+    replacement: Document | None,
+    semantics: EngineUpdateSemantics,
+    *,
+    capture: bool,
+) -> tuple[Document, bool, Document | None]:
+    """Derive the post-image and change before either engine touches storage."""
+    if replacement is None:
+        document = deepcopy(original)
+        modified, change = apply_update_with_change(
+            semantics.compiled_update_plan, document,
+            variables=semantics.variables, capture=capture,
+        )
+        return document, modified, change
+    document = materialize_replacement_document(original, replacement)
+    assert_valid_replacement_fields(document)
+    document = substitute_empty_root_timestamps(document, semantics.variables.now)
+    preserve_and_validate_pipeline_id(original, document, dialect=semantics.dialect)
+    return document, replacement_document_changed(original, document, replacement), None
+
+
+def materialize_upsert(
+    seed: Document | None,
+    replacement: Document | None,
+    semantics: EngineUpdateSemantics,
+    *,
+    new_object_id: Callable[[], DocumentId] = ObjectId,
+) -> Document:
+    document = deepcopy(seed if seed is not None else replacement or {})
+    if replacement is None:
+        semantics.compiled_upsert_plan.apply(document, variables=semantics.variables)
+    if "_id" not in document:
+        document["_id"] = new_object_id()
+    if replacement is not None:
+        document = substitute_empty_root_timestamps(document, semantics.variables.now)
+    document = document_with_id_first(document)
+    assert_valid_upsert_document_id(
+        document["_id"], is_replacement=replacement is not None
+    )
+    return document
 
 
 def compile_collection_validation_semantics(

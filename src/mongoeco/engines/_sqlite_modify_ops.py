@@ -11,22 +11,18 @@ from mongoeco.core.change_events import captures_changes
 from mongoeco.core.identity import (
     assert_document_kept_storage_key,
     assert_document_matches_storage_key,
-    assert_valid_replacement_fields,
-    assert_valid_upsert_document_id,
-    document_with_id_first,
-    materialize_replacement_document,
-    preserve_and_validate_pipeline_id,
-    replacement_document_changed,
-    substitute_empty_root_timestamps,
     updated_document_storage_key,
 )
-from mongoeco.core.operators import apply_update_with_change
 from mongoeco.core.query_plan import SelectedDocumentId
 from mongoeco.core.sorting import sort_documents
 from mongoeco.engines._sqlite_identity import store_identity
 from mongoeco.engines._sqlite_write_scope import sqlite_write_scope
 from mongoeco.engines.results import DeleteOutcome, MutationOutcome
-from mongoeco.engines.semantic_core import validate_updated_size
+from mongoeco.engines.semantic_core import (
+    materialize_matched_update,
+    materialize_upsert,
+    validate_updated_size,
+)
 from mongoeco.errors import DuplicateKeyError
 from mongoeco.types import (
     DeleteResult,
@@ -330,40 +326,16 @@ def update_with_operation(
             storage_key,
             storage_key_for_id=storage_key_for_id,
         )
-        document = (
-            materialize_replacement_document(
-                original_document,
-                replacement_document,
-            )
-            if replacement_document is not None
-            else deepcopy(original_document)
+        document, modified, change = materialize_matched_update(
+            original_document, replacement_document, semantics,
+            capture=captures_changes(getattr(semantics, "operation_context", None)),
         )
-        if replacement_document is not None:
-            assert_valid_replacement_fields(document)
-            document = substitute_empty_root_timestamps(
-                document, semantics.variables.now
-            )
-            preserve_and_validate_pipeline_id(
-                original_document, document, dialect=semantics.dialect
-            )
-        change = None
-        if replacement_document is not None:
-            modified = replacement_document_changed(
-                original_document, document, replacement_document
-            )
-        else:
-            modified, change = apply_update_with_change(
-                semantics.compiled_update_plan,
-                document,
-                variables=semantics.variables,
-                capture=captures_changes(getattr(semantics, "operation_context", None)),
-            )
         if not modified:
             result = UpdateResult(matched_count=1, modified_count=0)
             return MutationOutcome(
                 result=result,
-                before_document=deepcopy(original_document),
-                after_document=deepcopy(document),
+                before_document=original_document,
+                after_document=document,
             )
         updated_storage_key = updated_document_storage_key(
             original_document,
@@ -462,8 +434,8 @@ def update_with_operation(
             result = UpdateResult(matched_count=1, modified_count=1)
             return MutationOutcome(
                 result=result,
-                before_document=deepcopy(original_document),
-                after_document=deepcopy(document),
+                before_document=original_document,
+                after_document=document,
                 change=change,
             )
         except (NotImplementedError, TypeError):
@@ -527,8 +499,8 @@ def update_with_operation(
             result = UpdateResult(matched_count=1, modified_count=1)
             return MutationOutcome(
                 result=result,
-                before_document=deepcopy(original_document),
-                after_document=deepcopy(document),
+                before_document=original_document,
+                after_document=document,
                 change=change,
             )
         except sqlite3.IntegrityError as exc:
@@ -540,24 +512,8 @@ def update_with_operation(
         result = UpdateResult(matched_count=0, modified_count=0)
         return MutationOutcome(result=result)
 
-    new_doc = deepcopy(
-        upsert_seed
-        if replacement_document is not None and upsert_seed is not None
-        else (
-            replacement_document
-            if replacement_document is not None
-            else (upsert_seed or {})
-        )
-    )
-    if replacement_document is None:
-        semantics.compiled_upsert_plan.apply(new_doc, variables=semantics.variables)
-    if "_id" not in new_doc:
-        new_doc["_id"] = new_object_id()
-    if replacement_document is not None:
-        new_doc = substitute_empty_root_timestamps(new_doc, semantics.variables.now)
-    new_doc = document_with_id_first(new_doc)
-    assert_valid_upsert_document_id(
-        new_doc["_id"], is_replacement=replacement_document is not None
+    new_doc = materialize_upsert(
+        upsert_seed, replacement_document, semantics, new_object_id=new_object_id,
     )
     validate_updated_size(new_doc, semantics.dialect, upsert=True)
     if not bypass_document_validation:
