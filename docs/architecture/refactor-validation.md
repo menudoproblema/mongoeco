@@ -183,3 +183,81 @@ fila seleccionada y vuelve a comprobar el filtro original con su dialecto y
 collation. Se contrastaron consulta, conteo, incrementos por fila y borrado en
 MongoDB 7.0.26, 8.0.16 y 9.0.2 con PyMongo 4.20.2. El focal también incluye
 un dialecto local que compara texto sin distinguir mayúsculas.
+
+## Catálogo SQLite antes de la fase 4
+
+Se contrastó el commit `c6048ab9` con PyMongo 4.20.2 y tres servidores
+temporales. El caso usa los mismos documentos y el mismo orden de operaciones
+en Memory, SQLite y MongoDB. La consulta en todas las filas es `{"tags":"y"}`.
+
+1. Insertar `{_id:1, active:true, tags:["y","x","y"]}` y
+   `{_id:2, active:false, tags:["y"]}`. Leer los identificadores.
+2. Crear el índice ascendente `eligible` en `tags` con
+   `partialFilterExpression: {active:true}`. Repetir la consulta.
+3. Insertar `{_id:3, active:false, tags:["y"]}`. Repetir la consulta y el
+   conteo. Ejecutar `validate` con `full:true`.
+4. Ejecutar `update_many` con el mismo filtro y `$set: {seen:true}`.
+   Leer toda la colección para comprobar los identificadores modificados.
+   Aplicar `delete_many` con el mismo filtro y comprobar el contador.
+
+| Motor y dialecto | IDs antes del índice | Tras crear el índice | Tras insertar el tercero | Conteo / modificados / borrados | Claves de `_id_` / `eligible` |
+|---|---|---|---|---|---|
+| MongoDB 7.0.26, 8.0.16 y 9.0.2 | 1, 2 | 1, 2 | 1, 2, 3 | 3 / 3 / 3 | 3 / 2 |
+| Memory 7.0, 8.0 y 9.0 | 1, 2 | 1, 2 | 1, 2, 3 | 3 / 3 / 3 | 1 / 1 |
+| SQLite 7.0 y 8.0 | 1, 2 | 1 | 1, 3 | 2 / 2 / 2 | 1 / 1 |
+| SQLite 9.0 | 1, 2 | 1, 2 | 1, 2, 3 | 3 / 3 / 3 | 1 / 1 |
+
+En SQLite, crear el índice excluyó la fila 2 de sus entradas físicas. La
+escritura posterior añadió una entrada para la fila 3, aunque tenía el mismo
+`active:false`. En 7.0 y 8.0 la ruta de selección usó ese conjunto incompleto.
+La fila 2 seguía en la colección tras el borrado. Corregir solo el mantenimiento
+de entradas haría que esa ruta omitiera también la fila 3. El planificador
+necesita demostrar que el filtro de la consulta implica el filtro parcial, o
+usar un acceso que conserve todos los candidatos.
+
+En otro fichero desechable se crearon dos documentos con `tags:["a","a","b"]`
+y `tags:["b","c"]` y un índice completo en `tags`. Había cuatro entradas
+multikey. Se quitó una y se duplicó otra conservando la cardinalidad total.
+Antes y después, `validate` devolvió `valid:true`, `nrecords:2` y
+`keysPerIndex.tags:1`. El verificador debe comparar valor, localizador y
+multiplicidad bajo una misma lectura, y distinguir las claves lógicas de
+las filas auxiliares que utiliza SQLite para acelerar ciertas consultas.
+
+### Coste de buscar un elemento de texto en un array
+
+Se repitió el corpus de la revisión en SQLite sobre fichero, dialecto 7.0,
+CPython 3.14.5 y SQLite 3.53.4. Cada documento tenía `_id=f"id{i:06d}"`,
+`v=i` y `tags=[f"t{i%50}",f"u{i%333}"]`. Se barajaron con `Random(1)`.
+Se materializó `find({"tags":"u7"})` y se comprobaron todos los identificadores
+en cada repetición. Tiempos medianos de cinco lecturas tras calentar cada plan.
+Una lectura adicional con un callback por cada mil instrucciones de la máquina
+virtual SQLite midió el trabajo, por separado del cronometraje.
+
+| Documentos | Aciertos | Sin índice, ms | Con índice, ms | Miles de instrucciones sin / con índice |
+|---:|---:|---:|---:|---:|
+| 400 | 2 | 1,14 | 16,46 | 12 / 1.928 |
+| 800 | 3 | 1,27 | 58,41 | 24 / 7.695 |
+| 1.600 | 5 | 1,90 | 228,72 | 48 / 30.750 |
+
+Sobre el SQL capturado en la conexión de lectura, `EXPLAIN QUERY PLAN`
+mostró una búsqueda de documentos por namespace y una subconsulta correlacionada
+que accedía a `multikey_entries` por `collection_id` e `index_name`. El valor
+buscado quedaba fuera de las columnas de acceso. Al duplicar el corpus se
+cuadruplicó el trabajo con índice en los dos intervalos observados.
+
+El orden de implementación de esta fase queda así para conservar una referencia
+independiente en cada paso.
+
+1. Verificar entradas físicas y contar claves lógicas. Cubrir explícitamente la
+   pérdida y duplicación compensadas y la ausencia de escrituras de reparación
+   al validar.
+2. Proteger selección y mantenimiento de índices parciales. Incluir lecturas,
+   ventanas, conteos y mutaciones antes y después de crear el índice, también
+   tras reabrir una base escrita con la versión anterior.
+3. Corregir rename y la reutilización del nombre original. Versionar el backfill
+   y comprobar rollback, dos clientes y cero escrituras de backfill en la
+   segunda apertura. Validar entradas en copias de fixtures históricas.
+4. Optimizar esta consulta sobre un índice elegible. Comparar IDs y SQL
+   ejecutado con índice, sin índice y con la traducción desactivada en los
+   tres dialectos. El contador de trabajo permite evaluar el escalado sin
+   fijar en CI un umbral de milisegundos dependiente del equipo.
