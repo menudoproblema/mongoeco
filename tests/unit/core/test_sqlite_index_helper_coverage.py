@@ -67,9 +67,6 @@ class SQLiteIndexHelperCoverageTests(unittest.TestCase):
             "invalidate_collection_features_cache": lambda *_args: None,
             "load_indexes": lambda *_args: [],
             "supports_multikey_index": lambda *_args: False,
-            "physical_index_name": lambda *_args: "idx",
-            "physical_multikey_index_name": lambda *_args: "idx_multi",
-            "physical_scalar_index_name": lambda *_args: "idx_scalar",
             "is_builtin_id_index": lambda _keys: False,
             "replace_multikey_entries_for_document": lambda *_args: None,
             "replace_scalar_entries_for_document": lambda *_args: None,
@@ -102,9 +99,6 @@ class SQLiteIndexHelperCoverageTests(unittest.TestCase):
                 invalidate_collection_features_cache=lambda *_args: None,
                 load_indexes=lambda *_args: [],
                 supports_multikey_index=lambda *_args: False,
-                physical_index_name=lambda *_args: "idx",
-                physical_multikey_index_name=lambda *_args: "idx_multi",
-                physical_scalar_index_name=lambda *_args: "idx_scalar",
                 is_builtin_id_index=lambda _keys: False,
                 replace_multikey_entries_for_document=lambda *_args: None,
                 replace_scalar_entries_for_document=lambda *_args: None,
@@ -371,9 +365,6 @@ class SQLiteIndexHelperCoverageTests(unittest.TestCase):
                     invalidate_collection_features_cache=lambda *_args: None,
                     load_indexes=lambda *_args: [],
                     supports_multikey_index=lambda *_args: False,
-                    physical_index_name=lambda *_args: "physical_kind_idx",
-                    physical_multikey_index_name=lambda *_args: "multi_kind_idx",
-                    physical_scalar_index_name=lambda *_args: "scalar_kind_idx",
                     is_builtin_id_index=lambda _keys: False,
                     replace_multikey_entries_for_document=lambda *_args: None,
                     replace_scalar_entries_for_document=lambda *_args: None,
@@ -389,7 +380,7 @@ class SQLiteIndexHelperCoverageTests(unittest.TestCase):
                     """
                     SELECT name
                     FROM sqlite_master
-                    WHERE type = 'index' AND name IN ('physical_kind_idx', 'scalar_kind_idx')
+                    WHERE type = 'index' AND tbl_name IN ('documents', 'scalar_index_entries')
                     ORDER BY name
                     """
                 ).fetchall(),

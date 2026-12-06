@@ -3505,9 +3505,6 @@ class SQLiteInternalHelperTests(unittest.TestCase):
                 invalidate_collection_features_cache=lambda *_args: None,
                 load_indexes=lambda *_args: [],
                 supports_multikey_index=lambda *_args: False,
-                physical_index_name=lambda *_args: "physical_idx",
-                physical_multikey_index_name=lambda *_args: "multikey_idx",
-                physical_scalar_index_name=lambda *_args: "scalar_idx",
                 is_builtin_id_index=lambda keys: keys == [("_id", 1)],
                 replace_multikey_entries_for_document=lambda *_args: None,
                 replace_scalar_entries_for_document=lambda *_args: None,
@@ -3606,7 +3603,6 @@ class SQLiteInternalHelperTests(unittest.TestCase):
                 commit_write=lambda current: commit(current),
                 rollback_write=lambda current: rollback(current),
                 ensure_search_backend=lambda *_args: backend_calls.append("ensure"),
-                physical_search_index_name=lambda *_args: "fts_idx",
                 pending_ready_at=lambda: 42.0,
             )
             self.assertEqual(name, "search_idx")
@@ -3617,7 +3613,7 @@ class SQLiteInternalHelperTests(unittest.TestCase):
             ).fetchall()
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0][0], "search")
-            self.assertEqual(rows[0][2], "fts_idx")
+            self.assertTrue(rows[0][2].startswith("fts_"))
 
             documents = search_admin.list_search_index_documents(
                 [(definition, "fts_idx", 42.0)],
@@ -3641,7 +3637,6 @@ class SQLiteInternalHelperTests(unittest.TestCase):
                 ensure_search_backend=lambda *_args: (_ for _ in ()).throw(
                     AssertionError("unexpected backend rebuild")
                 ),
-                physical_search_index_name=lambda *_args: "fts_idx",
                 pending_ready_at=lambda: 84.0,
             )
             self.assertEqual(same_name, "search_idx")
@@ -3662,7 +3657,6 @@ class SQLiteInternalHelperTests(unittest.TestCase):
                     commit_write=lambda _conn: None,
                     rollback_write=lambda current: rollback(current),
                     ensure_search_backend=lambda *_args: None,
-                    physical_search_index_name=lambda *_args: "fts_idx",
                     pending_ready_at=lambda: 84.0,
                 )
             self.assertTrue(rollback.called)

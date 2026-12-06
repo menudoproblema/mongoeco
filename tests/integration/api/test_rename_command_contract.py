@@ -1,6 +1,9 @@
 """Atomic destination replacement, including failure and resource preservation."""
 
 import asyncio
+import shutil
+
+from pathlib import Path
 
 import pytest
 
@@ -184,3 +187,107 @@ def test_rename_replaces_destination_search_resources_and_preserves_them_on_fail
         assert found(target) == ["target"]
         client.admin.command(command)
         assert found(target) == ["source"]
+
+
+def test_rename_reuses_names_independently_for_ordered_text_and_vector(tmp_path):
+    path = str(tmp_path / "rename.sqlite")
+    text_definition = {"mappings": {"dynamic": True}}
+    vector_definition = {
+        "fields": [
+            {
+                "type": "vector",
+                "path": "v",
+                "numDimensions": 2,
+                "similarity": "cosine",
+            }
+        ]
+    }
+    text = [{"$search": {"index": "text", "text": {"query": "match", "path": "title"}}}]
+    vector = [
+        {
+            "$vectorSearch": {
+                "index": "vector",
+                "path": "v",
+                "queryVector": [1.0, 0.0],
+                "limit": 1,
+                "numCandidates": 5,
+            }
+        }
+    ]
+
+    def populate(coll, record_id):
+        coll.insert_one(
+            {"_id": record_id, "v": [1.0, 0.0], "title": "match", "keys": [record_id]}
+        )
+        coll.create_index("keys", name="by_key")
+        coll.create_search_index(SearchIndexModel(text_definition, name="text"))
+        coll.create_search_index(
+            SearchIndexModel(vector_definition, name="vector", type="vectorSearch")
+        )
+
+    def check(coll, record_id):
+        assert [d["_id"] for d in coll.find({"keys": record_id})] == [record_id]
+        for pipeline in (text, vector):
+            assert [d["_id"] for d in coll.aggregate(pipeline)] == [record_id]
+
+    with (
+        MongoClient(SQLiteEngine(path)) as writer,
+        MongoClient(SQLiteEngine(path)) as reader,
+    ):
+        populate(writer.db.source, "first")
+        populate(writer.db.target, "obsolete")
+        check(reader.db.source, "first")
+        check(reader.db.target, "obsolete")
+        writer.db.source.rename("target", dropTarget=True)
+        populate(writer.db.source, "second")
+        for client in (writer, reader):
+            check(client.db.target, "first")
+            check(client.db.source, "second")
+            for name in ("source", "target"):
+                assert client.db.validate_collection(name)["valid"]
+        reader.db.source.update_one({"_id": "second"}, {"$set": {"keys": ["fresh"]}})
+        assert writer.db.source.find_one({"keys": "fresh"})["_id"] == "second"
+        assert writer.db.target.find_one({"keys": "fresh"}) is None
+        assert writer.db.validate_collection("source")["valid"]
+        assert writer.db.validate_collection("target")["valid"]
+        writer.db.target.update_search_index("text", text_definition)
+        writer.db.source.drop()
+        check(writer.db.target, "first")
+
+    with MongoClient(SQLiteEngine(path)) as reopened:
+        check(reopened.db.target, "first")
+        assert reopened.db.validate_collection("target")["valid"]
+
+
+@pytest.mark.parametrize("release", ["4.5.0-bridge", "4.10.1-preparation"])
+def test_rename_preserves_historical_physical_index_ownership(tmp_path, release):
+    fixture = (
+        Path(__file__).parents[2] / "fixtures" / "sqlite" / f"mongoeco-{release}.sqlite"
+    )
+    path = shutil.copyfile(fixture, tmp_path / "bridge.sqlite")
+    with MongoClient(SQLiteEngine(str(path))) as client:
+        coll = client.bridge.items
+        before = list(coll.find({}).sort("_id"))
+        assert before
+        coll.rename("archive")
+        coll.insert_one({"_id": "new", "kind": "new", "title": "different"})
+        coll.create_index("kind", name="kind_1")
+        coll.create_search_index(
+            SearchIndexModel({"mappings": {"dynamic": True}}, name="by_text")
+        )
+        coll.drop()
+    with MongoClient(SQLiteEngine(str(path))) as reopened:
+        coll = reopened.bridge.archive
+        assert list(coll.find({}).sort("_id")) == before
+        assert reopened.bridge.validate_collection("archive")["valid"]
+        hits = coll.aggregate(
+            [
+                {
+                    "$search": {
+                        "index": "by_text",
+                        "text": {"query": "bridge", "path": "title"},
+                    }
+                }
+            ]
+        )
+        assert {hit["_id"] for hit in hits} == {row["_id"] for row in before}

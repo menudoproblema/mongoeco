@@ -1409,7 +1409,6 @@ def create_search_index_sync(
                 current_physical,
             )
         ),
-        physical_search_index_name=engine._physical_search_index_name,
         pending_ready_at=lambda: pending_search_index_ready_at(engine),
     )
     engine._mark_search_backend_changed(db_name, coll_name)
@@ -1470,7 +1469,6 @@ def update_search_index_sync(
                 current_physical,
             )
         ),
-        physical_search_index_name=engine._physical_search_index_name,
         pending_ready_at=lambda: pending_search_index_ready_at(engine),
     )
     engine._mark_search_backend_changed(db_name, coll_name)

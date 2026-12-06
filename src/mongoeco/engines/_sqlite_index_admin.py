@@ -4,6 +4,7 @@ import sqlite3
 
 from collections.abc import Callable, Iterable
 from copy import deepcopy
+from uuid import uuid4
 
 from mongoeco.core.codec import DocumentCodec
 from mongoeco.core.json_compat import json_dumps_compact
@@ -75,9 +76,6 @@ def create_index(
     invalidate_collection_features_cache: Callable[[str, str], None],
     load_indexes: Callable[[str, str], list[EngineIndexRecord]],
     supports_multikey_index: Callable[[list[str], bool], bool],
-    physical_index_name: Callable[[str, str, str], str],
-    physical_multikey_index_name: Callable[[str, str, str], str],
-    physical_scalar_index_name: Callable[[str, str, str], str],
     is_builtin_id_index: Callable[[IndexKeySpec], bool],
     replace_multikey_entries_for_document: Callable[
         [sqlite3.Connection, str, str, str, Document, EngineIndexRecord], None
@@ -158,19 +156,13 @@ def create_index(
     if index_name == "_id_":
         raise OperationFailure("Conflicting index definition for '_id_'")
     ordered_index = is_ordered_index_spec(normalized_keys)
-    physical_name = (
-        physical_index_name(db_name, coll_name, index_name) if ordered_index else None
-    )
+    # Persist the physical owner independently of renameable namespaces.
+    owner = uuid4().hex if ordered_index else None
+    physical_name = f"idx_{owner}" if ordered_index else None
     multikey = ordered_index and supports_multikey_index(fields, unique)
-    multikey_physical_name = (
-        physical_multikey_index_name(db_name, coll_name, index_name)
-        if multikey
-        else None
-    )
+    multikey_physical_name = f"mkidx_{owner}" if multikey else None
     scalar_physical_name = (
-        physical_scalar_index_name(db_name, coll_name, index_name)
-        if ordered_index and len(fields) == 1
-        else None
+        f"scidx_{owner}" if ordered_index and len(fields) == 1 else None
     )
 
     enforce_deadline_fn(deadline)

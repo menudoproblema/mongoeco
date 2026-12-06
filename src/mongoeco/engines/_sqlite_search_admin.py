@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable
+from uuid import uuid4
 
 from mongoeco.core.operation_limits import enforce_deadline
 from mongoeco.core.json_compat import json_dumps_compact, json_loads
@@ -44,11 +45,9 @@ def create_search_index(
     commit_write: Callable[[sqlite3.Connection], None],
     rollback_write: Callable[[sqlite3.Connection], None],
     ensure_search_backend: Callable[[sqlite3.Connection, str, str, SearchIndexDefinition, str | None], str | None],
-    physical_search_index_name: Callable[[str, str, str], str],
     pending_ready_at: Callable[[], float | None],
 ) -> str:
     normalized_definition = normalize_search_index_definition(definition)
-    physical_name = physical_search_index_name(db_name, coll_name, normalized_definition.name)
     with sqlite_write_scope(
         conn,
         begin_write=begin_write,
@@ -76,6 +75,7 @@ def create_search_index(
                 )
             return normalized_definition.name
         enforce_deadline(deadline)
+        physical_name = f"fts_{uuid4().hex}"
         conn.execute(
             """
             INSERT INTO search_indexes (
@@ -115,7 +115,6 @@ def update_search_index(
     rollback_write: Callable[[sqlite3.Connection], None],
     drop_search_backend: Callable[[sqlite3.Connection, str | None], None],
     ensure_search_backend: Callable[[sqlite3.Connection, str, str, SearchIndexDefinition, str | None], str | None],
-    physical_search_index_name: Callable[[str, str, str], str],
     pending_ready_at: Callable[[], float | None],
 ) -> None:
     with sqlite_write_scope(
@@ -140,7 +139,7 @@ def update_search_index(
         )
         enforce_deadline(deadline)
         drop_search_backend(conn, row[1])
-        physical_name = physical_search_index_name(db_name, coll_name, name)
+        physical_name = row[1] or f"fts_{uuid4().hex}"
         conn.execute(
             """
             UPDATE search_indexes

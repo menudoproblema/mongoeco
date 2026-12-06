@@ -284,3 +284,24 @@ identificadores, conteos, actualizaciones y borrados que los tres servidores.
 El test cubre claves escalares y arrays, cambio de pertenencia al índice en
 ambos sentidos, ventana ordenada y reapertura. Las rutas que solo conocen el
 campo usan un índice completo y visible o conservan la evaluación del filtro.
+
+### Renombrado y reutilización del nombre anterior
+
+Los índices nuevos tienen nombres físicos persistidos independientes del nombre
+de la colección. Se eliminan tres callbacks de generación de nombres ordinarios.
+Actualizar un índice Search conserva su recurso físico. Después de un rename se
+invalidan las cachés locales de búsqueda de ambos namespaces. Una prueba con un
+segundo cliente que ya había leído ambas colecciones detectó una causa adicional
+de resultados vacíos: el identificador de colección cacheado seguía apuntando al
+antiguo destino. Sobre fichero se consulta el identificador en la conexión que
+lee o escribe las entradas auxiliares.
+
+Se contrastó rename con dropTarget, recreación del mismo índice en el namespace
+original, lecturas con hint, borrado del original y validate del destino con
+PyMongo 4.20.2 y MongoDB 7.0.26, 8.0.16 y 9.0.2. Los focales locales cubren
+también índices textuales y vectoriales, escritura desde el segundo cliente y
+copias de las bases 4.5.0 y 4.10.1. En un fichero SQLite nuevo con un índice
+multikey y dos entradas distintas por registro, tres lotes por tamaño dieron
+medianas de 34,62 → 35,21 ms (200), 68,46 → 77,40 ms (400) y
+147,34 → 153,77 ms (800) respecto a `e9b9f7ee`. El coste adicional afecta a
+la resolución del namespace compartido entre clientes.

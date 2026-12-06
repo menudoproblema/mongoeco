@@ -1958,9 +1958,12 @@ class SQLiteEngine(AsyncStorageEngine):
         create: bool = False,
     ) -> int | None:
         cache_key = (db_name, coll_name)
-        cached = self._collection_id_cache.get(cache_key)
-        if cached is not None:
-            return cached
+        # A second file-backed client can rename and reuse this namespace.
+        # Resolve its owner in the same SQLite snapshot as the indexed operation.
+        if self._path == ":memory:":
+            cached = self._collection_id_cache.get(cache_key)
+            if cached is not None:
+                return cached
         row = conn.execute(
             """
             SELECT collection_id, rowid
@@ -1997,7 +2000,8 @@ class SQLiteEngine(AsyncStorageEngine):
                 (collection_id, db_name, coll_name),
             )
         resolved = int(collection_id)
-        self._collection_id_cache[cache_key] = resolved
+        if self._path == ":memory:":
+            self._collection_id_cache[cache_key] = resolved
         return resolved
 
     def _translate_multikey_exists_clause(
@@ -3551,11 +3555,20 @@ class SQLiteEngine(AsyncStorageEngine):
                 for lang in (default_language, language_override)
             ):
                 raise OperationFailure(message)
+            if is_ordered_index_spec(parsed_keys):
+                physical_name = physical_name or self._physical_index_name(
+                    db_name, coll_name, name
+                )
+                if len(parsed_fields) == 1 and not scalar_physical_name:
+                    scalar_physical_name = self._physical_scalar_index_name(
+                        db_name, coll_name, name
+                    )
+            else:
+                physical_name = scalar_physical_name = None
             indexes.append(
                 EngineIndexRecord(
                     name=name,
-                    physical_name=physical_name
-                    or self._physical_index_name(db_name, coll_name, name),
+                    physical_name=physical_name,
                     fields=parsed_fields,
                     key=parsed_keys,
                     unique=bool(unique_flag),
@@ -3581,16 +3594,7 @@ class SQLiteEngine(AsyncStorageEngine):
                         coll_name,
                         name,
                     ),
-                    scalar_physical_name=scalar_physical_name
-                    or (
-                        self._physical_scalar_index_name(
-                            db_name,
-                            coll_name,
-                            name,
-                        )
-                        if len(parsed_fields) == 1
-                        else None
-                    ),
+                    scalar_physical_name=scalar_physical_name,
                 ),
             )
         return indexes
@@ -6428,9 +6432,6 @@ class SQLiteEngine(AsyncStorageEngine):
                     invalidate_collection_features_cache=self._invalidate_collection_features_cache,
                     load_indexes=self._load_indexes,
                     supports_multikey_index=self._supports_multikey_index,
-                    physical_index_name=self._physical_index_name,
-                    physical_multikey_index_name=self._physical_multikey_index_name,
-                    physical_scalar_index_name=self._physical_scalar_index_name,
                     is_builtin_id_index=self._is_builtin_id_index,
                     validate_ttl_index_candidates=lambda ttl_indexes: (
                         self._assert_expired_documents_have_stable_identity_sync(
@@ -6916,6 +6917,8 @@ class SQLiteEngine(AsyncStorageEngine):
                     invalidate_collection_id_cache=self._invalidate_collection_id_cache,
                     invalidate_collection_features_cache=self._invalidate_collection_features_cache,
                 )
+                self._mark_search_backend_changed(db_name, coll_name)
+                self._mark_search_backend_changed(db_name, new_name)
 
     def _drop_collection_sync(
         self,

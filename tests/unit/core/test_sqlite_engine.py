@@ -1469,9 +1469,8 @@ class SQLiteEngineTests(unittest.IsolatedAsyncioTestCase):
                 await engine.create_index(
                     "db", "coll", ["tags"], unique=False, name="idx_tags"
                 )
-                physical_name = engine._physical_multikey_index_name(
-                    "db", "coll", "idx_tags"
-                )
+                index = engine._load_indexes("db", "coll")[0]
+                physical_name = index.multikey_physical_name
                 conn = engine._require_connection()
                 conn.execute(
                     f"DROP INDEX IF EXISTS {engine._quote_identifier(physical_name)}"
@@ -1750,7 +1749,7 @@ class SQLiteEngineTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(DuplicateKeyError):
                 await engine.create_index("db", "dups", ["email"], unique=True)
 
-            physical_name = engine._physical_index_name("db", "coll", "idx")
+            physical_name = engine._load_indexes("db", "coll")[0].physical_name
             created = (
                 engine._require_connection()
                 .execute(
@@ -3830,7 +3829,7 @@ class SQLiteEngineTests(unittest.IsolatedAsyncioTestCase):
         await engine.connect()
         try:
             await engine.create_index("db", "coll", ["email"], unique=True, name="idx")
-            physical_name = engine._physical_index_name("db", "coll", "idx")
+            physical_name = engine._load_indexes("db", "coll")[0].physical_name
 
             await engine.drop_collection("db", "coll")
 
