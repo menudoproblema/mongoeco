@@ -65,10 +65,18 @@ class MiscCoverageTests(unittest.TestCase):
             ),
         )
         session = ClientSession()
-        self.assertEqual(
-            session._error_labels(type("E", (), {"error_labels": "bad"})()),
-            (),
-        )
+        error = RuntimeError("malformed labels")
+        error.error_labels = "TransientTransactionError"
+        attempts = []
+
+        def write(active):
+            attempts.append(active.transaction_number)
+            raise error
+
+        with self.assertRaises(RuntimeError) as caught:
+            session.with_transaction(write)
+        self.assertIs(caught.exception, error)
+        self.assertEqual(len(attempts), 1)
 
     def test_runtime_attempt_lifecycle_rejects_empty_candidate_server_lists(self):
         class StubConnections:
