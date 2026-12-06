@@ -601,3 +601,44 @@ Para el conteo estimado hay que conservar sesión, TTL, plazos y metadatos,
 y comprobar con un consumidor SPI el camino de un motor externo. Estos tres
 contadores permiten detectar regresiones con independencia de la velocidad
 de la máquina.
+
+### Coste de admisión de la caché vectorial de Memory
+
+En el mismo wheel se crearon documentos con `_id` entero y un vector `v`
+de componentes uniformes con semilla 741. El índice solo declara el campo de
+vector y similitud coseno. Dos consultas idénticas devolvieron los mismos ocho
+identificadores. Para la primera se llamó al estimador de la propia caché con
+el límite configurado y, si rechazaba la entrada, con un límite diagnóstico
+de 1 GiB. La decisión real mantuvo el límite de 32 MiB por entrada.
+
+| Corpus | Bytes estimados del índice | Claves escalares distintas para la ruta `v` | Aciertos / fallos / rechazos en dos consultas |
+|---|---:|---:|---:|
+| 256 × 32 | 7.825.465 | 8.192 | 1 / 1 / 0 |
+| 200 × 1.536 | 270.952.749 | 307.200 | 0 / 2 / 2 |
+
+El grafo grande excede también el presupuesto total de 64 MiB. El
+materializador indexa como valores escalares las coordenadas del vector aun
+en este caso sin filtro. Para la fase 7 conviene medir el coste de materializar
+solo las rutas escalares que vaya a utilizar el prefiltro, conservando el
+resultado de los filtros mediante evaluación residual si procede. La estimación
+de bytes describe el criterio de admisión del motor. El pico de RSS, el
+coste de construcción y el recall necesitan medidas independientes.
+
+### Coste de cargar el cliente
+
+En cinco procesos nuevos con el wheel y el SDK instalados, se midieron las
+medianas por paso. `import mongoeco` cargó dos módulos del paquete en 1,52 ms.
+`from mongoeco import MongoClient` llevó el total a 203 e invirtió 258,92 ms
+adicionales. En ese punto ya estaban en `sys.modules` NumPy, Shapely,
+msgspec, jsonschema, CXP, rpds, PyMongo y bson. USearch seguía sin cargar.
+Abrir el cliente Memory añadió 11,44 ms y dejó 219 módulos del paquete.
+Insertar un documento y leerlo por identidad costó otros 0,77 ms. El primer
+`explain` de esa consulta costó 227,69 ms y el segundo 72,90 ms.
+Había una suite pytest ejecutándose en paralelo. Los tiempos caracterizan
+este entorno y los recuentos identifican el paso donde se cargan dependencias.
+
+La investigación de la fase 7 debe empezar en la resolución de
+`MongoClient` y en la proyección del catálogo al generar `explain`.
+Un consumidor debe poder modificar la respuesta de `explain` sin afectar
+a las llamadas siguientes. La prueba mínima del árbol de trabajo conservó
+la ida y vuelta de UUID estándar en Memory y SQLite sin bson ni PyMongo.
