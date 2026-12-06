@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 import unittest
 
 from mongoeco import AsyncMongoClient, MongoClient
@@ -70,3 +71,99 @@ class SyncSQLitePushdownEquivalenceTests(unittest.TestCase):
 
         self.assertEqual(optimized, unoptimized)
         self.assertEqual(optimized, expected)
+
+    def test_literal_and_numeric_paths_select_and_mutate_the_same_documents(self):
+        documents = [
+            {"_id": 1, "a": [8], "a[0]": 4, "d": {"0": "hit"}},
+            {"_id": 2, "a": [4], "a[0]": 8, "d": ["hit"]},
+            {"_id": 3, "a": [], "d": {"0": "miss"}},
+        ]
+        for dialect in ("7.0", "8.0", "9.0"):
+            for indexed in (False, True):
+                with self.subTest(dialect=dialect, indexed=indexed), MongoClient(
+                    SQLiteEngine(), mongodb_dialect=dialect
+                ) as client:
+                    coll = client.db.items
+                    coll.insert_many(documents)
+                    if indexed:
+                        coll.create_index("a[0]")
+                        coll.create_index("d.0")
+                    self.assertEqual(coll.find_one({"a[0]": 4})["_id"], 1)
+                    self.assertEqual(coll.count_documents({"d.0": "hit"}), 2)
+                    ids = [row["_id"] for row in coll.find({"d.0": "hit"}).sort("_id")]
+                    self.assertEqual(ids, [1, 2])
+                    changed = coll.update_one({"a[0]": 4}, {"$set": {"a[0]": 9}})
+                    self.assertEqual(changed.modified_count, 1)
+                    self.assertEqual(
+                        coll.find_one({"_id": 1}), {**documents[0], "a[0]": 9}
+                    )
+                    coll.update_one({"d.0": "miss"}, {"$unset": {"d.0": ""}})
+                    self.assertEqual(coll.find_one({"_id": 3})["d"], {})
+                    self.assertEqual(coll.delete_many({"a[0]": 8}).deleted_count, 1)
+                    self.assertEqual(coll.find_one({"_id": 1})["a"], [8])
+
+    def test_empty_and_large_membership_preserve_counts_windows_and_mutations(self):
+        for dialect in ("7.0", "8.0", "9.0"):
+            for indexed in (False, True):
+                with (
+                    self.subTest(dialect=dialect, indexed=indexed),
+                    MongoClient(SQLiteEngine(), mongodb_dialect=dialect) as client,
+                ):
+                    coll = client.db.items
+                    coll.insert_many(
+                        [
+                            {"_id": 1, "v": [18, 19]},
+                            {"_id": 2, "v": 21},
+                            {"_id": 3, "v": "21"},
+                            {"_id": 4},
+                        ]
+                    )
+                    if indexed:
+                        coll.create_index("v")
+                    large = [*range(500), 18]
+                    self.assertEqual(coll.count_documents({"v": {"$in": []}}), 0)
+                    self.assertEqual(coll.count_documents({"v": {"$nin": []}}), 4)
+                    matches = {"v": {"$in": large}}
+                    self.assertEqual(coll.count_documents(matches), 2)
+                    page = coll.find(matches).sort("_id", -1).skip(1).limit(1)
+                    self.assertEqual([row["_id"] for row in page], [1])
+                    self.assertEqual(
+                        coll.update_many(
+                            matches, {"$set": {"hit": True}}
+                        ).modified_count,
+                        2,
+                    )
+                    self.assertEqual(
+                        coll.delete_many({"v": {"$nin": large}}).deleted_count, 2
+                    )
+                    self.assertEqual(
+                        coll.delete_many({"v": {"$in": []}}).deleted_count, 0
+                    )
+                    self.assertEqual(coll.count_documents({"hit": True}), 2)
+
+    def test_membership_budget_observes_connection_limits_for_nested_predicates(self):
+        engine = SQLiteEngine()
+        with MongoClient(engine) as client:
+            coll = client.db.items
+            coll.insert_many([{"_id": i, "v": [i], "n": i} for i in range(10)])
+            coll.create_index("v")
+            conn = engine._require_connection()
+            for category, budget in (
+                (sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 30),
+                (sqlite3.SQLITE_LIMIT_EXPR_DEPTH, 30),
+            ):
+                old_limit = conn.setlimit(category, budget)
+                try:
+                    spec = {
+                        "$or": [
+                            {"v": {"$in": [1, 2, 3, 4]}},
+                            {"n": {"$in": [3, 4, 5, 6]}},
+                        ]
+                    }
+                    self.assertEqual(coll.count_documents(spec), 6)
+                    self.assertEqual(
+                        [doc["_id"] for doc in coll.find(spec).sort("_id").limit(3)],
+                        [1, 2, 3],
+                    )
+                finally:
+                    conn.setlimit(category, old_limit)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 
 from typing import TYPE_CHECKING, Any
@@ -100,8 +101,10 @@ def json_path_for_field(field: str) -> str:
     parts = field.split('.')
     path = '$'
     for part in parts:
-        if part.isdigit():
+        if path != '$' and part.isascii() and part.isdecimal():
             path += f'[{part}]'
+        elif not part.isidentifier() and not part.isdecimal():
+            path += '.' + json.dumps(part, ensure_ascii=False)
         else:
             path += f'.{part}'
     return path
@@ -772,6 +775,8 @@ def _translate_membership(
     negated: bool,
     null_matches_undefined: bool = False,
 ) -> SqlFragment:
+    if not values:
+        return ("1" if negated else "0"), []
     if any(binary_parts(value) is not None for value in values):
         message = 'Binary membership requires semantic fallback'
         raise NotImplementedError(message)
@@ -797,7 +802,7 @@ def _translate_membership(
                 params,
             )
         return wrapped, params
-    if not values or any(
+    if any(
         not _is_supported_scalar(value) and value is not None
         for value in values
     ):

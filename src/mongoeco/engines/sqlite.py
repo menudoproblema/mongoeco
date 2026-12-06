@@ -2173,6 +2173,8 @@ class SQLiteEngine(AsyncStorageEngine):
         plan: InCondition,
         index: EngineIndexRecord,
     ) -> tuple[str, list[object]]:
+        if not plan.values:
+            return "0", []
         clauses: list[str] = []
         params: list[object] = []
         for value in plan.values:
@@ -2595,6 +2597,10 @@ class SQLiteEngine(AsyncStorageEngine):
         coll_name: str,
         field: str,
     ) -> bool:
+        # A dotted numeric component can name an object field or an array
+        # element. A static JSON1 path chooses one even in a mixed collection.
+        if any(part.isdigit() for part in field.split(".")[1:]):
+            return True
         feature_key = (db_name, coll_name, f"traverses_array:{field}")
         if feature_key in self._collection_features_cache:
             return self._collection_features_cache[feature_key]

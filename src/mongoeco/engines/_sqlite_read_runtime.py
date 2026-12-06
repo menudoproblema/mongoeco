@@ -4,7 +4,14 @@ import sqlite3
 from typing import TYPE_CHECKING, Any, Protocol
 
 from mongoeco.core.operation_limits import enforce_deadline
-from mongoeco.core.query_plan import ModCondition
+from mongoeco.core.query_plan import (
+    AndCondition,
+    InCondition,
+    ModCondition,
+    NotCondition,
+    NotInCondition,
+    OrCondition,
+)
 from mongoeco.engines._sqlite_read_execution import (
     compile_read_execution_plan as _sqlite_compile_read_execution_plan,
     plan_find_semantics_sync as _sqlite_plan_find_semantics_sync,
@@ -130,6 +137,16 @@ def _python_text_execution_plan(
     )
 
 
+def _membership_operand_count(plan: QueryNode) -> int:
+    if isinstance(plan, (InCondition, NotInCondition)):
+        return len(plan.values)
+    if isinstance(plan, (AndCondition, OrCondition)):
+        return sum(_membership_operand_count(clause) for clause in plan.clauses)
+    if isinstance(plan, NotCondition):
+        return _membership_operand_count(plan.clause)
+    return 0
+
+
 def compile_read_execution_plan(
     engine: _SQLiteReadRuntimeEngine,
     db_name: str,
@@ -141,6 +158,20 @@ def compile_read_execution_plan(
 ) -> SQLiteReadExecutionPlan:
     if semantics.text_query is not None:
         return _python_text_execution_plan(semantics)
+    operands = _membership_operand_count(semantics.query_plan)
+    if operands:
+        conn = engine._require_connection()
+        depth = conn.getlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH)
+        variables = conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+        # Each value expands to scalar + array branches and, for multikey,
+        # additional index parameters. Reserve room for the enclosing SELECT.
+        budget = min(32, (variables - 8) // 8)
+        if depth:
+            budget = min(budget, (depth - 16) // 2)
+        if operands > budget:
+            return SQLiteReadExecutionPlan.python_fallback(
+                semantics, "Membership expansion exceeds SQL budget", "membership"
+            )
     return _sqlite_compile_read_execution_plan(
         db_name=db_name,
         coll_name=coll_name,

@@ -38,6 +38,19 @@ class SQLiteReadExecutionPlan(EngineReadExecutionPlan):
     window_owner: SQLitePlanOwner | None = None
     collectors: tuple[str, ...] = ()
 
+    @classmethod
+    def python_fallback(
+        cls, semantics: EngineFindSemantics, reason: str, operation: str
+    ) -> "SQLiteReadExecutionPlan":
+        return cls(
+            semantics=semantics,
+            strategy="python",
+            execution_lineage=_python_lineage(semantics, reason),
+            physical_plan=_python_physical_plan(semantics, operation),
+            use_sql=False,
+            fallback_reason=reason,
+        )
+
     def __post_init__(self) -> None:
         self._validate_field_types()
         mode = self._resolved_mode()
@@ -406,13 +419,8 @@ def compile_sqlite_read_execution_plan(  # noqa: PLR0911, PLR0913
             dialect=semantics.dialect,
         )
     except NotImplementedError as exc:
-        return SQLiteReadExecutionPlan(
-            semantics=semantics,
-            strategy="python",
-            execution_lineage=_python_lineage(semantics, str(exc)),
-            physical_plan=_python_physical_plan(semantics, "translator"),
-            use_sql=False,
-            fallback_reason=str(exc),
+        return SQLiteReadExecutionPlan.python_fallback(
+            semantics, str(exc), "translator"
         )
     return SQLiteReadExecutionPlan(
         semantics=semantics,

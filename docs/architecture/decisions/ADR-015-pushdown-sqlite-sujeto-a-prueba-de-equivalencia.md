@@ -39,6 +39,25 @@ puede medir. Los collectors exactos SQL quedan entre 0,0446 s y 0,0646 s,
 frente a 0,9314 s del fallback semantico equivalente en esa maquina. Esta
 evidencia confirma las reglas ya aceptadas, pero no justifica un shape nuevo.
 
+## Rutas JSON y pertenencia tras 5.2.0
+
+El campo literal `a[0]` y el primer elemento de `a` pueden coexistir. Las
+expresiones JSON1 deben citar el nombre literal en lectura y escritura. Un
+segmento numérico en `d.0` puede identificar una clave de objeto o una
+posición de array. El plan usa el evaluador semántico para esa ruta.
+
+El predicado `$in: []` devuelve cero coincidencias incluso con un índice
+multikey. El planificador cuenta los operandos de pertenencia de las ramas
+lógicas antes de expandirlas a SQL y usa el evaluador semántico cuando la
+expansión supera su presupuesto de profundidad o parámetros. El filtrado
+precede a la ordenación, al salto y al límite.
+
+El focal de equivalencia contrasta lecturas, conteos, updates y deletes con y
+sin índice. El 6 de diciembre de 2026 se ejecutaron los dos escenarios de
+rutas y pertenencia contra MongoDB 7.0.26, 8.0.16 y 9.0.2 usando PyMongo
+4.20.2. SQLite pasó también el caso de límites de conexión reducidos. [Focal
+de equivalencia](../../../tests/integration/api/test_sqlite_pushdown_equivalence.py)
+
 ## Consecuencias
 
 - Una optimizacion sin evidencia medible se aplaza.
