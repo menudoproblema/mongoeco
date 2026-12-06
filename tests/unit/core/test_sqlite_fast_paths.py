@@ -372,11 +372,11 @@ class SQLiteFastPathsTests(unittest.TestCase):
                 plan=EqualsCondition(field="_id", value="1"),
                 storage_key_for_id=lambda value: f"key:{value}",
                 fetchone=lambda *_: ("key:1", {"_id": "1"}),
-                deserialize_document=lambda document: {"decoded": document},
+                deserialize_document=lambda document: {**document, "decoded": True},
                 select_first_document_for_scalar_index_fn=lambda *_: None,
                 select_first_document_for_scalar_range_fn=lambda *_: None,
             ),
-            ("key:1", {"decoded": {"_id": "1"}}),
+            ("key:1", {"_id": "1", "decoded": True}),
         )
         self.assertEqual(
             fast_paths.select_first_document_for_plan(
