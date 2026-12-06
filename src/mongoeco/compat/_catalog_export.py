@@ -27,14 +27,6 @@ from mongoeco.compat._catalog_data import (
     SUPPORTED_UPDATE_OPERATORS,
     SUPPORTED_WINDOW_ACCUMULATORS,
 )
-from cxp.exchange import Document, evaluate_requirements_detailed
-from mongoeco.cxp.exchange import (
-    PROFILE_NAMES,
-    load_mongodb_catalog,
-    load_mongodb_declared_snapshot,
-    load_mongodb_profile,
-    mongodb_catalog_store,
-)
 
 _MOCK_SAFE_PROFILE_NAME = "mongoeco-mock-safe"
 _MOCK_SAFE_PROFILE_DESCRIPTION = (
@@ -140,6 +132,13 @@ def export_local_runtime_subset_catalog() -> dict[str, dict[str, object]]:
 
 def export_exchange_catalog() -> dict[str, object]:
     """Return exact owner documents; compatibility is evaluated by exchange."""
+    from mongoeco.cxp.exchange import (  # noqa: PLC0415
+        PROFILE_NAMES,
+        load_mongodb_catalog,
+        load_mongodb_declared_snapshot,
+        load_mongodb_profile,
+    )
+
     catalog = load_mongodb_catalog()
     snapshot = load_mongodb_declared_snapshot()
     return {
@@ -154,6 +153,14 @@ def export_exchange_catalog() -> dict[str, object]:
 
 
 def export_mock_safe_profile_catalog() -> dict[str, object]:
+    from cxp.exchange import Document, evaluate_requirements_detailed  # noqa: PLC0415
+
+    from mongoeco.cxp.exchange import (  # noqa: PLC0415
+        load_mongodb_declared_snapshot,
+        load_mongodb_profile,
+        mongodb_catalog_store,
+    )
+
     snapshot = load_mongodb_declared_snapshot()
     requirements = load_mongodb_profile("mongodb-mock-safe")
     context = Document(

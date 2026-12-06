@@ -104,7 +104,6 @@ from mongoeco.core.server_errors import (
     retain_diagnostic,
     server_error,
 )
-from mongoeco.cxp.exchange import build_mongodb_exchange_explain_projection
 from mongoeco.engines.adapter import EngineSpiAdapter
 from mongoeco.errors import DuplicateKeyError, OperationFailure, WriteError
 from mongoeco.session import ClientSession
@@ -476,6 +475,10 @@ class AsyncAggregationCursor:
         return self._pipeline[1:]
 
     def _cxp_explain_projection(self) -> dict[str, object]:
+        from mongoeco.cxp.exchange import (  # noqa: PLC0415
+            build_mongodb_exchange_explain_projection,
+        )
+
         leading_search = self._leading_search_stage()
         if leading_search is None:
             return build_mongodb_exchange_explain_projection(capability="aggregation")

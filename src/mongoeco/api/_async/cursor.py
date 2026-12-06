@@ -34,7 +34,6 @@ from mongoeco.core.runtime_metadata import (
     runtime_read_document,
 )
 from mongoeco.core.server_errors import response_operation_error
-from mongoeco.cxp.exchange import build_mongodb_exchange_explain_projection
 from mongoeco.engines.adapter import EngineSpiAdapter
 from mongoeco.engines.semantic_core import (
     EngineFindSemantics,
@@ -82,6 +81,10 @@ def _serialize_explanation(result: object) -> dict[str, object]:
 
 
 def _find_explain_cxp_projection(filter_spec: Filter) -> dict[str, object]:
+    from mongoeco.cxp.exchange import (  # noqa: PLC0415
+        build_mongodb_exchange_explain_projection,
+    )
+
     metadata: dict[str, object] | None = None
     if isinstance(filter_spec, dict) and "$text" in filter_spec:
         metadata = {"nonCanonicalFeature": "classicText"}

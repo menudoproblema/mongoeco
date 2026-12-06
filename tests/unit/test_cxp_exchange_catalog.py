@@ -73,6 +73,17 @@ def test_explain_projection_uses_pinned_catalog_and_one_evaluator() -> None:
     assert projection["operationMetadata"]["aggregateStage"] == "$vectorSearch"
 
 
+def test_explain_results_do_not_share_mutable_catalog_or_verdicts() -> None:
+    first = build_mongodb_exchange_explain_projection(capability="read")
+    first["catalog"].clear()
+    first["profileVerdicts"].clear()
+    first["operationMetadata"].clear()
+    second = build_mongodb_exchange_explain_projection(capability="read")
+    assert second["catalog"] == catalog_reference(load_mongodb_catalog())
+    assert second["profileVerdicts"]["mongodb-core"] == "compatible"
+    assert second["operationMetadata"]
+
+
 def test_explain_projection_rejects_unknown_capability() -> None:
     with pytest.raises(ValueError, match="Unknown MongoDB capability"):
         build_mongodb_exchange_explain_projection(capability="unreported")

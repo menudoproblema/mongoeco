@@ -9,6 +9,7 @@ from functools import lru_cache
 from importlib.resources import files
 
 from cxp.exchange import (
+    CatalogStore,
     Document,
     catalog_reference,
     evaluate_requirements_detailed,
@@ -19,7 +20,6 @@ from mongoeco.cxp.exchange.documents import (
     load_mongodb_catalog,
     load_mongodb_declared_snapshot,
     load_mongodb_profile,
-    mongodb_catalog_store,
 )
 
 
@@ -31,6 +31,20 @@ def _operational_metadata() -> dict[str, dict[str, object]]:
         message = "Invalid Mongoeco operational metadata"
         raise ValueError(message)
     return value
+
+
+@lru_cache(maxsize=1)
+def _catalog() -> Document:
+    return load_mongodb_catalog()
+
+
+@lru_cache(maxsize=1)
+def _catalog_identity() -> tuple[frozenset[str], dict[str, str]]:
+    catalog = _catalog()
+    return (
+        frozenset(item["name"] for item in catalog.payload["capabilities"]),
+        catalog_reference(catalog),
+    )
 
 
 @lru_cache(maxsize=1)
@@ -48,7 +62,7 @@ def _profile_verdicts() -> dict[str, str]:
         },
         expected_type="cxp.context",
     )
-    store = mongodb_catalog_store()
+    store = CatalogStore((_catalog(),))
     return {
         name: evaluate_requirements_detailed(
             snapshot,
@@ -67,8 +81,7 @@ def build_mongodb_exchange_explain_projection(
     metadata: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """Report provider profile results without operation-level inference."""
-    catalog = load_mongodb_catalog()
-    known = {item["name"] for item in catalog.payload["capabilities"]}
+    known, reference = _catalog_identity()
     selected = (capability, *additional_capabilities)
     unknown = sorted(set(selected) - known)
     if unknown:
@@ -83,7 +96,7 @@ def build_mongodb_exchange_explain_projection(
         else capability
     )
     projection: dict[str, object] = {
-        "catalog": catalog_reference(catalog),
+        "catalog": dict(reference),
         "interface": "database/mongodb",
         "provider": "mongoeco",
         "capability": capability,
