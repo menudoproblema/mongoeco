@@ -362,7 +362,11 @@ async def collect_distinct_values(cursor, key, *, dialect, collation):
         candidates = resolve_distinct_candidates(document, key)
         for candidate in candidates:
             # A custom dialect may consider values in different BSON buckets equal.
-            identity = index_value_equality_key(candidate, collation) if use_bson_keys else None
+            identity = (
+                index_value_equality_key(candidate, collation)
+                if use_bson_keys
+                else None
+            )
             representatives = buckets.setdefault(identity, [])
             if not any(
                 QueryEngine._values_equal(

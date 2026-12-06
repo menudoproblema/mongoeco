@@ -299,7 +299,8 @@ class CompatResolutionTests(unittest.TestCase):
         content["payload"]["catalog"]["sha256"] = "0" * 64
         snapshot = Document(content, expected_type="cxp.snapshot")
         with patch(
-            "mongoeco.cxp.exchange.load_mongodb_declared_snapshot", return_value=snapshot
+            "mongoeco.cxp.exchange.load_mongodb_declared_snapshot",
+            return_value=snapshot,
         ), self.assertRaises(InvalidDocumentError):
             catalog_export.export_mock_safe_profile_catalog()
 
@@ -318,7 +319,8 @@ class CompatResolutionTests(unittest.TestCase):
         read["properties"]["metadata_keys"].remove("operationMetadata")
         snapshot = Document(content, expected_type="cxp.snapshot")
         with patch(
-            "mongoeco.cxp.exchange.load_mongodb_declared_snapshot", return_value=snapshot
+            "mongoeco.cxp.exchange.load_mongodb_declared_snapshot",
+            return_value=snapshot,
         ):
             profile = catalog_export.export_mock_safe_profile_catalog()
         self.assertFalse(profile["supported"])
