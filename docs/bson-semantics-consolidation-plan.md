@@ -16,9 +16,9 @@ no cambia sus receipts y no acredita implementación ni aprobación de capacidad
 [detalle de B07](#b07--admisión-en-la-fase-y-el-lote-correctos) y
 [estado de implementación](bson-consolidation-implementation.md).
 La [relectura de la autocrítica](evidence/bson-consolidation-review/current-autocritique/README.md)
-conserva el contraste previo; el [corte posterior de batching](evidence/bson-consolidation-implementation/command-batches/README.md)
-tiene aceptación propia. `05b3f655` acepta después [DTOs/sobres y diagnóstico de escritura](evidence/bson-consolidation-implementation/write-responses/README.md);
-`a8a81f0e` acredita [constructores/setters, errores y eventos confirmados](evidence/bson-consolidation-implementation/write-factory-failures/README.md).
+conserva el contraste previo; el [corte posterior de batching](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/command-batches/README.md)
+tiene aceptación propia. `05b3f655` acepta después [DTOs/sobres y diagnóstico de escritura](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/write-responses/README.md);
+`a8a81f0e` acredita [constructores/setters, errores y eventos confirmados](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/write-factory-failures/README.md).
 B07, unidad 6, queda aceptado con D05 en el [cierre integrado](bson-consolidation-implementation.md#cierre-integrado--o8-y-d05).
 Las revisiones numeradas anteriores conservan historia, no otro backlog activo.
 
@@ -608,7 +608,7 @@ El punto 3 cruza el productor de eventos y su entrega; corregir solo watch no
 lo resuelve. Mantener ambos dentro de D01b, con D04 para preparación/contexto:
 son obligaciones separadas y no exigen una dependencia circular ni reabrir D02.
 
-La nueva [caracterización D01b](evidence/bson-consolidation-implementation/write-effects/receipt.json)
+La nueva [caracterización D01b](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/write-effects/receipt.json)
 precisa qué información preservar: classic whole/dotted pueden dejar la misma
 postimagen y producir updateDescription distinta. Conservar rutas/procedencia
 durante la mutación; un diff genérico posterior no basta para ambas formas.
@@ -760,7 +760,7 @@ runner, jerarquía de eventos o intérprete de watch.
 | DDL y ciclo de vida por ámbito | El productor de drop publica solo invalidate y `ChangeStreamScope.matches` lo entrega a todos los ámbitos; drop_database rápido evita esa publicación. Reutilizar enrutamiento/publicación y cursor actuales, distinguiendo metadatos internos para decidir destinatarios/cierre de los campos del evento público. Validar commit/offset/token con los owners actuales: no emitir fuera del orden confirmado ni fabricar documentKey/ns para invalidate. | Drop de colección: colección recibe drop→invalidate y cierra; DB/cliente reciben drop y siguen hasta una inserción barrera. Drop de base: colección recibe drop→invalidate, DB drop→dropDatabase→invalidate, cliente drop→dropDatabase y sigue. En las sondas invalidate carece de ns/documentKey. Añadir pruebas permanentes sync/async, continuidad tras recrear, cierre explícito/error/cancelación, filtro que oculta invalidate, rename soportado, resumeAfter/startAfter de token invalidate y replay persistente. Los últimos casos requieren caracterización adicional: no se dan por verificados con el drop básico. |
 
 La revisión de implementación añade una caracterización del protocolo local
-([sonda](evidence/bson-consolidation-implementation/watch-images/lifecycle-probe.json)):
+([sonda](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/watch-images/lifecycle-probe.json)):
 los tres servidores coinciden en iteración/context manager/resume_token,
 try_next cerrado devuelve None y next termina con StopIteration. None es un
 full_document válido por defecto; las cadenas desconocidas/vacías fallan con 2.
@@ -769,7 +769,7 @@ abrir con 260, mientras startAfter permite la inserción posterior. Localmente
 faltan protocolos, fallan clase/código/cierre y no llega la inserción posterior.
 La alteración anidada del token ya coincide (280 y cierre): conservar ese control.
 
-La [sonda posterior de continuidad](evidence/bson-consolidation-implementation/watch-lifecycle/receipt.json)
+La [sonda posterior de continuidad](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/watch-lifecycle/receipt.json)
 confirma una simplificación: updateLookup lee el documento nuevo tras drop y
 recreate, también en los tres servidores; el local ya coincide. No introducir
 una identidad de encarnación para cambiar esa conducta. La imagen capturada
@@ -1276,7 +1276,7 @@ D06a/b y los consumidores D06c, según sus dependencias. Ni el replay raw anteri
 ni este corte acotado declaran D06/D05 completos.
 
 El corte posterior `a53824d` entrega dispatch/consumo de respuestas con
-[aceptación propia](evidence/bson-consolidation-implementation/codec-dispatch/README.md):
+[aceptación propia](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/codec-dispatch/README.md):
 15 acciones nativas 7/8/9, 363 focales y 7.810 casos de replay instalado.
 Los fallos de revisión 15 quedan como caracterización anterior a ese arreglo.
 La entrega mantiene STANDARD como default UUID y coordina su cambio futuro
@@ -1285,7 +1285,7 @@ efectos propios y otras combinaciones de consumo/estado y representación
 portable, conservan aceptación pendiente; D06c y los demás owners no se cierran.
 
 El corte posterior `d4caba5` entrega construcción y asignación de documentos de
-respuesta con [aceptación acotada](evidence/bson-consolidation-implementation/document-factories/README.md):
+respuesta con [aceptación acotada](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/document-factories/README.md):
 cuatro acciones nativas standalone 7/8/9, 7.909 checks sobre wheel instalado,
 362 unitarias/contratos y 72 escenarios nuevos realmente sin SDK. Preserva la
 raíz del comando, selección intermedia y errores de constructor/setter; el
@@ -1296,7 +1296,7 @@ de D06c y los owners restantes; no se declara equivalencia de todos los efectos
 de un mapping ni cierre completo de D06/D05.
 
 El corte `72edfa3` añade posición/estado y propiedad de cursores sync con
-[aceptación propia](evidence/bson-consolidation-implementation/cursor-consumption/README.md):
+[aceptación propia](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/cursor-consumption/README.md):
 cinco acciones nativas 7/8/9, 8.032 checks sobre wheel instalado sin avisos y
 30 comparaciones/1.278 trazas realmente sin SDK. Se retiran cachés y finalizadores
 prestados; el cierre llega al delegado real y el runner dispone de forma común
@@ -1339,9 +1339,9 @@ PreparedPipeline se corrige conservando slices; no exige otra caché.
 
 | Orden / prioridad | Trabajo y dependencia | Aceptación / owner |
 | --- | --- | --- |
-| Control previo cerrado — B07, admisión | `2723fb28` acepta las [cinco entradas Search](evidence/bson-consolidation-implementation/bson-input-search/README.md), opciones propias y creación preparada compartida. Completa las 17 disposiciones del censo administrativo histórico tras comandos, catálogo, índices, lectores y namespace, con sus aceptaciones en el registro. Lecturas, inserciones, mutaciones y bulk conservan sus cortes propios. No implica positivos Atlas ni una API universal ya censada. | Conservar originales, codificar una vez, errores cliente/precedencia y efectos. El wire ya decodificado no vuelve a codificarse; unidad 5 conserva positivos y batching. |
+| Control previo cerrado — B07, admisión | `2723fb28` acepta las [cinco entradas Search](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/bson-input-search/README.md), opciones propias y creación preparada compartida. Completa las 17 disposiciones del censo administrativo histórico tras comandos, catálogo, índices, lectores y namespace, con sus aceptaciones en el registro. Lecturas, inserciones, mutaciones y bulk conservan sus cortes propios. No implica positivos Atlas ni una API universal ya censada. | Conservar originales, codificar una vez, errores cliente/precedencia y efectos. El wire ya decodificado no vuelve a codificarse; unidad 5 conserva positivos y batching. |
 | Control previo cerrado — B07, UUID | `d5bdadb8` acepta [default UNSPECIFIED, dueños y lectura independiente](evidence/bson-consolidation-implementation/bson-uuid-policy/README.md), sobre la admisión ya entregada. `b29e9bf1` corrige ausencia en distinct, compartida por API/comando. | Mantener STANDARD/legacy explícitos, bytes/subtipos y lectura/reapertura de archivos previos. No cambiar otra vez el default ni reextraer el codec; no implica cierre D06 ni positivos completos. |
-| Control funcional cerrado — B07, unidad 5 | `8e261c7a` acepta proyecciones, `dbe8257f` batching, `05b3f655` DTOs/sobres y `a8a81f0e` [constructores/setters y efectos confirmados](evidence/bson-consolidation-implementation/write-factory-failures/README.md). API y comando reutilizan el DTO atómico; se retiran las dos copias/capas privadas posteriores al codec. | 10.825 replay y 2.457/4.709 subtests sin fallos; 12.068 de identidad; standalone para callbacks y RS para eventos. Subset portable real y costes acotados en el receipt. La unidad 6 conserva integración D05; no reabrir fixes ni acreditar otras transformaciones de respuesta por asociación. |
+| Control funcional cerrado — B07, unidad 5 | `8e261c7a` acepta proyecciones, `dbe8257f` batching, `05b3f655` DTOs/sobres y `a8a81f0e` [constructores/setters y efectos confirmados](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/write-factory-failures/README.md). API y comando reutilizan el DTO atómico; se retiran las dos copias/capas privadas posteriores al codec. | 10.825 replay y 2.457/4.709 subtests sin fallos; 12.068 de identidad; standalone para callbacks y RS para eventos. Subset portable real y costes acotados en el receipt. La unidad 6 conserva integración D05; no reabrir fixes ni acreditar otras transformaciones de respuesta por asociación. |
 | Cierre vigente — O1–O8 | La [lista única de obligaciones](bson-consolidation-implementation.md#obligaciones-de-cierre-vigentes) sustituye la secuencia pendiente de esta tabla; O1–O8 están cerradas. | D06, disposición H53, descarte D07 e integración D05 aceptados en el [receipt final](evidence/bson-consolidation-implementation/bson-grammar-context/d05-final-acceptance.json). Se mantienen los límites y seguimientos expresos; no queda otro backlog activo en las revisiones históricas. |
 
 **Relectura de la autocrítica sobre el árbol actual.** El adjunto conserva el
@@ -1481,7 +1481,7 @@ sin cambiar la política numérica de consulta para corregir conversiones.
 **Entrega posterior `51ff167`.** El corte de conversión supera 8.601 checks
 instalados y 1.144 pruebas con 181 subtests, con seis acciones/548 observaciones
 nativas por versión 7/8/9, baseline que falla y 228 controles SDK-free. El
-[receipt](evidence/bson-consolidation-implementation/decimal-conversion/receipt.json)
+[receipt](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/decimal-conversion/receipt.json)
 fija fuente final, checks nativos y alcance. Se conservan las garantías de
 representación/tipos, fase, contexto y almacenamiento; no se añade otro
 comparador ni se amplía admisión BSON. H53, decisión D07, resto D06, D05 y B07
@@ -1491,7 +1491,7 @@ siguen abiertos; el coste escalar diagnóstico 1,06 no cierra D05.
 
 Corte activo P1 tras la conversión, independiente de terminar todos los
 consumidores D06 y necesario para el default UUID coordinado. El
-[preflight](evidence/bson-consolidation-implementation/bson-admission-preflight/README.md)
+[preflight](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/bson-admission-preflight/README.md)
 contrasta seis acciones/676 observaciones por versión contra 7.0.43/8.0.32/9.0.2.
 No implementa ni acepta B07: el corpus obligatorio nuevo tiene 96 fallos y 51
 checks correctos en el baseline `2ae4b56`, diferenciados de los 97 nodos
@@ -1499,7 +1499,7 @@ históricos de D05. No se ocultan con xfail ni normalización del resultado.
 
 **Entrega de lectura `0b01a62`.** El
 [registro](bson-consolidation-implementation.md#b07--codificación-de-lecturas-y-solicitudes-find-diferidas)
-y el [receipt](evidence/bson-consolidation-implementation/bson-input-reads/receipt.json)
+y el [receipt](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/bson-input-reads/receipt.json)
 aceptan el corte de codificación común de lecturas y find diferido, sin cerrar
 B07. Las 75 comprobaciones del corpus suplementario pasan frente a 48 fallos
 del baseline. Se conservan 96 fallos del corpus de admisión completo en el gate
@@ -1509,7 +1509,7 @@ crear el componente, otra caché o reemplazar el cursor entregados.
 
 **Entrega de inserciones `b713e52`.** El
 [registro](bson-consolidation-implementation.md#b07--inserciones-ids-y-errores-públicos)
-y su [evidencia](evidence/bson-consolidation-implementation/bson-input-inserts/README.md)
+y su [evidencia](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/bson-input-inserts/README.md)
 aceptan insert_one/insert_many, preparación común de IDs, copias después de la
 admisión y materialización de sus errores públicos. Se conservan 123 checks nuevos
 frente a 60 fallos de la base, con 169 observaciones nativas por versión. El gate
@@ -1518,7 +1518,7 @@ ni se acepta por ello todo bulk, todas las escrituras o el default UUID.
 
 **Entrega de mutaciones `c83c95c`.** El
 [registro](bson-consolidation-implementation.md#b07--mutaciones-públicas-y-respuestas-builtin)
-y la [evidencia](evidence/bson-consolidation-implementation/bson-input-mutations/README.md)
+y la [evidencia](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/bson-input-mutations/README.md)
 aceptan el corte de update/delete/findAndModify, incluyendo pipelines, sesiones,
 precedencias y respuestas builtin. Pasan 171 checks nuevos frente a 72 fallos
 previos; el gate amplio mantiene 96 fallos B07 y 9027 correctos.
@@ -1526,14 +1526,14 @@ No se reextrae esa frontera ni se infiere cierre general de B07.
 
 **Entrega de bulk `5a89dcc`.** El
 [registro](bson-consolidation-implementation.md#b07--preparación-y-frames-bulk-clásicos)
-y su [evidencia](evidence/bson-consolidation-implementation/bson-input-bulk/README.md)
+y su [evidencia](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/bson-input-bulk/README.md)
 aceptan preparación, frames clásicos, lookahead y efectos parciales, con 219
 checks nuevos y 518 observaciones nativas por versión. El replay amplio mantiene
 96 fallos B07 y 9246 correctos. La propiedad bulk_api_result
 cierra ese testigo de unidad 5, sin cerrar todos los efectos de respuestas.
 
 **Entrega Search `2723fb28` y siguiente corte.** Las cinco entradas del censo
-tienen [aceptación de admisión](evidence/bson-consolidation-implementation/bson-input-search/README.md),
+tienen [aceptación de admisión](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/bson-input-search/README.md),
 opciones propias y ejecución compartida; no acreditan positivos Atlas. Sigue
 `d5bdadb8` entrega UUID coordinado; sigue la unidad 5 de positivos/respuestas,
 con los 24 nodos admission_options y dos tests de batching aún rojos. Comandos, creación de catálogo,
@@ -1620,7 +1620,7 @@ contexto o formato de almacenamiento para resolver esta frontera. Los demás
 contextos D06, H53, D07 y el cierre integrado D05 conservan sus obligaciones.
 
 **Entrega posterior `332d07a`.** El corte de claves/consumidores tiene
-[aceptación propia](evidence/bson-consolidation-implementation/bson-consumers/README.md):
+[aceptación propia](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/bson-consumers/README.md):
 grupo DBRef/collation, átomos del índice de conjuntos y representantes BSON
 según ejecución preparada. La decisión antes numérica se conserva en
 `group_execution.py`/`group_uses_slot_semantics`; gobierna average e ID sin otra
@@ -1635,7 +1635,7 @@ propios pendientes. La matriz siguiente
 conserva el criterio del corte, ya satisfecho donde registra el receipt.
 
 **Entrega posterior `fbc7cde`.** El corte Search tiene
-[aceptación propia](evidence/bson-consolidation-implementation/search-bson-persistence/README.md):
+[aceptación propia](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/bson-consolidation-implementation/search-bson-persistence/README.md):
 persistencia/reapertura, mutaciones de dominios BSON, filtro pre-top-k frente a
 match posterior y contexto de candidatos. La misma guarda de elegibilidad sirve
 para ejecución/explain y ambos motores; los dialectos propios conservan residual.

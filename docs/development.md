@@ -34,12 +34,10 @@ and artifact hashes in the release note. Use a durable archive for raw evidence
 that still needs to be retrieved after CI artifact retention expires.
 
 The GitHub Actions **Repository size** job checks pull requests and pushes to
-`main`. It allows
-up to 1 MiB per new Git blob and 5 MiB total per change, including blobs
-introduced in intermediate commits. Exact-path exceptions with an explicit
-byte limit can be reviewed in the check script and count toward the total.
-The checkout limit for `docs/evidence` is 116 MiB until the BSON evidence is
-reviewed, when it can be lowered to 70 MiB. Run the same check locally on
+`main`. It allows up to 1 MiB per new Git blob and 5 MiB total per change,
+including blobs introduced in intermediate commits. Exact-path exceptions with
+an explicit byte limit can be reviewed in the check script and count toward the total.
+The checkout limit for `docs/evidence` is 70 MiB. Run the same check locally on
 candidate commits with `python scripts/check_repository_size.py --base origin/main`.
 
 To track history growth, record `size-pack` from `git count-objects -vH` monthly

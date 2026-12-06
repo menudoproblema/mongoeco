@@ -1,3 +1,0 @@
-updated tests/fixtures/semantic_find_projection_8_0.json
-updated /tmp/mongoeco-find-projection-native-frozen/8.0/find_projection-check.json
-verified 7 native cases against tests/fixtures/semantic_find_projection_8_0.json

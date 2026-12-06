@@ -11,8 +11,7 @@ import sys
 _MIB = 1024 * 1024
 _BLOB_LIMIT = 1 * _MIB
 _CHANGE_LIMIT = 5 * _MIB
-# Lower this to 70 MiB after the BSON evidence cleanup.
-_EVIDENCE_LIMIT = 116 * _MIB
+_EVIDENCE_LIMIT = 70 * _MIB
 _BLOB_EXCEPTIONS: dict[str, int] = {}
 
 

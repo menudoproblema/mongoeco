@@ -1,1 +1,0 @@
-lint ratchet passed for 13 changed Python files
