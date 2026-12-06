@@ -216,6 +216,12 @@ Ver [alcance y contraste nativo](docs/id-bson-conversion.md).
 
 ### Frontera BSON publica
 
+Memory y SQLite admiten una imagen BSON de hasta 16 MiB, incluido el campo
+`_id` generado. Comprueban el documento que produciría una inserción,
+actualización, reemplazo, upsert o `$merge` antes de modificar índices o emitir
+eventos para esa escritura. El límite se aplica también con
+`bypass_document_validation=True`.
+
 Las entradas de coleccion atraviesan una frontera BSON comun antes de llegar al
 motor. Esto convierte tipos oficiales de `bson`, normaliza recursivamente los
 `datetime` a UTC naive y trunca microsegundos a milisegundos. La misma regla se

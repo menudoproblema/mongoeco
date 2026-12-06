@@ -23,6 +23,7 @@ from mongoeco.core.operators import apply_update_with_change
 from mongoeco.core.sorting import sort_documents
 from mongoeco.engines._sqlite_write_scope import sqlite_write_scope
 from mongoeco.engines.results import DeleteOutcome, MutationOutcome
+from mongoeco.engines.semantic_core import validate_updated_size
 from mongoeco.errors import DuplicateKeyError
 from mongoeco.types import (
     DeleteResult,
@@ -366,6 +367,7 @@ def update_with_operation(
             assert_document_kept_storage_key(
                 document, storage_key, storage_key_for_id=storage_key_for_id
             )
+        validate_updated_size(document, semantics.dialect)
         if not bypass_document_validation:
             enforce_collection_document_validation(
                 document,
@@ -538,6 +540,7 @@ def update_with_operation(
     assert_valid_upsert_document_id(
         new_doc["_id"], is_replacement=replacement_document is not None
     )
+    validate_updated_size(new_doc, semantics.dialect, upsert=True)
     if not bypass_document_validation:
         enforce_collection_document_validation(
             new_doc,

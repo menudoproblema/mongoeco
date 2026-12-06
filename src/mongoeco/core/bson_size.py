@@ -14,6 +14,10 @@ from mongoeco.core.bson_values import (
 from mongoeco.types import UndefinedType
 
 
+BSON_OBJECT_TOO_LARGE = 10334
+MAX_DOCUMENT_BYTES = 16 * 1024 * 1024
+MAX_INTERNAL_DOCUMENT_BYTES = MAX_DOCUMENT_BYTES + 16 * 1024
+
 _NUMERIC_BYTES = {"int": 4, "long": 8, "double": 8, "decimal": 16}
 
 
@@ -26,17 +30,17 @@ def bson_cstring_size(value: str | bytes) -> int:
 
 
 def bson_string_size(value: str) -> int:
-    return 5 + len(value.encode("utf-8"))
+    return 5 + (len(value) if str.isascii(value) else len(value.encode("utf-8")))
 
 
-def bson_value_size(value: Any) -> int:  # noqa: PLR0911, PLR0912 - BSON physical families
+def bson_value_size(value: Any, *, allow_opaque: bool = False) -> int:  # noqa: PLR0911, PLR0912 - BSON physical families
     value_type = type(value)
     if value_type is str:
         return bson_string_size(value)
     if value_type is dict:
-        return bson_document_size(value)
+        return bson_document_size(value, allow_opaque=allow_opaque)
     if value_type is list:
-        return _bson_array_size(value)
+        return _bson_array_size(value, allow_opaque=allow_opaque)
     if value_type is bool:
         return 1
     if value is None:
@@ -50,14 +54,18 @@ def bson_value_size(value: Any) -> int:  # noqa: PLR0911, PLR0912 - BSON physica
     if code is not None:
         source, scope = code
         size = bson_string_size(source)
-        return size if scope is None else 4 + size + bson_document_size(scope)
+        return (
+            size
+            if scope is None
+            else 4 + size + bson_document_size(scope, allow_opaque=allow_opaque)
+        )
     if isinstance(value, str):
         return bson_string_size(value)
     document = document_mapping(value)
     if document is not None:
-        return bson_document_size(document)
-    if isinstance(value, list):
-        return _bson_array_size(value)
+        return bson_document_size(document, allow_opaque=allow_opaque)
+    if isinstance(value, (list, tuple)):
+        return _bson_array_size(value, allow_opaque=allow_opaque)
     binary = binary_order_key(value)
     if binary is not None:
         return 5 + binary[0]
@@ -77,17 +85,30 @@ def bson_value_size(value: Any) -> int:  # noqa: PLR0911, PLR0912 - BSON physica
         return 8
     if matches_bson_type(value, "minKey") or matches_bson_type(value, "maxKey"):
         return 0
+    if allow_opaque:
+        # Raw Memory SPI records can contain Python leaves with no BSON payload.
+        return 0
     message = f"$bsonSize cannot encode value of type {type(value).__name__}"
     raise TypeError(message)
 
 
-def _bson_array_size(value: list[Any]) -> int:
-    return 5 + sum(bson_element_size(str(i), item) for i, item in enumerate(value))
+def _bson_array_size(value: list[Any] | tuple[Any, ...], *, allow_opaque: bool) -> int:
+    return 5 + sum(
+        bson_element_size(str(i), item, allow_opaque=allow_opaque)
+        for i, item in enumerate(value)
+    )
 
 
-def bson_element_size(key: str, value: Any) -> int:
-    return 1 + bson_cstring_size(key) + bson_value_size(value)
+def bson_element_size(key: str, value: Any, *, allow_opaque: bool = False) -> int:
+    return (
+        1 + bson_cstring_size(key) + bson_value_size(value, allow_opaque=allow_opaque)
+    )
 
 
-def bson_document_size(document: Mapping[str, Any]) -> int:
-    return 5 + sum(bson_element_size(key, value) for key, value in document.items())
+def bson_document_size(
+    document: Mapping[str, Any], *, allow_opaque: bool = False
+) -> int:
+    return 5 + sum(
+        bson_element_size(key, value, allow_opaque=allow_opaque)
+        for key, value in document.items()
+    )

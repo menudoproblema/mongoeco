@@ -167,10 +167,17 @@ def operation_error(error, operation, dialect, *, namespace=None):
     if diagnostic is not None and diagnostic.reason in {
         "arithmetic_overflow",
         "immutable_id",
+        "stored_document_size",
     }:
         if operation.startswith("find_one_and_"):
             prefix = "Plan executor error during findAndModify :: caused by :: "
-        elif dialect == "9.0" and operation in {"update_one", "update_many"}:
+        elif dialect == "9.0" and (
+            operation in {"update_one", "update_many"}
+            or (
+                operation == "replace_one"
+                and diagnostic.reason == "stored_document_size"
+            )
+        ):
             prefix = "Plan executor error during update :: caused by :: "
         else:
             return error
@@ -178,8 +185,10 @@ def operation_error(error, operation, dialect, *, namespace=None):
             return error
         return server_error(
             prefix + diagnostic.message,
-            code=diagnostic.code, scope=diagnostic.scope,
-            context=diagnostic.context, reason=diagnostic.reason,
+            code=diagnostic.code,
+            scope=diagnostic.scope,
+            context=diagnostic.context,
+            reason=diagnostic.reason,
         )
     if diagnostic is None or diagnostic.reason != "cluster_time_unavailable":
         return error

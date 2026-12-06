@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from mongoeco.api._async._active_operations import track_active_operation
 from mongoeco.api.bson_input import encode_bson_request
+from mongoeco.core.bson_size import BSON_OBJECT_TOO_LARGE
 from mongoeco.core.codec import DocumentCodec
 from mongoeco.core.duplicate_keys import duplicate_key_error, write_error_message
 from mongoeco.core.error_documents import error_message, write_error_details
@@ -131,6 +132,7 @@ async def execute_insert_many(  # noqa: PLR0913, PLR0915 - one public batch owns
         except WriteError as error:
             if (
                 not isinstance(error, DocumentValidationFailure)
+                and error.code != BSON_OBJECT_TOO_LARGE
                 and error.code not in INDEX_DOCUMENT_ERROR_CODES
             ):
                 raise

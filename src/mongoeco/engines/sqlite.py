@@ -268,6 +268,8 @@ from mongoeco.engines.semantic_core import (
     compile_find_semantics_from_operation,
     compile_update_semantics,
     enforce_collection_document_validation,
+    validate_insert_size,
+    validate_updated_size,
     finalize_documents,
     iter_find_documents,
 )
@@ -5230,6 +5232,7 @@ class SQLiteEngine(AsyncStorageEngine):
         )
         if "_id" in document:
             assert_valid_root_document_id(document["_id"])
+        validate_insert_size(document)
         storage_key = self._storage_key(document.get("_id"))
         serialized_document = self._serialize_document(document)
 
@@ -5498,6 +5501,9 @@ class SQLiteEngine(AsyncStorageEngine):
                         db_name,
                         coll_name,
                     )
+                    validate_updated_size(
+                        next_document, effective_dialect, upsert=original_document is None
+                    )
                     enforce_collection_document_validation(
                         next_document,
                         options=collection_options,
@@ -5533,7 +5539,9 @@ class SQLiteEngine(AsyncStorageEngine):
                     serialized = self._serialize_document(next_document)
                     if original_document is None:
                         conn.execute(
-                            "INSERT INTO documents (db_name, coll_name, storage_key, document) VALUES (?, ?, ?, ?)",
+                            "INSERT INTO documents "
+                            "(db_name, coll_name, storage_key, document) "
+                            "VALUES (?, ?, ?, ?)",
                             (db_name, coll_name, updated_storage_key, serialized),
                         )
                     else:
@@ -5810,6 +5818,7 @@ class SQLiteEngine(AsyncStorageEngine):
     ) -> tuple[str, str]:
         if "_id" in document:
             assert_valid_root_document_id(document["_id"])
+        validate_insert_size(document)
         return self._storage_key(
             document.get("_id"),
         ), self._serialize_document(document)

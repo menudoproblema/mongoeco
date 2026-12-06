@@ -3,6 +3,13 @@ from dataclasses import dataclass, field
 
 from mongoeco.api.operations import FindOperation, UpdateOperation
 from mongoeco.compat import MONGODB_DIALECT_70, MongoDialect
+from mongoeco.core.bson_size import (
+    BSON_OBJECT_TOO_LARGE,
+    MAX_DOCUMENT_BYTES,
+    MAX_INTERNAL_DOCUMENT_BYTES,
+    bson_document_size,
+)
+from mongoeco.core.error_documents import render_bson_diagnostic
 from mongoeco.core.codec import DocumentCodec
 from mongoeco.core.collation import CollationSpec, normalize_collation
 from mongoeco.core.compiled_query import CompiledQuery
@@ -24,9 +31,9 @@ from mongoeco.core.schema_validation import (
 )
 from mongoeco.core.search import ClassicTextQuery, strip_search_result_metadata
 from mongoeco.core.runtime_metadata import RuntimeDocumentState, runtime_read_document
-from mongoeco.core.server_errors import ServerDiagnostic
+from mongoeco.core.server_errors import ServerDiagnostic, server_error
 from mongoeco.core.sorting import sort_documents, sort_documents_limited
-from mongoeco.errors import DocumentValidationFailure
+from mongoeco.errors import DocumentValidationFailure, WriteError
 from mongoeco.types import (
     CollationDocument,
     Document,
@@ -143,6 +150,43 @@ def compile_collection_validation_semantics(
     if isinstance(options, CompiledCollectionValidator):
         return options
     return compile_collection_validator(options, dialect=dialect)
+
+
+def validate_insert_size(document: Document, *, allow_opaque: bool = False) -> None:
+    size = bson_document_size(document, allow_opaque=allow_opaque)
+    if size > MAX_DOCUMENT_BYTES:
+        message = (
+            f"object to insert too large. size in bytes: {size}, "
+            f"max size: {MAX_DOCUMENT_BYTES}"
+        )
+        raise WriteError(message, code=BSON_OBJECT_TOO_LARGE)
+
+
+def validate_updated_size(
+    document: Document,
+    dialect: MongoDialect,
+    *,
+    upsert: bool = False,
+    allow_opaque: bool = False,
+) -> None:
+    size = bson_document_size(document, allow_opaque=allow_opaque)
+    if size <= MAX_DOCUMENT_BYTES:
+        return
+    if size > MAX_INTERNAL_DOCUMENT_BYTES and dialect.key != "9.0":
+        key, value = next(iter(document.items()))
+        message = (
+            f"BSONObj size: {size} (0x{size:X}) is invalid. Size must be "
+            f"between 0 and {MAX_INTERNAL_DOCUMENT_BYTES}(16MB) First element: "
+            f"{key}: {render_bson_diagnostic(value)}"
+        )
+        code = BSON_OBJECT_TOO_LARGE
+    elif upsert:
+        message = f"Document to upsert is larger than {MAX_DOCUMENT_BYTES}"
+        code = BSON_OBJECT_TOO_LARGE if dialect.key == "9.0" else 17420
+    else:
+        message = f"Resulting document after update is larger than {MAX_DOCUMENT_BYTES}"
+        code = 17419 if dialect.key == "7.0" else BSON_OBJECT_TOO_LARGE
+    raise server_error(message, code=code, reason="stored_document_size")
 
 
 def validate_collection_document(

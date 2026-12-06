@@ -162,6 +162,8 @@ from mongoeco.engines.semantic_core import (
     compile_find_semantics_from_operation,
     compile_update_semantics,
     enforce_collection_document_validation,
+    validate_insert_size,
+    validate_updated_size,
     iter_filtered_documents,
     iter_find_documents,
     python_find_filter_sort_phases,
@@ -3139,6 +3141,9 @@ class MemoryEngine(AsyncStorageEngine):
                 for document in documents:
                     if "_id" in document:
                         assert_valid_root_document_id(document["_id"])
+                    validate_insert_size(
+                        document, allow_opaque=operation_context is None
+                    )
                 bulk_insert_prevalidated = (
                     not bypass_document_validation and not overwrite
                 )
@@ -3423,6 +3428,10 @@ class MemoryEngine(AsyncStorageEngine):
                 )
             )
 
+            validate_updated_size(
+                next_document, effective_dialect, upsert=original_document is None,
+                allow_opaque=operation_context is None,
+            )
             enforce_collection_document_validation(
                 next_document,
                 options=collection_options,
@@ -4038,6 +4047,12 @@ class MemoryEngine(AsyncStorageEngine):
                         storage_key,
                         storage_key_for_id=self._storage_key,
                     )
+                if modified:
+                    validate_updated_size(
+                        document,
+                        semantics.dialect,
+                        allow_opaque=operation_context is None,
+                    )
                 if not bypass_document_validation:
                     enforce_collection_document_validation(
                         document,
@@ -4171,6 +4186,12 @@ class MemoryEngine(AsyncStorageEngine):
             new_doc = document_with_id_first(new_doc)
             assert_valid_upsert_document_id(
                 new_doc["_id"], is_replacement=replacement_document is not None
+            )
+            validate_updated_size(
+                new_doc,
+                semantics.dialect,
+                upsert=True,
+                allow_opaque=operation_context is None,
             )
             if not bypass_document_validation:
                 enforce_collection_document_validation(
