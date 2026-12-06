@@ -19,6 +19,7 @@ from mongoeco.core._filtering_support import query_array_members
 from mongoeco.core._public_materialization import materialize_public_value
 from mongoeco.core.aggregation.expression_values import MISSING
 from mongoeco.core.codec import DocumentCodec
+from mongoeco.core.collation import index_value_equality_key
 from mongoeco.core.error_documents import command_errors, error_message
 from mongoeco.core.filtering import QueryEngine
 from mongoeco.core.server_errors import response_operation_error
@@ -253,15 +254,19 @@ async def estimated_document_count(
     session: object | None = None,
 ) -> int:
     max_time_ms = collection._normalize_max_time_ms(max_time_ms)
-    count = len(
-        await collection.find(
-            {},
-            {"_id": 1},
-            comment=comment,
-            max_time_ms=max_time_ms,
-            session=session,
-        ).to_list()
+    collection._ensure_session_active(session)
+    operation = compile_find_operation(
+        {}, comment=comment, max_time_ms=max_time_ms,
+        dialect=collection._mongodb_dialect, planning_mode=collection._planning_mode,
     )
+    with track_active_operation(
+        collection._engine, command_name="count", operation_type="read",
+        namespace=f"{collection._db_name}.{collection._collection_name}",
+        session=session, comment=comment, max_time_ms=max_time_ms,
+    ):
+        count = await collection._engine_count_with_operation(
+            operation, session=session
+        )
     collection._record_operation_metadata(
         operation="estimated_document_count",
         comment=comment,
@@ -308,7 +313,6 @@ async def distinct(
         )
     )
     normalized_collation = operation_context.collation
-    distinct_values: list[object] = []
     with track_active_operation(
         collection._engine,
         command_name="distinct",
@@ -351,15 +355,19 @@ async def distinct(
 async def collect_distinct_values(cursor, key, *, dialect, collation):
     """Select semantic values before any public response decoding."""
     distinct_values = []
+    buckets = {}
     async for document in cursor:
         candidates = resolve_distinct_candidates(document, key)
         for candidate in candidates:
+            identity = index_value_equality_key(candidate, collation)
+            representatives = buckets.setdefault(identity, [])
             if not any(
                 QueryEngine._values_equal(
                     existing, candidate, dialect=dialect, collation=collation
                 )
-                for existing in distinct_values
+                for existing in representatives
             ):
+                representatives.append(candidate)
                 distinct_values.append(candidate)
     return distinct_values
 

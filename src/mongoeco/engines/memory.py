@@ -63,6 +63,7 @@ from mongoeco.core.projections import apply_projection
 from mongoeco.core.query_plan import (
     AndCondition,
     EqualsCondition,
+    MatchAll,
     SelectedDocumentId,
     QueryNode,
     ensure_query_plan,
@@ -4657,7 +4658,6 @@ class MemoryEngine(AsyncStorageEngine):
             )
 
         async with self._get_lock(db_name, coll_name):
-            coll = self._storage_view(context).get(db_name, {}).get(coll_name, {})
             indexes = self._indexes_view(context).get(db_name, {}).get(coll_name, [])
             index_data = (
                 self._index_data_view(context).get(db_name, {}).get(coll_name, {})
@@ -4685,6 +4685,15 @@ class MemoryEngine(AsyncStorageEngine):
                 )
             else:
                 resolve_classic_text_index_for_hint(indexes, semantics.hint)
+
+            coll = self._storage_view(context).get(db_name, {}).get(coll_name, {})
+            if (
+                semantics.text_query is None and semantics.hint is None
+                and isinstance(semantics.query_plan, MatchAll)
+            ):
+                enforce_deadline(semantics.deadline)
+                count = max(0, len(coll) - semantics.skip)
+                return count if semantics.limit is None else min(count, semantics.limit)
 
             candidate_items = self._candidate_items_for_plan_locked(
                 coll,
