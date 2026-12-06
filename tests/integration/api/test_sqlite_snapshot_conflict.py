@@ -5,6 +5,7 @@ import pytest
 from mongoeco import AsyncMongoClient, MongoClient
 from mongoeco.engines import SQLiteEngine
 from mongoeco.errors import OperationFailure
+from mongoeco.session import ClientSession
 
 
 _WRITE_CONFLICT = 112
@@ -69,3 +70,101 @@ async def test_async_retry_observes_committed_value_in_new_snapshot(tmp_path):
         await first.with_transaction(increment)
         assert observed == [0, 1]
         assert await coll.find_one(0) == {"_id": 0, "v": 2}
+
+
+@pytest.mark.parametrize("commit", [False, True])
+def test_one_client_keeps_file_transactions_and_catalogs_isolated(tmp_path, commit):
+    with (
+        MongoClient(SQLiteEngine(str(tmp_path / "views.db"))) as client,
+        client.start_session() as writer,
+        client.start_session() as reader,
+    ):
+        coll = client.txn.docs
+        coll.insert_one({"_id": 0, "v": 0})
+        writer.start_transaction()
+        coll.insert_one({"_id": 1, "v": 1}, session=writer)
+        coll.create_index("v", unique=True, session=writer)
+        reader.start_transaction()
+
+        def view(session=None):
+            return (
+                [doc["_id"] for doc in coll.find(session=session).sort("_id", 1)],
+                {idx["name"] for idx in coll.list_indexes(session=session)},
+            )
+
+        initial = ([0], {"_id_"})
+        staged = ([0, 1], {"_id_", "v_1"})
+        assert view(writer) == staged
+        assert view() == view(reader) == initial
+        if commit:
+            writer.commit_transaction()
+        else:
+            writer.abort_transaction()
+        assert view(reader) == initial
+        assert view() == (staged if commit else initial)
+        reader.commit_transaction()
+        assert view(reader) == view()
+
+
+def test_same_client_write_after_read_preserves_snapshot_and_reports_conflict(tmp_path):
+    with (
+        MongoClient(SQLiteEngine(str(tmp_path / "shared.db"))) as client,
+        client.start_session() as session,
+    ):
+        coll = client.txn.docs
+        coll.insert_one({"_id": 0, "n": 0})
+        session.start_transaction()
+        assert coll.find_one(0, session=session)["n"] == 0
+        coll.update_one({"_id": 0}, {"$inc": {"n": 1}})
+        assert coll.find_one(0, session=session)["n"] == 0
+        with pytest.raises(OperationFailure) as conflict:
+            coll.update_one({"_id": 0}, {"$inc": {"n": 1}}, session=session)
+        assert conflict.value.code == _WRITE_CONFLICT
+        assert conflict.value.has_error_label("TransientTransactionError")
+        assert coll.find_one(0)["n"] == 1
+
+
+def test_competing_file_transaction_aborts_without_leaking_its_write_or_lock(tmp_path):
+    with (
+        MongoClient(SQLiteEngine(str(tmp_path / "writers.db"))) as client,
+        client.start_session() as first,
+        client.start_session() as second,
+    ):
+        coll = client.txn.docs
+        coll.insert_one({"_id": 0, "n": 0})
+        first.start_transaction()
+        second.start_transaction()
+        coll.update_one({"_id": 0}, {"$inc": {"n": 1}}, session=first)
+        with pytest.raises(OperationFailure) as conflict:
+            coll.update_one({"_id": 0}, {"$inc": {"n": 4}}, session=second)
+        assert conflict.value.code == _WRITE_CONFLICT
+        assert conflict.value.has_error_label("TransientTransactionError")
+        with pytest.raises(OperationFailure) as aborted:
+            second.commit_transaction()
+        assert aborted.value.code == _NO_SUCH_TRANSACTION
+        first.commit_transaction()
+        second.start_transaction()
+        coll.update_one({"_id": 0}, {"$inc": {"n": 2}}, session=second)
+        second.commit_transaction()
+        assert coll.find_one(0) == {"_id": 0, "n": 3}
+
+
+@pytest.mark.asyncio
+async def test_last_disconnect_releases_every_file_transaction(tmp_path):
+    path = str(tmp_path / "release.db")
+    engine = SQLiteEngine(path)
+    await engine.connect()
+    writer, reader = ClientSession(), ClientSession()
+    try:
+        for session in (writer, reader):
+            engine.create_session_state(session)
+            session.start_transaction()
+        await engine.create_collection("txn", "staged", context=writer)
+        assert "staged" in await engine.list_collections("txn", context=writer)
+        assert "staged" not in await engine.list_collections("txn", context=reader)
+    finally:
+        await engine.disconnect()
+    with MongoClient(SQLiteEngine(path)) as reopened:
+        assert "staged" not in reopened.txn.list_collection_names()
+        reopened.txn.staged.insert_one({"_id": 0})
+        assert reopened.txn.staged.find_one(0) == {"_id": 0}

@@ -6,7 +6,7 @@ import sqlite3
 from collections import Counter
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from mongoeco.core.bson_ordering import bson_engine_key
 from mongoeco.core.search import (
@@ -26,6 +26,10 @@ from mongoeco.engines._sqlite_compound_prefilter import compound_entry_ranking_s
 from mongoeco.types import Document, SearchIndexDefinition
 
 
+if TYPE_CHECKING:
+    from mongoeco.engines._sqlite_runtime import SQLiteCacheState
+
+
 _SEARCH_RUNTIME_DUMMY_DEFINITION = SearchIndexDefinition(
     {"mappings": {"dynamic": True}},
     name="local",
@@ -33,7 +37,11 @@ _SEARCH_RUNTIME_DUMMY_DEFINITION = SearchIndexDefinition(
 )
 
 
+
 class _SQLiteCompoundRankingEngine(Protocol):
+    @property
+    def _cache_state(self) -> SQLiteCacheState: ...
+
     _materialized_search_entry_cache: dict[
         tuple[str, str, str, int],
         dict[str, tuple[tuple[tuple[str, str], ...], MaterializedSearchDocument]],
@@ -51,10 +59,7 @@ def _compound_should_score_cache_bucket(
     physical_name: str,
     query: SearchCompoundQuery,
 ) -> dict[str, dict[str, float]]:
-    cache = getattr(engine, "_compound_should_score_cache", None)
-    if cache is None:
-        cache = {}
-        setattr(engine, "_compound_should_score_cache", cache)
+    cache = engine._cache_state.compound_should_score_cache
     cache_key = (
         db_name,
         coll_name,
@@ -73,10 +78,7 @@ def _compound_rank_cache_bucket(
     physical_name: str,
     query: SearchCompoundQuery,
 ) -> dict[tuple[tuple[str, ...], int | None], tuple[str, ...]]:
-    cache = getattr(engine, "_compound_rank_cache", None)
-    if cache is None:
-        cache = {}
-        setattr(engine, "_compound_rank_cache", cache)
+    cache = engine._cache_state.compound_rank_cache
     cache_key = (
         db_name,
         coll_name,
@@ -95,10 +97,7 @@ def _compound_topk_prefilter_cache_bucket(
     physical_name: str,
     query: SearchCompoundQuery,
 ) -> dict[tuple[tuple[str, ...], int, tuple[tuple[str, ...], ...] | None], tuple[tuple[str, ...], dict[str, object]]]:
-    cache = getattr(engine, "_compound_topk_prefilter_cache", None)
-    if cache is None:
-        cache = {}
-        setattr(engine, "_compound_topk_prefilter_cache", cache)
+    cache = engine._cache_state.compound_topk_prefilter_cache
     cache_key = (
         db_name,
         coll_name,

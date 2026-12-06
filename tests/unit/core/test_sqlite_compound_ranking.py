@@ -16,11 +16,13 @@ from mongoeco.engines._sqlite_compound_ranking import (
     rank_compound_candidate_storage_keys_from_entries,
     sort_search_documents_for_query,
 )
+from mongoeco.engines._sqlite_runtime import SQLiteCacheState
 from mongoeco.types import SearchIndexDefinition
 
 
 class _FakeRankingEngine:
     def __init__(self) -> None:
+        self._cache_state = SQLiteCacheState()
         self._materialized_search_entry_cache = {}
 
     def _quote_identifier(self, identifier: str) -> str:
@@ -293,7 +295,7 @@ class SQLiteCompoundRankingTests(unittest.TestCase):
         self.assertEqual(cached_ranked_keys[:1], ["a"])
         self.assertIn(
             (("a", "b", "c"), 2),
-            getattr(self.engine, "_compound_rank_cache")[("db", "coll", self.physical_name, 1, repr(broad_compound))],
+            self.engine._cache_state.compound_rank_cache[("db", "coll", self.physical_name, 1, repr(broad_compound))],
         )
         self.assertEqual(
             rank_compound_candidate_storage_keys_from_entries(

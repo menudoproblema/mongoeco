@@ -55,3 +55,17 @@ class SQLiteCacheState:
         tuple[str, str, str, int],
         dict[str, tuple[tuple[tuple[str, str], ...], MaterializedSearchDocument]],
     ] = field(default_factory=dict)
+    compound_should_score_cache: dict[
+        tuple[str, str, str, int, str], dict[str, dict[str, float]]
+    ] = field(default_factory=dict)
+    compound_rank_cache: dict[
+        tuple[str, str, str, int, str],
+        dict[tuple[tuple[str, ...], int | None], tuple[str, ...]],
+    ] = field(default_factory=dict)
+    compound_topk_prefilter_cache: dict[
+        tuple[str, str, str, int, str],
+        dict[
+            tuple[tuple[str, ...], int, tuple[tuple[str, ...], ...] | None],
+            tuple[tuple[str, ...], dict[str, object]],
+        ],
+    ] = field(default_factory=dict)

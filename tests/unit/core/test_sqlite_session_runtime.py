@@ -448,13 +448,13 @@ class SQLiteSessionRuntimeTests(unittest.TestCase):
 
             runtime.begin_write(conn, session)
             engine._ensure_multikey_physical_indexes_sync(conn, [index])
-            engine._compound_rank_cache = {
+            engine._cache_state.compound_rank_cache = {
                 ("db", "coll", "phys", 0, "query"): {(("1",), None): ("1",)}
             }
             runtime.rollback_write(conn, session)
 
             self.assertNotIn("mkidx_tags", engine._ensured_multikey_physical_indexes)
-            self.assertEqual(engine._compound_rank_cache, {})
+            self.assertEqual(engine._cache_state.compound_rank_cache, {})
             self.assertEqual(
                 conn.execute("PRAGMA index_list(multikey_entries)").fetchall(), []
             )
@@ -488,18 +488,18 @@ class SQLiteSessionRuntimeTests(unittest.TestCase):
                 conn, "db", "coll", create=True
             )
             self.assertEqual(engine._collection_id_cache[("db", "coll")], collection_id)
-            engine._compound_should_score_cache = {
+            engine._cache_state.compound_should_score_cache = {
                 ("db", "coll", "phys", 0, "query"): {"1": {"matchedShould": 1.0}}
             }
-            engine._compound_topk_prefilter_cache = {
+            engine._cache_state.compound_topk_prefilter_cache = {
                 ("db", "coll", "phys", 0, "query"): {(("1",), 1, None): (("1",), {})}
             }
 
             session.abort_transaction()
 
             self.assertNotIn(("db", "coll"), engine._collection_id_cache)
-            self.assertEqual(engine._compound_should_score_cache, {})
-            self.assertEqual(engine._compound_topk_prefilter_cache, {})
+            self.assertEqual(engine._cache_state.compound_should_score_cache, {})
+            self.assertEqual(engine._cache_state.compound_topk_prefilter_cache, {})
             self.assertIsNone(
                 engine._lookup_collection_id(conn, "db", "coll", create=False)
             )

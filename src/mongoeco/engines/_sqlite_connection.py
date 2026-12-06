@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from mongoeco.engines._sqlite_runtime import SQLiteCacheState
     from mongoeco.engines._sqlite_vector_backend import SQLiteVectorBackendState
     from mongoeco.types import EngineIndexRecord
 
@@ -25,6 +26,7 @@ class SQLiteConnection(sqlite3.Connection):
         ] = {}
         self.vector_backends: dict[tuple[str, str], SQLiteVectorBackendState] = {}
         self._vector_data_version: int | None = None
+        self.transaction_cache: SQLiteCacheState | None = None
         self.index_bson_identities = False
         self._catalog_data_version: int | None = None
         self.empty_options_observation: tuple[int, str, str] | None = None
@@ -53,6 +55,7 @@ class SQLiteConnection(sqlite3.Connection):
             self.index_catalogs.clear()
             self._catalog_data_version = None
             self.vector_backends.clear()
+            self.transaction_cache = None
             self._vector_data_version = None
             self.empty_options_observation = None
 

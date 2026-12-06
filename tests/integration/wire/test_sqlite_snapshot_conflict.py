@@ -39,3 +39,29 @@ async def test_sdk_retries_only_the_obsolete_snapshot(tmp_path):
                 assert coll.find_one(0) == {"_id": 0, "v": 2}
 
         await asyncio.to_thread(exercise)
+
+
+@pytest.mark.asyncio
+async def test_sdk_sessions_on_one_proxy_keep_their_own_read_views(tmp_path):
+    engine = SQLiteEngine(str(tmp_path / "views.db"))
+    async with AsyncMongoEcoProxyServer(engine=engine) as server:
+        def exercise():
+            with (
+                pymongo.MongoClient(server.address.uri) as client,
+                client.start_session() as writer,
+                client.start_session() as reader,
+            ):
+                coll = client.txn.docs
+                coll.insert_one({"_id": 0})
+                writer.start_transaction()
+                coll.insert_one({"_id": 1}, session=writer)
+                reader.start_transaction()
+                assert coll.find_one(1, session=reader) is None
+                assert coll.find_one(1) is None
+                writer.commit_transaction()
+                assert coll.find_one(1) == {"_id": 1}
+                assert coll.find_one(1, session=reader) is None
+                reader.commit_transaction()
+                assert coll.find_one(1, session=reader) == {"_id": 1}
+
+        await asyncio.to_thread(exercise)

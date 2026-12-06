@@ -57,12 +57,12 @@ def test_vector_cache_follows_file_commits_and_preserves_open_snapshot(
         assert ids() == ids() == [2, 1]
         assert builds == [2]
         session.start_transaction()
-        assert ids(session) == [2, 1]
+        assert ids(session) == ids(session) == [2, 1]
         second.txn.vectors.insert_one({"_id": 3, "v": [0.0, 3.0]})
         assert ids(session) == [2, 1]
         session.commit_transaction()
         assert ids() == ids() == [3, 2]
-        assert builds == [2, 3]
+        assert builds == [2, 2, 3]
         select = runtime.search_sqlite_vector_backend
 
         def update_after_selection(*args, **kwargs):
@@ -76,4 +76,4 @@ def test_vector_cache_follows_file_commits_and_preserves_open_snapshot(
         assert ids() == [2, 1]
         second.txn.vectors.delete_one({"_id": 3})
         assert ids() == [2, 1]
-        assert builds == [2, 3, 3, 2]
+        assert builds == [2, 2, 3, 3, 2]

@@ -472,7 +472,7 @@ class SQLiteEngine(AsyncStorageEngine):
         self._path = path
         self._codec = codec
         self._runtime_state = SQLiteRuntimeState()
-        self._cache_state = SQLiteCacheState()
+        self._main_cache_state = SQLiteCacheState()
         self._lock = threading.RLock()
         self._lifecycle_condition = threading.Condition(self._lock)
         self._disconnecting = False
@@ -551,8 +551,7 @@ class SQLiteEngine(AsyncStorageEngine):
 
     @property
     def _transaction_owner_session_id(self) -> str | None:
-        owner = self._session_runtime.owner
-        return owner.session_id if owner is not None else None
+        return self._session_runtime.primary_owner_id
 
     @property
     def _scan_condition(self) -> threading.Condition:
@@ -593,6 +592,13 @@ class SQLiteEngine(AsyncStorageEngine):
     @_fts5_available.setter
     def _fts5_available(self, value: bool | None) -> None:
         self._runtime_state.fts5_available = value
+
+    @property
+    def _cache_state(self) -> SQLiteCacheState:
+        conn = getattr(self._thread_local, "connection", None)
+        if isinstance(conn, SQLiteConnection) and conn.transaction_cache is not None:
+            return conn.transaction_cache
+        return self._main_cache_state
 
     @property
     def _index_cache(
@@ -656,14 +662,12 @@ class SQLiteEngine(AsyncStorageEngine):
         db_name: str | None = None,
         coll_name: str | None = None,
     ) -> None:
-        for attr_name in (
-            "_compound_should_score_cache",
-            "_compound_rank_cache",
-            "_compound_topk_prefilter_cache",
+        state = self._cache_state
+        for cache in (
+            state.compound_should_score_cache,
+            state.compound_rank_cache,
+            state.compound_topk_prefilter_cache,
         ):
-            cache = getattr(self, attr_name, None)
-            if cache is None:
-                continue
             if db_name is None:
                 cache.clear()
                 continue
@@ -3420,6 +3424,15 @@ class SQLiteEngine(AsyncStorageEngine):
         context: ClientSession | None = None,
     ) -> EngineReadExecutionPlan:
         self._ensure_session_can_use_engine(context)
+        if context is not None:
+            def plan_in_session():
+                with (
+                    self._lock,
+                    self._bind_connection(self._require_connection(context)),
+                ):
+                    return self._plan_find_semantics_sync(db_name, coll_name, semantics)
+
+            return await self._run_blocking(plan_in_session)
         return await self._run_blocking(
             self._plan_find_semantics_sync,
             db_name,
@@ -5074,6 +5087,7 @@ class SQLiteEngine(AsyncStorageEngine):
                 cleanup.callback(self._clear_closed_connection_state)
                 if connection is not None and connection.in_transaction is True:
                     connection.rollback()
+                self._session_runtime.clear_write_states()
                 retiring = control if control is not None else connection
                 if retiring is not None:
                     self._retire_change_consumers_at_close(retiring)
@@ -6635,7 +6649,7 @@ class SQLiteEngine(AsyncStorageEngine):
         max_time_ms: int | None,
         context: ClientSession | None,
     ) -> str:
-        with self._lock:
+        with self._lock, self._bind_connection(self._require_connection(context)):
             return _sqlite_create_search_index_sync(
                 self,
                 db_name,
@@ -6670,7 +6684,7 @@ class SQLiteEngine(AsyncStorageEngine):
         max_time_ms: int | None,
         context: ClientSession | None,
     ) -> None:
-        with self._lock:
+        with self._lock, self._bind_connection(self._require_connection(context)):
             _sqlite_update_search_index_sync(
                 self,
                 db_name,
@@ -6689,7 +6703,7 @@ class SQLiteEngine(AsyncStorageEngine):
         max_time_ms: int | None,
         context: ClientSession | None,
     ) -> None:
-        with self._lock:
+        with self._lock, self._bind_connection(self._require_connection(context)):
             _sqlite_drop_search_index_sync(
                 self,
                 db_name,
@@ -6849,7 +6863,7 @@ class SQLiteEngine(AsyncStorageEngine):
         options: dict[str, object] | None = None,
         context: ClientSession | None = None,
     ) -> None:
-        with self._lock:
+        with self._lock, self._bind_connection(self._require_connection(context)):
             conn = self._require_connection(context)
             _sqlite_create_collection(
                 conn=conn,
@@ -6876,7 +6890,7 @@ class SQLiteEngine(AsyncStorageEngine):
         self, db_name, coll_name, *, options, context=None, dialect=None
     ):
         def modify():
-            with self._lock:
+            with self._lock, self._bind_connection(self._require_connection(context)):
                 conn = self._require_connection(context)
                 self._begin_write(conn, context)
                 try:

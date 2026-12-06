@@ -1983,6 +1983,7 @@ class SQLiteInternalHelperTests(unittest.TestCase):
 
     def test_sqlite_search_backend_cache_helpers_prune_stale_entries(self):
         engine = SQLiteEngine()
+        caches = engine._cache_state
         backend = SimpleNamespace(db_name="db", coll_name="coll", physical_name="phys")
         engine._vector_search_backends[("phys", "embedding")] = backend
         engine._search_backend_versions[("db", "coll")] = 3
@@ -1992,15 +1993,15 @@ class SQLiteInternalHelperTests(unittest.TestCase):
                 search_runtime_module._materialized_search_document_from_entries(()),
             )
         }
-        engine._compound_should_score_cache = {
+        caches.compound_should_score_cache = {
             ("db", "coll", "phys", 3, "query"): {"k1": {"matchedShould": 1.0}},
             ("db", "other", "phys", 2, "query"): {"k2": {"matchedShould": 1.0}},
         }
-        engine._compound_rank_cache = {
+        caches.compound_rank_cache = {
             ("db", "coll", "phys", 3, "query"): {(("k1",), None): ("k1",)},
             ("db", "other", "phys", 2, "query"): {(("k2",), None): ("k2",)},
         }
-        engine._compound_topk_prefilter_cache = {
+        caches.compound_topk_prefilter_cache = {
             ("db", "coll", "phys", 3, "query"): {(("k1",), 1, None): (("k1",), {})},
             ("db", "other", "phys", 2, "query"): {(("k2",), 1, None): (("k2",), {})},
         }
@@ -2010,20 +2011,20 @@ class SQLiteInternalHelperTests(unittest.TestCase):
         self.assertNotIn(("phys", "embedding"), engine._vector_search_backends)
         self.assertEqual(engine._materialized_search_entry_cache, {})
         self.assertNotIn(
-            ("db", "coll", "phys", 3, "query"), engine._compound_should_score_cache
+            ("db", "coll", "phys", 3, "query"), caches.compound_should_score_cache
         )
         self.assertNotIn(
-            ("db", "coll", "phys", 3, "query"), engine._compound_rank_cache
+            ("db", "coll", "phys", 3, "query"), caches.compound_rank_cache
         )
         self.assertNotIn(
-            ("db", "coll", "phys", 3, "query"), engine._compound_topk_prefilter_cache
+            ("db", "coll", "phys", 3, "query"), caches.compound_topk_prefilter_cache
         )
         self.assertIn(
-            ("db", "other", "phys", 2, "query"), engine._compound_should_score_cache
+            ("db", "other", "phys", 2, "query"), caches.compound_should_score_cache
         )
-        self.assertIn(("db", "other", "phys", 2, "query"), engine._compound_rank_cache)
+        self.assertIn(("db", "other", "phys", 2, "query"), caches.compound_rank_cache)
         self.assertIn(
-            ("db", "other", "phys", 2, "query"), engine._compound_topk_prefilter_cache
+            ("db", "other", "phys", 2, "query"), caches.compound_topk_prefilter_cache
         )
 
         engine._vector_search_backends[("phys", "embedding")] = backend
@@ -2039,9 +2040,9 @@ class SQLiteInternalHelperTests(unittest.TestCase):
         self.assertNotIn(("db", "other"), engine._search_backend_versions)
         self.assertEqual(engine._vector_search_backends, {})
         self.assertEqual(engine._materialized_search_entry_cache, {})
-        self.assertEqual(engine._compound_should_score_cache, {})
-        self.assertEqual(engine._compound_rank_cache, {})
-        self.assertEqual(engine._compound_topk_prefilter_cache, {})
+        self.assertEqual(caches.compound_should_score_cache, {})
+        self.assertEqual(caches.compound_rank_cache, {})
+        self.assertEqual(caches.compound_topk_prefilter_cache, {})
 
         with patch.object(
             engine._admin_runtime, "clear_index_metadata_versions_for_database"
