@@ -130,15 +130,27 @@ def test_private_single_label_suffix_matches_native(surface, suffix):
 
 @pytest.mark.parametrize("surface", [AsyncMongoClient, MongoClient])
 @pytest.mark.parametrize(
-    "uri", ["mongodb://host%2Cother/", "mongodb+srv://host%2Eexample.net/"]
+    ["scheme", "hostname"],
+    [("mongodb", "host%2Cother"), ("mongodb+srv", "host%2Eexample.net")],
 )
-def test_percent_encoded_hostnames_fail_before_dns_with_native_error(surface, uri):
+def test_percent_encoded_hostnames_fail_before_dns_with_native_error(
+    surface, scheme, hostname
+):
+    uri = f"{scheme}://{hostname}/"
     with patch("dns.resolver.resolve", side_effect=AssertionError("unexpected DNS")):
         with pytest.raises(pymongo.errors.InvalidURI) as native:
             parse_uri(uri)
         with pytest.raises(InvalidURI) as local:
             surface(uri=uri, pymongo_profile="4.19")
-    assert str(local.value) == str(native.value)
+
+    reason = (
+        "Percent-encoding is only allowed in Unix domain socket paths "
+        "and IPv6 zone indexes, not in hostnames"
+    )
+    with_hostname = f"{reason}: {hostname}"
+    assert str(local.value) == with_hostname
+    # PyMongo 4.20.1 stopped including the hostname in this error.
+    assert str(native.value) in (reason, with_hostname)
     assert isinstance(local.value, pymongo.errors.InvalidURI)
 
 
