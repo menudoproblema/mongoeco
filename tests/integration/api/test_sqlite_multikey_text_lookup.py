@@ -5,6 +5,7 @@ from random import Random
 import pytest
 
 from mongoeco import MongoClient
+from mongoeco.core.query_plan import compile_filter
 from mongoeco.engines import SQLiteEngine
 
 
@@ -108,3 +109,27 @@ def test_doubling_indexed_corpus_does_linear_sqlite_work(tmp_path):
             work.append(ticks)
     # Include startup/planning overhead and SQLite build variation.
     assert 0 < work[1] < 3 * work[0]
+
+
+@pytest.mark.parametrize("needle", [None, False, True])
+def test_multikey_scalar_and_array_predicate_matches_collection_result(needle):
+    engine = SQLiteEngine()
+    with MongoClient(engine, mongodb_dialect="7.0") as client:
+        coll = client.db.tags
+        values = [None, True, False, [None, True], [False], [], "x"]
+        coll.insert_many(
+            [{"_id": i, "v": v} for i, v in enumerate(values)] + [{"_id": "missing"}]
+        )
+        query = {"v": needle}
+        before = {doc["_id"] for doc in coll.find(query)}
+        coll.create_index("v")
+        sql, params = engine._translate_query_plan_with_multikey(
+            "db", "tags", compile_filter(query)
+        )
+        assert "multikey_entries" in sql
+        rows = engine._connection.execute(
+            "SELECT document FROM documents WHERE db_name=? AND coll_name=? AND " + sql,  # noqa: S608 - compiled predicate
+            ["db", "tags", *params],
+        )
+        assert {engine._deserialize_document(raw)["_id"] for (raw,) in rows} == before
+        assert {doc["_id"] for doc in coll.find(query)} == before

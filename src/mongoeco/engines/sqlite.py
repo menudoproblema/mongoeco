@@ -3044,17 +3044,6 @@ class SQLiteEngine(AsyncStorageEngine):
         return requires_python(plan)
 
     @staticmethod
-    def _document_traverses_array_on_field(
-        document: Document,
-        field: str,
-    ) -> bool:
-        for prefix in path_array_prefixes(field):
-            found, value = get_document_value(document, prefix)
-            if found and isinstance(value, list):
-                return True
-        return False
-
-    @staticmethod
     def _typed_engine_key(value: Any) -> Any:
         return bson_engine_key(value)
 
