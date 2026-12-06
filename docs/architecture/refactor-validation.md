@@ -174,3 +174,12 @@ focales de ambos motores comprueban los registros conservados y el rechazo con
 código 66 al intentar modificar por un alias una fila desalineada. SQLite
 resuelve y verifica el localizador bajo la misma transacción de escritura que
 lo elimina. Un segundo escritor comprueba ese aislamiento durante la selección.
+
+Con una colección de collation simple y los identificadores `"a"` y `"A"`,
+una consulta con collation inglesa de fuerza 1 selecciona ambos. En el caso
+reproducido, `update_many` informó dos cambios y aplicó los dos incrementos a
+una sola fila. La operación múltiple ahora retiene la identidad BSON de cada
+fila seleccionada y vuelve a comprobar el filtro original con su dialecto y
+collation. Se contrastaron consulta, conteo, incrementos por fila y borrado en
+MongoDB 7.0.26, 8.0.16 y 9.0.2 con PyMongo 4.20.2. El focal también incluye
+un dialecto local que compara texto sin distinguir mayúsculas.

@@ -7,6 +7,7 @@ import pytest
 from bson import BSON, Binary, Decimal128, Int64
 
 from mongoeco import MongoClient
+from mongoeco.compat import MongoDialect70
 from mongoeco.engines import MemoryEngine, SQLiteEngine
 from mongoeco.engines._memory_collection import MemoryCollection
 from mongoeco.errors import DuplicateKeyError, WriteError
@@ -138,3 +139,36 @@ def test_raw_identity_delete_preserves_neighbouring_legacy_rows(backend):
             await engine.disconnect()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("backend", [MemoryEngine, SQLiteEngine])
+@pytest.mark.parametrize("comparison", ["collation", "dialect"])
+def test_multi_write_rechecks_each_selected_bson_identity(backend, comparison):
+    class FoldedDialect(MongoDialect70):
+        def values_equal(self, left, right):
+            if type(left) is str and type(right) is str:
+                return left.casefold() == right.casefold()
+            return super().values_equal(left, right)
+
+    dialect = FoldedDialect() if comparison == "dialect" else "7.0"
+    options = (
+        {}
+        if comparison == "dialect"
+        else {"collation": {"locale": "en", "strength": 1}}
+    )
+    with MongoClient(backend(), mongodb_dialect=dialect) as client:
+        coll = client.identity.multi
+        coll.insert_many([{"_id": key, "n": 0} for key in ["a", "A", "B"]])
+        query = {"_id": {"$in": ["a"]}}
+        assert {doc["_id"] for doc in coll.find(query, **options)} == {"a", "A"}
+        assert coll.count_documents(query, **options) == len({"a", "A"})
+        assert coll.find_one({"_id": "b"}, **options) == {"_id": "B", "n": 0}
+        update = coll.update_many(query, {"$inc": {"n": 1}}, **options)
+        assert (update.matched_count, update.modified_count) == (2, 2)
+        assert {doc["_id"]: doc["n"] for doc in coll.find({})} == {
+            "a": 1,
+            "A": 1,
+            "B": 0,
+        }
+        assert coll.delete_many(query, **options).deleted_count == len({"a", "A"})
+        assert list(coll.find({})) == [{"_id": "B", "n": 0}]

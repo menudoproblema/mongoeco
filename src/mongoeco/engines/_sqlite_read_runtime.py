@@ -4,6 +4,7 @@ import sqlite3
 
 from typing import TYPE_CHECKING, Any, Protocol
 
+from mongoeco.compat.base import uses_builtin_comparison
 from mongoeco.core.identity import is_valid_root_document_id
 from mongoeco.core.operation_limits import enforce_deadline
 from mongoeco.core.query_plan import (
@@ -17,7 +18,6 @@ from mongoeco.core.query_plan import (
 from mongoeco.engines._sqlite_identity import (
     candidate_rows_sql,
     indexed,
-    supports_identity_dialect,
 )
 from mongoeco.engines._sqlite_read_execution import (
     compile_read_execution_plan as _sqlite_compile_read_execution_plan,
@@ -176,7 +176,7 @@ def compile_read_execution_plan(
         conn = engine._require_connection()
         if (
             indexed(conn)
-            and supports_identity_dialect(semantics.dialect)
+            and uses_builtin_comparison(semantics.dialect)
             and len(node.values)
             <= conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - 16
             and all(is_valid_root_document_id(value) for value in node.values)

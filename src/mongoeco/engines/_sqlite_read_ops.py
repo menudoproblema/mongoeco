@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from mongoeco.compat import MONGODB_DIALECT_70, MongoDialect
+from mongoeco.compat.base import uses_builtin_comparison
 from mongoeco.core.identity import (
     document_matches_root_id_lookup,
     root_id_needs_semantic_lookup,
@@ -81,7 +82,7 @@ def find_identity_record(  # noqa: PLR0913 - physical and logical lookup inputs
         document = deserialize_document(row[0])
         if document_matches_root_id_lookup(document, doc_id, dialect=dialect):
             return storage_key, document
-    if root_id_needs_semantic_lookup(doc_id):
+    if not uses_builtin_comparison(dialect) or root_id_needs_semantic_lookup(doc_id):
         for locator, candidate in candidate_documents(
             conn, namespace, [doc_id], deserialize_document, dialect=dialect
         ):

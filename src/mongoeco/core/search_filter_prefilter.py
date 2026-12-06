@@ -7,7 +7,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Generic, TypeVar
 
-from mongoeco.compat import MONGODB_DIALECT_70, MONGODB_DIALECT_80, MONGODB_DIALECT_90
+from mongoeco.compat.base import uses_builtin_comparison
 from mongoeco.core.bson_ordering import Code
 from mongoeco.core.bson_scalars import (
     normalize_utc_bson_datetime,
@@ -28,10 +28,7 @@ def supports_mql_candidate_prefilter(context: OperationContext | None) -> bool:
     """Only prune with the exact equality/range policies represented by postings."""
     if context is None:
         return True  # Legacy entry points use the built-in MongoDB 7 policy.
-    return context.collation is None and any(
-        context.dialect is dialect
-        for dialect in (MONGODB_DIALECT_70, MONGODB_DIALECT_80, MONGODB_DIALECT_90)
-    )
+    return context.collation is None and uses_builtin_comparison(context.dialect)
 
 
 CandidateT = TypeVar("CandidateT")

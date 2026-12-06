@@ -4,14 +4,15 @@ import sqlite3
 
 from typing import TYPE_CHECKING, Any, Protocol
 
-from mongoeco.core.json_compat import json_loads
 from mongoeco.core.bson_scalars import is_bson_numeric
 from mongoeco.core.paths import get_document_value
+from mongoeco.core.query_plan import SelectedDocumentId
 from mongoeco.engines._sqlite_fast_paths import (
     select_first_document_for_plan as _sqlite_select_first_document_for_plan,
     select_first_document_for_scalar_index as _sqlite_select_first_document_for_scalar_index,
     select_first_document_for_scalar_range as _sqlite_select_first_document_for_scalar_range,
 )
+from mongoeco.engines._sqlite_identity import candidate_documents
 from mongoeco.engines._sqlite_read_execution import (
     build_scalar_indexed_top_level_equals_sql as _sqlite_build_scalar_indexed_top_level_equals_sql,
     build_scalar_indexed_top_level_range_sql as _sqlite_build_scalar_indexed_top_level_range_sql,
@@ -257,6 +258,14 @@ def select_first_document_for_plan(
     hint: str | IndexKeySpec | None = None,
 ) -> tuple[str, Document] | None:
     conn = engine._require_connection()
+    if isinstance(plan, SelectedDocumentId):
+        candidates = candidate_documents(
+            conn, (db_name, coll_name), [plan.value], engine._deserialize_document
+        )
+        try:
+            return next((row for row in candidates if plan.matches(row[1])), None)
+        finally:
+            candidates.close()
     selected = _sqlite_select_first_document_for_plan(
         db_name=db_name,
         coll_name=coll_name,

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, TypeIs
 from mongoeco.compat import MONGODB_DIALECT_70, MongoDialect
 from mongoeco.core._filtering_support import compile_bson_regex, compile_regex
 from mongoeco.core._where import parse_where
-from mongoeco.core.bson_ordering import Code
+from mongoeco.core.bson_ordering import Code, bson_equality_key
 from mongoeco.core.bson_scalars import (
     INT32_MAX,
     _is_infinite_numeric_value,
@@ -83,6 +83,13 @@ class EqualsCondition(QueryNode):
     value: BsonValue
     null_matches_undefined: bool = False
     collation_sensitive: bool = True
+
+
+class SelectedDocumentId(EqualsCondition):
+    """Recheck the BSON identity of a row already selected for a multi-write."""
+
+    def matches(self, document: dict[str, Any]) -> bool:
+        return bson_equality_key(document.get("_id")) == bson_equality_key(self.value)
 
 
 @dataclass(frozen=True)

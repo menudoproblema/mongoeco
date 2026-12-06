@@ -19,6 +19,7 @@ from typing import (
 import numpy as np
 
 from mongoeco.compat import MONGODB_DIALECT_70, MongoDialect
+from mongoeco.compat.base import uses_builtin_comparison
 from mongoeco.core.aggregation import AggregationSpillPolicy
 from mongoeco.core.aggregation.cost import AggregationCostPolicy
 from mongoeco.core.bson_ordering import bson_engine_key, bson_equality_key
@@ -70,6 +71,7 @@ from mongoeco.core.projections import apply_projection
 from mongoeco.core.query_plan import (
     AndCondition,
     EqualsCondition,
+    SelectedDocumentId,
     QueryNode,
     ensure_query_plan,
 )
@@ -2898,8 +2900,13 @@ class MemoryEngine(AsyncStorageEngine):
         collation: CollationDocument | None,
         natural_order_limit: int | None = None,
     ) -> list[tuple[Any, Any]]:
+        selected_identity = isinstance(query_plan, SelectedDocumentId)
+        if not selected_identity and not uses_builtin_comparison(dialect):
+            return list(coll.items())
         if isinstance(coll, MemoryDocuments):
-            candidates = coll.candidates_for_plan(query_plan, collation)
+            candidates = coll.candidates_for_plan(
+                query_plan, None if selected_identity else collation
+            )
             if candidates is not None:
                 return [(key, coll[key]) for key in candidates]
         id_lookup = self._direct_id_lookup_from_plan(query_plan)
@@ -3387,6 +3394,7 @@ class MemoryEngine(AsyncStorageEngine):
                 candidates = (
                     coll.lookup(document["_id"])
                     if isinstance(coll, MemoryDocuments)
+                    and uses_builtin_comparison(effective_dialect)
                     else None
                 )
                 for candidate_key in coll if candidates is None else candidates:
@@ -3619,9 +3627,12 @@ class MemoryEngine(AsyncStorageEngine):
             storage_key = self._storage_key(doc_id)
             coll = self._storage_view(context).get(db_name, {}).get(coll_name, {})
             data = coll.get(storage_key)
-            if data is None and root_id_needs_semantic_lookup(doc_id):
+            builtin = uses_builtin_comparison(effective_dialect)
+            if data is None and (not builtin or root_id_needs_semantic_lookup(doc_id)):
                 candidates = (
-                    coll.lookup(doc_id) if isinstance(coll, MemoryDocuments) else None
+                    coll.lookup(doc_id)
+                    if builtin and isinstance(coll, MemoryDocuments)
+                    else None
                 )
                 data = next(
                     (

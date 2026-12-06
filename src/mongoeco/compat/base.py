@@ -638,6 +638,16 @@ MONGODB_DIALECT_70 = MongoDialect70()
 MONGODB_DIALECT_80 = MongoDialect80()
 MONGODB_DIALECT_90 = MongoDialect90()
 
+
+def uses_builtin_comparison(dialect: MongoDialect) -> bool:
+    """These policies use the BSON equality and order encoded by storage indexes."""
+    return (
+        dialect is MONGODB_DIALECT_70
+        or dialect is MONGODB_DIALECT_80
+        or dialect is MONGODB_DIALECT_90
+    )
+
+
 PYMONGO_PROFILE_49 = PyMongoProfile49()
 PYMONGO_PROFILE_411 = PyMongoProfile411()
 PYMONGO_PROFILE_413 = PyMongoProfile413()

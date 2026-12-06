@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable, Mapping
 from copy import deepcopy
 from typing import TYPE_CHECKING
 
+from mongoeco.compat.base import uses_builtin_comparison
 from mongoeco.core.change_events import captures_changes
 from mongoeco.core.identity import (
     assert_document_kept_storage_key,
@@ -20,6 +21,7 @@ from mongoeco.core.identity import (
     updated_document_storage_key,
 )
 from mongoeco.core.operators import apply_update_with_change
+from mongoeco.core.query_plan import SelectedDocumentId
 from mongoeco.core.sorting import sort_documents
 from mongoeco.engines._sqlite_identity import store_identity
 from mongoeco.engines._sqlite_write_scope import sqlite_write_scope
@@ -88,9 +90,15 @@ def delete_matching_document(
     conn = require_connection()
     purge_expired_documents(conn, db_name, coll_name)
     try:
-        if semantics.collation is not None or sort:
-            raise NotImplementedError("Collation requires Python delete fallback")
-        selected = select_first_document_for_plan(db_name, coll_name, semantics.query_plan)
+        if not isinstance(plan, SelectedDocumentId) and (
+            semantics.collation is not None
+            or sort
+            or not uses_builtin_comparison(effective_dialect)
+        ):
+            raise NotImplementedError("Selection requires Python delete fallback")
+        selected = select_first_document_for_plan(
+            db_name, coll_name, semantics.query_plan
+        )
         if selected is None:
             result = DeleteResult(deleted_count=0)
             return DeleteOutcome(result=result)
@@ -256,10 +264,12 @@ def update_with_operation(
     sql_selection_supported = False
     collection_options = collection_options_or_empty(conn, db_name, coll_name)
     try:
-        if dialect_requires_python_fallback(semantics.dialect):
-            raise NotImplementedError("Custom dialect requires Python fallback")
-        if semantics.collation is not None or getattr(semantics, 'sort', None):
-            raise NotImplementedError("Collation requires Python update fallback")
+        if not isinstance(semantics.query_plan, SelectedDocumentId) and (
+            dialect_requires_python_fallback(semantics.dialect)
+            or semantics.collation is not None
+            or getattr(semantics, "sort", None)
+        ):
+            raise NotImplementedError("Selection requires Python update fallback")
         selected = select_first_document_for_plan(db_name, coll_name, semantics.query_plan)
         sql_selection_supported = True
     except (NotImplementedError, TypeError):

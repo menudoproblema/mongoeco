@@ -27,6 +27,7 @@ from mongoeco.core.query_plan import (
     DeferredQueryNode,
     ElemMatchCondition,
     EqualsCondition,
+    SelectedDocumentId,
     ExistsCondition,
     ExprCondition,
     GeoIntersectsCondition,
@@ -182,6 +183,8 @@ class QueryEngine(FilteringMatchingMixin, FilteringSpecialOperatorsMixin):
                 raise OperationFailure(
                     f"query plan contains deferred validation issues: {issue.message}"
                 )
+            case SelectedDocumentId():
+                return plan.matches(document)
             case EqualsCondition(
                 field=field, value=value, null_matches_undefined=null_matches_undefined,
                 collation_sensitive=collation_sensitive,

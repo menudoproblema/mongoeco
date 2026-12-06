@@ -42,7 +42,7 @@ from mongoeco.core.operation_context import (
     ChangePublicationPolicy,
 )
 from mongoeco.core.projections import _ProjectionExecutor
-from mongoeco.core.query_plan import compile_filter
+from mongoeco.core.query_plan import SelectedDocumentId
 from mongoeco.core.server_errors import server_error
 from mongoeco.core.upserts import seed_upsert_document
 from mongoeco.engines.results import (
@@ -69,8 +69,6 @@ from mongoeco.types import (
 if TYPE_CHECKING:
     from mongoeco.api._async.collection import AsyncCollection
     from mongoeco.api.argument_validation import HintSpec, ProjectionInput
-    from mongoeco.compat import MongoDialect
-    from mongoeco.core.query_plan import QueryNode
     from mongoeco.session import ClientSession
 
 
@@ -186,16 +184,6 @@ def _admit_write_options(  # noqa: PLR0912 - native validation/session phases
     return encoded
 
 
-def _document_selection(
-    document_id: DocumentId,
-    *,
-    dialect: MongoDialect,
-) -> tuple[Filter, QueryNode]:
-    """Build the identity filter and its plan together, without recompiling updates."""
-    identity_filter = {"_id": document_id}
-    return identity_filter, compile_filter(identity_filter, dialect=dialect)
-
-
 async def _bind_execution_context(
     operation,
     collection: AsyncCollection,
@@ -229,10 +217,23 @@ async def _bind_execution_context(
     return operation.bind(await collection._resolve_operation_context(context))
 
 
-def _selected_document_id(document: Document) -> DocumentId:
-    # Legacy engine fixtures may contain documents persisted before automatic
-    # _id materialization. MongoDB lookup semantics target those with _id=None.
-    return document.get("_id")
+def _selected_write_operation(
+    operation: UpdateOperation, document: Document, event_index: int
+) -> UpdateOperation:
+    context = operation.context
+    if context is None:
+        message = "selected write operation is missing OperationContext"
+        raise TypeError(message)
+    item_context = context.derive(change_event_index=event_index)
+    # Legacy documents without an identifier occupy the null identity.
+    identifier = document.get("_id")
+    return operation.with_overrides(
+        filter_spec={"_id": identifier},
+        plan=SelectedDocumentId("_id", identifier),
+        hint=None,
+        context=item_context,
+        let=item_context.expressions,
+    )
 
 
 async def _delete_selected_document(
@@ -243,26 +244,9 @@ async def _delete_selected_document(
     change_event_index: int,
     session: ClientSession | None,
 ) -> bool:
-    document_id = _selected_document_id(document)
-    identity_filter, identity_plan = _document_selection(
-        document_id,
-        dialect=collection._mongodb_dialect,
+    identity_operation = _selected_write_operation(
+        selector_operation, document, change_event_index
     )
-    operation_context = selector_operation.context
-    if operation_context is None:
-        message = "delete operation is missing OperationContext"
-        raise TypeError(message)
-    item_context = operation_context.derive(
-        change_event_index=change_event_index,
-    )
-    identity_operation = compile_update_operation(
-        identity_filter,
-        collation=selector_operation.collation,
-        let=selector_operation.let,
-        dialect=collection._mongodb_dialect,
-        plan=identity_plan,
-        planning_mode=collection._planning_mode,
-    ).bind(item_context)
     result = await collection._engine_delete_with_operation(
         identity_operation,
         selector_filter=selector_operation.filter_spec,
@@ -474,26 +458,8 @@ async def update_many(
     matched_count = 0
     modified_count = 0
     for event_index, matched in enumerate(matched_documents):
-        matched_id = _selected_document_id(matched)
-        identity_filter, identity_plan = _document_selection(
-            matched_id,
-            dialect=collection._mongodb_dialect,
-        )
-        operation_context = operation.context
-        if operation_context is None:
-            message = "update operation is missing OperationContext"
-            raise TypeError(message)
-        item_context = operation_context.derive(
-            change_event_index=event_index,
-        )
         captured = await collection._engine_update_with_operation(
-            operation.with_overrides(
-                filter_spec=identity_filter,
-                plan=identity_plan,
-                hint=None,
-                context=item_context,
-                let=item_context.expressions,
-            ),
+            _selected_write_operation(operation, matched, event_index),
             upsert=False,
             selector_filter=operation.filter_spec,
             session=session,

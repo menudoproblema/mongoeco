@@ -8,7 +8,7 @@ import json
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
-from mongoeco.compat import MongoDialect70, MongoDialect80, MongoDialect90
+from mongoeco.compat.base import uses_builtin_comparison
 from mongoeco.core.codec import DocumentCodec
 from mongoeco.core.collation import (
     collation_key_version,
@@ -24,7 +24,7 @@ from mongoeco.errors import OperationFailure
 if TYPE_CHECKING:
     import sqlite3
 
-    from collections.abc import Callable, Iterable, Iterator, Mapping
+    from collections.abc import Callable, Generator, Iterable, Mapping
 
     from mongoeco._types.aliases import Document
     from mongoeco.compat import MongoDialect
@@ -220,10 +220,6 @@ def candidate_rows_sql(
     return sql, (*params, db, coll)
 
 
-def supports_identity_dialect(dialect: MongoDialect) -> bool:
-    return type(dialect) in (MongoDialect70, MongoDialect80, MongoDialect90)
-
-
 def candidate_documents(  # noqa: PLR0913 - query semantics and row decoder
     conn: sqlite3.Connection,
     namespace: tuple[str, str],
@@ -232,9 +228,9 @@ def candidate_documents(  # noqa: PLR0913 - query semantics and row decoder
     *,
     collation: object = None,
     dialect: MongoDialect | None = None,
-) -> Iterator[tuple[str, Document]]:
+) -> Generator[tuple[str, Document]]:
     db, coll = namespace
-    if indexed(conn) and (dialect is None or supports_identity_dialect(dialect)):
+    if indexed(conn) and (dialect is None or uses_builtin_comparison(dialect)):
         sql, params = candidate_rows_sql(db, coll, values, collation)
     else:
         sql = (
