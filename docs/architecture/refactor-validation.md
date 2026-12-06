@@ -812,3 +812,61 @@ opción en getMore sobre un cursor ordinario.
 El focal PyMongo de Memory y SQLite comprueba la siguiente página válida y
 la reversión de la escritura preparada antes de un getMore rechazado. La
 suite de unidad e integración wire pasó con 2.781 pruebas y 134 subpruebas.
+
+### Decisión común de mutación y coste de un no-op
+
+La suite completa del wheel `06b9c72d` pasó con PyMongo 4.20.2 y dos workers.
+El resultado fue de 65.611 pruebas pasadas, 15.025 subpruebas pasadas y
+1.136 omitidas en 18 min 10 s. Las correcciones siguientes de transacciones y
+cursores requieren una ejecución sobre su propio candidato.
+
+MongoDB 7.0.26, 8.0.16 y 9.0.2 aceptaron un modificador, un pipeline y un
+replacement idéntico sobre una fila inválida insertada con bypass. En strict
+y moderate coincidieron una fila y cero modificaciones. Cambiarla a un valor
+distinto también inválido devolvió 121 en strict y modificó la fila en
+moderate. Los tres replica sets permitieron además confirmar una actualización
+sin cambios en un snapshot cuando otro escritor ya había modificado esa fila.
+La imagen final conservó la escritura externa.
+
+En `42545591` los dos motores derivan la imagen modificada, el indicador de
+cambio, la descripción y la imagen de upsert mediante las mismas funciones.
+Cada motor conserva la admisión física, el rollback, las comprobaciones de
+índices y la entrega de cambios. El focal de la fila inválida comprueba
+valores leídos por índice y eventos finales en ambos motores y tres dialectos.
+
+En Memory, para 50 actualizaciones sin cambios por muestra, se pasó de 50
+escrituras de registro y 100 llamadas a mantenimiento de índices a cero de
+ambas. Se crearon N documentos con identificador y valor enteros y un índice
+único en el valor. La mediana de tres series en milisegundos para N igual a
+200, 800 y 3.200 pasó respectivamente de 11,52 a 8,07, de 11,55 a 8,02 y
+de 12,19 a 7,71. El focal de coste intercepta la escritura física y el
+mantenimiento de índices, y comprueba el aislamiento de la imagen devuelta
+por findOneAndUpdate al modificarla el consumidor.
+
+Se contaron también los hilos Python adicionales en 48 procesos independientes.
+Se cruzaron API sync y async, Memory y SQLite en fichero, con y sin observador,
+y con historial volátil o journal en disco. Hubo tres repeticiones por
+combinación. La prueba hizo CRUD, abrió una vista con with_options, consumió
+un evento en las variantes con observador y cerró ambos clientes. Memory no
+retuvo hilos adicionales en las fases observadas. SQLite conservó un worker
+del pool compartido de proceso después del último cierre. Con historial
+volátil hubo además un hilo de heartbeat de registro durante el uso que
+desapareció al cerrar el último cliente. Con el journal durable solo se
+observó el worker. Estos recuentos corresponden a operaciones secuenciales
+y excluyen hilos nativos que threading.enumerate no registra.
+
+En `579215bb` la escritura ordinaria en un fichero ocupado por otra sesión del
+mismo motor espera antes de seleccionar o modificar filas. Antes, una prueba
+con busy_timeout de 350 ms retenía el lock del motor durante la espera física.
+La sesión propietaria tampoco podía confirmar y la escritura sobre otra fila
+fallaba con SQLITE_BUSY. Ahora puede continuar el propietario, incluso con
+un único worker. La escritura en espera se reanuda después del commit o del
+abort. Cancelarla mientras espera conserva el contenido original y al agotar
+el timeout devuelve 112 sin etiqueta transaccional a la operación ordinaria.
+El focal comprueba el estado final de ambas filas. La prueba ampliada de
+unidad e integración SQLite pasó con 755 pruebas y 36 subpruebas.
+
+La garantía anterior serializa escrituras efectivas. Si el primer usuario
+espera a que el segundo escritor confirme antes de terminar su propia
+transacción, ambas confirmaciones independientes siguen pendientes de una
+decisión sobre el contrato de concurrencia del almacenamiento SQLite.
