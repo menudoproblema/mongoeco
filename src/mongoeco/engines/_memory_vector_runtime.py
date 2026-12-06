@@ -14,10 +14,9 @@ from mongoeco.core.search import (
     vector_field_specs,
 )
 from mongoeco.core.search_filter_prefilter import (
-    collect_filterable_values,
     evaluate_candidate_filter,
     scalar_filter_candidates,
-    unrepresented_filter_paths,
+    index_scalar_filter_fields,
 )
 from mongoeco.engines._vector_query_cache import (
     VectorQueryCache,
@@ -36,16 +35,8 @@ _VECTOR_SCORE_CHUNK_ROWS = 8192
 
 
 @dataclass(frozen=True, slots=True)
-class MaterializedVectorDocument:
-    document: Document
-    vectors_by_path: dict[str, tuple[float, ...]]
-    exists_paths: frozenset[str]
-    scalar_values: dict[str, tuple[_FilterValueKey, ...]]
-
-
-@dataclass(frozen=True, slots=True)
 class MaterializedVectorIndex:
-    documents: tuple[MaterializedVectorDocument, ...]
+    documents: tuple[Document, ...]
     unrepresented_filter_paths: frozenset[str]
     vector_paths: tuple[str, ...]
     vector_specs: dict[str, dict[str, object]]
@@ -57,13 +48,9 @@ class MaterializedVectorIndex:
     vector_row_index_by_position: dict[str, dict[int, int]]
     exists_filter_index: dict[str, frozenset[int]]
     scalar_filter_index: dict[str, dict[_FilterValueKey, frozenset[int]]]
-    scalar_values_by_path: dict[str, tuple[tuple[int, _FilterValueKey], ...]]
     vector_row_exists_filter_index: dict[str, dict[str, frozenset[int]]]
     vector_row_scalar_filter_index: dict[
         str, dict[str, dict[_FilterValueKey, frozenset[int]]]
-    ]
-    vector_row_scalar_values_by_path: dict[
-        str, dict[str, tuple[tuple[int, _FilterValueKey], ...]]
     ]
     vector_row_filter_cache: VectorQueryCache[
         tuple[str, str], tuple[tuple[int, ...] | None, dict[str, object] | None]
@@ -89,47 +76,24 @@ def build_materialized_vector_index(
         else VectorQueryCacheBudget()
     )
     specs = vector_field_specs(definition)
-    exists_index: dict[str, set[int]] = {}
-    scalar_index: dict[str, dict[_FilterValueKey, set[int]]] = {}
-    scalar_values_by_path: dict[str, list[tuple[int, _FilterValueKey]]] = {}
+    exists_index: dict[str, list[int]] = {}
+    scalar_index: dict[str, dict[_FilterValueKey, list[int]]] = {}
     valid_vector_counts = {path: 0 for path in specs}
     vector_rows: dict[str, list[tuple[float, ...]]] = {path: [] for path in specs}
     vector_row_positions: dict[str, list[int]] = {path: [] for path in specs}
-    materialized_documents: list[MaterializedVectorDocument] = []
     unrepresented_paths: set[str] = set()
     for position, document in enumerate(documents):
-        unrepresented_paths.update(unrepresented_filter_paths(document))
-        vectors_by_path: dict[str, tuple[float, ...]] = {}
         for path, field_spec in specs.items():
             found, value = get_document_value(document, path)
             candidate = coerce_search_vector(value) if found else None
             if candidate is None or len(candidate) != int(field_spec["numDimensions"]):
                 continue
-            vectors_by_path[path] = candidate
             valid_vector_counts[path] += 1
             vector_rows[path].append(candidate)
             vector_row_positions[path].append(position)
-        exists_paths: set[str] = set()
-        scalar_values: dict[str, tuple[_FilterValueKey, ...]] = {}
-        for path, values in collect_filterable_values(document):
-            exists_paths.add(path)
-            exists_index.setdefault(path, set()).add(position)
-            normalized_values = tuple(sorted(values))
-            scalar_values[path] = normalized_values
-            if not normalized_values:
-                continue
-            path_index = scalar_index.setdefault(path, {})
-            values_by_path = scalar_values_by_path.setdefault(path, [])
-            for normalized in normalized_values:
-                path_index.setdefault(normalized, set()).add(position)
-                values_by_path.append((position, normalized))
-        materialized_documents.append(
-            MaterializedVectorDocument(
-                document=document,
-                vectors_by_path=vectors_by_path,
-                exists_paths=frozenset(exists_paths),
-                scalar_values=scalar_values,
-            )
+        index_scalar_filter_fields(
+            document, position, exists_index=exists_index, scalar_index=scalar_index,
+            unrepresented_paths=unrepresented_paths,
         )
     row_index_by_position = {
         path: {position: row_index for row_index, position in enumerate(values)}
@@ -140,9 +104,6 @@ def build_materialized_vector_index(
     vector_row_scalar_filter_index: dict[
         str, dict[str, dict[_FilterValueKey, frozenset[int]]]
     ] = {}
-    vector_row_scalar_values_by_path: dict[
-        str, dict[str, tuple[tuple[int, _FilterValueKey], ...]]
-    ] = {}
     for vector_path, row_lookup in row_index_by_position.items():
         exists_by_path: dict[str, frozenset[int]] = {}
         for filter_path, positions in exists_index.items():
@@ -152,7 +113,6 @@ def build_materialized_vector_index(
             if matched_rows:
                 exists_by_path[filter_path] = matched_rows
         scalar_by_path: dict[str, dict[_FilterValueKey, frozenset[int]]] = {}
-        scalar_values_for_path: dict[str, tuple[tuple[int, _FilterValueKey], ...]] = {}
         for filter_path, values in scalar_index.items():
             row_values: dict[_FilterValueKey, frozenset[int]] = {}
             for value_key, positions in values.items():
@@ -165,17 +125,8 @@ def build_materialized_vector_index(
                     row_values[value_key] = matched_rows
             if row_values:
                 scalar_by_path[filter_path] = row_values
-        for filter_path, values in scalar_values_by_path.items():
-            matched_entries = tuple(
-                (row_lookup[position], value_key)
-                for position, value_key in values
-                if position in row_lookup
-            )
-            if matched_entries:
-                scalar_values_for_path[filter_path] = matched_entries
         vector_row_exists_filter_index[vector_path] = exists_by_path
         vector_row_scalar_filter_index[vector_path] = scalar_by_path
-        vector_row_scalar_values_by_path[vector_path] = scalar_values_for_path
 
     matrices = {
         path: np.asarray(values, dtype=np.float32)
@@ -193,7 +144,7 @@ def build_materialized_vector_index(
         array.flags.writeable = False
     return MaterializedVectorIndex(
         unrepresented_filter_paths=frozenset(unrepresented_paths),
-        documents=tuple(materialized_documents),
+        documents=tuple(documents),
         vector_paths=tuple(specs),
         vector_specs=specs,
         valid_vector_counts=valid_vector_counts,
@@ -223,12 +174,8 @@ def build_materialized_vector_index(
             }
             for path, path_values in scalar_index.items()
         },
-        scalar_values_by_path={
-            path: tuple(values) for path, values in scalar_values_by_path.items()
-        },
         vector_row_exists_filter_index=vector_row_exists_filter_index,
         vector_row_scalar_filter_index=vector_row_scalar_filter_index,
-        vector_row_scalar_values_by_path=vector_row_scalar_values_by_path,
         vector_row_filter_cache=VectorQueryCache(query_cache_budget),
         vector_score_cache=VectorQueryCache(query_cache_budget),
         vector_ranked_row_cache=VectorQueryCache(query_cache_budget),

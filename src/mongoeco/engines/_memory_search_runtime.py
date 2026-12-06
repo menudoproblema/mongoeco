@@ -611,7 +611,7 @@ async def execute_search_documents(
         )
         return [
             attach_vector_search_score(
-                vector_index.documents[path_positions[row_index]].document,
+                vector_index.documents[path_positions[row_index]],
                 vector_score,
             )
             for vector_score, row_index in scored_rows
@@ -624,10 +624,10 @@ async def execute_search_documents(
     )
     vector_hits: list[tuple[float, int]] = []
     for score, row_index in scored_rows:
-        prepared = vector_index.documents[path_positions[row_index]]
-        if downstream_requires_postfilter and not downstream_matches(prepared.document):
+        document = vector_index.documents[path_positions[row_index]]
+        if downstream_requires_postfilter and not downstream_matches(document):
             continue
-        if query_requires_postfilter and not query_matches(prepared.document):
+        if query_requires_postfilter and not query_matches(document):
             continue
         vector_hits.append((score, row_index))
     selected_hits = top_scored_rows(
@@ -637,7 +637,7 @@ async def execute_search_documents(
     )
     return [
         attach_vector_search_score(
-            vector_index.documents[path_positions[row_index]].document,
+            vector_index.documents[path_positions[row_index]],
             score,
         )
         for score, row_index in selected_hits
@@ -824,7 +824,7 @@ async def explain_search_documents(
         passing_hits = 0
         rejected_hits = 0
         for _score, row_index in scored_rows:
-            document = vector_index.documents[path_positions[row_index]].document
+            document = vector_index.documents[path_positions[row_index]]
             if downstream_requires_postfilter and not downstream_matches(document):
                 rejected_hits += 1
                 continue

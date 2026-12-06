@@ -16,8 +16,6 @@ from typing import (
     override,
 )
 
-import numpy as np
-
 from mongoeco.compat import MONGODB_DIALECT_70, MongoDialect
 from mongoeco.compat.base import uses_builtin_comparison
 from mongoeco.core.aggregation import AggregationSpillPolicy
@@ -103,7 +101,7 @@ from mongoeco.engines._memory_search_runtime import (
     plan_search_documents as _plan_memory_search_documents,
 )
 from mongoeco.engines._memory_vector_runtime import (
-    MaterializedVectorIndex as _RuntimeMaterializedVectorIndex,
+    MaterializedVectorIndex as _MaterializedVectorIndex,
     build_materialized_vector_index as _build_memory_vector_index,
     candidate_positions_for_vector_filter as _memory_candidate_positions_for_vector_filter,
     vector_scores_for_positions as _memory_vector_scores_for_positions,
@@ -377,14 +375,6 @@ def _discard_index_membership(
 
 
 @dataclass(frozen=True, slots=True)
-class _MaterializedVectorDocument:
-    document: Document
-    vectors_by_path: dict[str, tuple[float, ...]]
-    exists_paths: frozenset[str]
-    scalar_values: dict[str, tuple[_FilterValueKey, ...]]
-
-
-@dataclass(frozen=True, slots=True)
 class _MemoryIndexedCandidates:
     storage_keys: Any
     index_map: MemoryIndexMap[Any] | None = None
@@ -397,20 +387,6 @@ class _MemoryIndexedCandidates:
                 limit=limit,
             )
         return None
-
-
-@dataclass(frozen=True, slots=True)
-class _MaterializedVectorIndex:
-    documents: tuple[_MaterializedVectorDocument, ...]
-    vector_paths: tuple[str, ...]
-    vector_specs: dict[str, dict[str, object]]
-    valid_vector_counts: dict[str, int]
-    vector_matrices: dict[str, np.ndarray]
-    vector_row_positions: dict[str, tuple[int, ...]]
-    vector_row_index_by_position: dict[str, dict[int, int]]
-    exists_filter_index: dict[str, frozenset[int]]
-    scalar_filter_index: dict[str, dict[_FilterValueKey, frozenset[int]]]
-    scalar_values_by_path: dict[str, tuple[tuple[int, _FilterValueKey], ...]]
 
 
 def _filter_value_key(value: object) -> _FilterValueKey | None:
@@ -713,7 +689,7 @@ class MemoryEngine(AsyncStorageEngine):
         definition: SearchIndexDefinition,
         *,
         context: ClientSession | None,
-    ) -> _RuntimeMaterializedVectorIndex:
+    ) -> _MaterializedVectorIndex:
         cache_key = (db_name, coll_name, definition.name)
         if context is None:
             cached = self._vector_document_cache.get(cache_key)

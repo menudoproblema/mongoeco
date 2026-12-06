@@ -172,9 +172,22 @@ def value_key_matches_range(
     return True
 
 
-def unrepresented_filter_paths(document: dict[str, object]) -> set[str]:
-    """Top-level domains that the scalar postings cannot represent completely."""
-    return {path for path, value in document.items() if filter_value_key(value) is None}
+def index_scalar_filter_fields[CandidateT](
+    document: dict[str, object],
+    candidate: CandidateT,
+    *,
+    exists_index: dict[str, list[CandidateT]],
+    scalar_index: dict[str, dict[_FilterValueKey, list[CandidateT]]],
+    unrepresented_paths: set[str],
+) -> None:
+    """Index the top-level scalar domain consulted by scalar_filter_candidates."""
+    for path, value in document.items():
+        key = filter_value_key(value)
+        if key is None or "." in path or not path:
+            unrepresented_paths.add(path)
+            continue
+        exists_index.setdefault(path, []).append(candidate)
+        scalar_index.setdefault(path, {}).setdefault(key, []).append(candidate)
 
 
 def scalar_filter_candidates[CandidateT](  # noqa: PLR0911, PLR0913 - explicit coverage and capability exits

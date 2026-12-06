@@ -4189,7 +4189,8 @@ class MemoryEngineTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(vector_index.valid_vector_counts["embedding"], 2)
         self.assertEqual(vector_index.vector_paths, ("embedding",))
-        self.assertIn("meta.rank", vector_index.exists_filter_index)
+        self.assertIn("meta", vector_index.unrepresented_filter_paths)
+        self.assertNotIn("embedding", vector_index.scalar_filter_index)
         self.assertIn("kind", vector_index.scalar_filter_index)
 
         self.assertEqual(

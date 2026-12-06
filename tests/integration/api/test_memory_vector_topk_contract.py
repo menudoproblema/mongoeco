@@ -286,3 +286,22 @@ def test_topk_preserves_public_tie_order_not_insertion_order(limit):
                 assert [row["_id"] for row in result] == sorted(identifiers)[:limit]
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("engine_factory", [MemoryEngine, SQLiteEngine])
+def test_vector_coordinates_and_mixed_scalar_arrays_use_residual(engine_factory):
+    async def run():
+        async with AsyncMongoClient(engine_factory()) as client:
+            coll = client.db.vectors
+            await coll.insert_many([
+                {"_id": 1, "embedding": [0.0, 0.5], "r": [3], "meta": {"ok": True}},
+                {"_id": 2, "embedding": [0.5, 1.0], "r": 3, "meta": {"ok": True}},
+                {"_id": 3, "embedding": [1.0, 0.0], "r": 2, "meta": {}},
+            ])
+            await coll.create_search_index(index_model())
+            for clause in ({"embedding": 0.5}, {"r": 3}, {"meta.ok": True}):
+                query = pipeline([0.0, 1.0], filter_spec=clause)
+                rows = await coll.aggregate(query).to_list()
+                assert [row["_id"] for row in rows] == [2, 1]
+
+    asyncio.run(run())

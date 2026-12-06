@@ -12,10 +12,9 @@ from usearch.index import Index, MetricKind
 from mongoeco.core.paths import get_document_value
 from mongoeco.core.search import coerce_search_vector
 from mongoeco.core.search_filter_prefilter import (
-    collect_filterable_values,
     evaluate_candidate_filter,
     scalar_filter_candidates,
-    unrepresented_filter_paths,
+    index_scalar_filter_fields,
 )
 from mongoeco.errors import OperationFailure
 
@@ -87,14 +86,11 @@ def build_sqlite_vector_backend(
         if vector is None:
             invalid_vectors += 1
             continue
-        unrepresented_paths.update(unrepresented_filter_paths(document))
         vectors.append(vector)
         storage_keys.append(storage_key)
-        _index_filterable_document(
-            document,
-            storage_key=storage_key,
-            scalar_filter_index=scalar_filter_index,
-            exists_filter_index=exists_filter_index,
+        index_scalar_filter_fields(
+            document, storage_key, exists_index=exists_filter_index,
+            scalar_index=scalar_filter_index, unrepresented_paths=unrepresented_paths,
         )
 
     if storage_keys:
@@ -222,22 +218,6 @@ def _extract_vector(
     found, value = get_document_value(document, path)
     vector = coerce_search_vector(value) if found else None
     return vector if vector is not None and len(vector) == num_dimensions else None
-
-
-def _index_filterable_document(
-    document: Document,
-    *,
-    storage_key: str,
-    scalar_filter_index: dict[str, dict[_FilterValueKey, list[str]]],
-    exists_filter_index: dict[str, list[str]],
-) -> None:
-    for path, values in collect_filterable_values(document):
-        exists_filter_index.setdefault(path, []).append(storage_key)
-        if not values:
-            continue
-        path_index = scalar_filter_index.setdefault(path, {})
-        for value in values:
-            path_index.setdefault(value, []).append(storage_key)
 
 
 def _candidate_storage_keys_for_filter_clause(

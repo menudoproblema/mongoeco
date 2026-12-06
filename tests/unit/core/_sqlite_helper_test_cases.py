@@ -1833,16 +1833,6 @@ class SQLiteInternalHelperTests(unittest.TestCase):
             unrepresented_filter_paths=frozenset(),
         )
 
-        scalar_filter_index: dict[str, dict[tuple[str, object], list[str]]] = {}
-        exists_filter_index: dict[str, list[str]] = {}
-        vector_backend._index_filterable_document(
-            {"items": []},
-            storage_key="empty",
-            scalar_filter_index=scalar_filter_index,
-            exists_filter_index=exists_filter_index,
-        )
-        self.assertEqual(exists_filter_index["items"], ["empty"])
-        self.assertEqual(scalar_filter_index, {})
         self.assertEqual(
             vector_backend._candidate_storage_keys_for_filter_clause(
                 state,  # type: ignore[arg-type]
