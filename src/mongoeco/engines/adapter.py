@@ -407,7 +407,8 @@ class EngineSpiAdapter:
         if isinstance(journal_path, str):
             canonical_path = Path(journal_path).expanduser().resolve()
             return f"journal-change-hub:{canonical_path}"
-        return f"local-change-hub:{_LOCAL_CHANGE_CONSUMER_INSTANCE}:{id(sink)}"
+        owner = getattr(sink, "_change_consumer_owner", sink)
+        return f"local-change-hub:{_LOCAL_CHANGE_CONSUMER_INSTANCE}:{id(owner)}"
 
     @staticmethod
     def _deliver_committed_change(

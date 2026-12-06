@@ -231,12 +231,13 @@ def test_future_start_time_does_not_deliver_earlier_events():
 
 def test_gap_search_matches_integer_interval_intersection():
     hub = ChangeStreamHub()
-    hub._gaps = [(2, 3), (5, 5), (9, 12)]
+    gaps = [(2, 3), (5, 5), (9, 12)]
+    hub._history.gaps = gaps
     try:
         for position in range(15):
             for end in range(position, 17):
                 omitted = any(
-                    start <= end and stop > position for start, stop in hub._gaps
+                    start <= end and stop > position for start, stop in gaps
                 )
                 if omitted:
                     with pytest.raises(OperationFailure):
@@ -253,7 +254,7 @@ def test_expired_gap_metadata_is_bounded_by_retained_history():
         for _ in range(50):
             _publish(hub)
             hub.mark_gap()
-            assert len(hub._gaps) <= 3  # noqa: PLR2004 - two retained events plus tail gap
+            assert len(hub._history.gaps) <= 3  # noqa: PLR2004 - two retained events plus tail gap
     finally:
         hub.close()
 

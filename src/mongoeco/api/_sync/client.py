@@ -770,7 +770,7 @@ class MongoClient:
         codec_options: CodecOptions | None = None,
         transaction_options: TransactionOptions | None = None,
     ) -> "MongoClient":
-        return type(self)(
+        view = type(self)(
             self._async_client._engine,
             uri=self.client_uri.original,
             mongodb_dialect=self.mongodb_dialect,
@@ -785,11 +785,12 @@ class MongoClient:
                 else transaction_options
             ),
             change_stream_history_size=self.change_stream_history_size,
-            change_stream_journal_path=self.change_stream_journal_path,
             change_stream_journal_fsync=self.change_stream_journal_fsync,
             change_stream_journal_max_bytes=self.change_stream_journal_max_bytes,
             now_factory=self.now_factory,
         )
+        view._async_client._inherit_change_history(self._async_client)
+        return view
 
     def get_database(
         self,

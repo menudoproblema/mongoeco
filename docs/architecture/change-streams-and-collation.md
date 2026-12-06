@@ -54,6 +54,12 @@ en Memory, la secuencia se asigna al commit MVCC. Cuando hay journal, su ultimo
 token es el checkpoint durable desde el que un proceso reiniciado reanuda el
 outbox pendiente.
 
+Los clientes derivados con `with_options` comparten la secuencia, la ventana
+retenida y el consumidor del outbox. Una escritura captura el cambio cuando
+hay un observador en cualquiera de esas vistas. Cada cliente conserva sus
+propios cursores. Al cerrarlo se despiertan las lecturas pendientes y los
+cursores de las demás vistas pueden seguir recibiendo eventos.
+
 Las escrituras CRUD cuya politica no captura eventos registran un hueco de
 secuencia en vez de inventar una imagen recuperable. Los efectos de mantenimiento
 TTL y de catalogo conservan su payload en el registro atomico existente.

@@ -370,7 +370,7 @@ class ChangeStreamHubTests(unittest.TestCase):
 
     def test_hub_journal_helpers_cover_empty_wait_and_error_paths(self):
         hub = ChangeStreamHub()
-        hub._events = []
+        hub._history.events = []
         self.assertEqual(hub.wait_for_event(0, timeout_seconds=0), (0, None))
         hub._journal_path = None
         hub._persist_locked()
@@ -665,9 +665,9 @@ class ChangeStreamHubTests(unittest.TestCase):
         )
 
         def _expire_history(_timeout=None):
-            hub._events = [first]
-            hub._base_offset = 1
-            hub._next_token = 3
+            hub._history.events = [first]
+            hub._history.base_offset = 1
+            hub._history.next_token = 3
 
         with patch.object(hub._condition, "wait", side_effect=_expire_history):
             with self.assertRaisesRegex(OperationFailure, "history is no longer available"):

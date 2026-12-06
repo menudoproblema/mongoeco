@@ -561,6 +561,7 @@ class AsyncMongoClient:
             raise InvalidOperation(message)
         if not self._connected:
             await self._engine.connect()
+            self._change_hub._client_connected()
             self._connected = True
         return self
 
@@ -596,7 +597,8 @@ class AsyncMongoClient:
                     await self._engine.disconnect()
                 except Exception as error:
                     errors.append(error)
-                else:
+                finally:
+                    self._change_hub._client_disconnected()
                     self._connected = False
         finally:
             self._closing = False
@@ -648,7 +650,7 @@ class AsyncMongoClient:
         codec_options: CodecOptions | None = None,
         transaction_options: TransactionOptions | None = None,
     ) -> "AsyncMongoClient":
-        return type(self)(
+        view = type(self)(
             self._engine,
             uri=self.client_uri.original,
             mongodb_dialect=self._mongodb_dialect,
@@ -669,11 +671,16 @@ class AsyncMongoClient:
                 else transaction_options
             ),
             change_stream_history_size=self._change_stream_history_size,
-            change_stream_journal_path=self._change_stream_journal_path,
             change_stream_journal_fsync=self._change_stream_journal_fsync,
             change_stream_journal_max_bytes=self._change_stream_journal_max_bytes,
             now_factory=self._now_factory,
         )
+        view._inherit_change_history(self)
+        return view
+
+    def _inherit_change_history(self, parent: AsyncMongoClient) -> None:
+        self._change_stream_journal_path = parent._change_stream_journal_path
+        self._change_hub = parent._change_hub._client_view()
 
     def get_database(
         self,

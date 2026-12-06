@@ -7,6 +7,8 @@ import threading
 import time
 
 from bisect import bisect_right
+from copy import copy
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
@@ -38,6 +40,22 @@ class _CursorStart(NamedTuple):
     checkpoint: int | None
     available_end: int
     resume_event: ChangeEventSnapshot | None
+
+
+@dataclass(slots=True)
+class _ChangeHistory:
+    events: list[ChangeEventSnapshot] = field(default_factory=list)
+    gaps: list[tuple[int, int]] = field(default_factory=list)
+    base_offset: int = 0
+    next_token: int = 1
+    watchers: int = 0
+    connected_clients: int = 0
+    previously_connected: bool = False
+    log_entries: int = 0
+    log_bytes: int = 0
+    compactions: int = 0
+    last_compaction: float | None = None
+    publish_failure: Exception | None = None
 
 
 class ChangeStreamHub:
@@ -76,10 +94,7 @@ class ChangeStreamHub:
             tuple[asyncio.AbstractEventLoop, asyncio.Future[None]]
         ] = set()
         self._closed = False
-        self._events: list[ChangeEventSnapshot] = []
-        self._gaps: list[tuple[int, int]] = []
-        self._base_offset = 0
-        self._next_token = 1
+        self._history = _ChangeHistory()
         self._watcher_count = 0
         self._max_retained_events = max_retained_events
         self._journal_path = journal_path
@@ -87,19 +102,48 @@ class ChangeStreamHub:
         self._journal_max_log_bytes = journal_max_log_bytes
         self._journal_event_log_path = None if journal_path is None else f"{journal_path}.events"
         self._journal_degraded_path = None if journal_path is None else f"{journal_path}.degraded"
-        self._journal_log_entries_since_compaction = 0
-        self._journal_log_bytes_since_compaction = 0
-        self._journal_compaction_count = 0
-        self._last_compaction_time_monotonic: float | None = None
-        self._publish_failure: Exception | None = None
         self._load_journal()
         self._restore_gaps_from_history()
         self._load_degraded_marker()
 
+    @property
+    def _change_consumer_owner(self) -> object:
+        return self._history
+
+    def _client_view(self):
+        # The condition and history serialize publication for the option family.
+        # Each client can close its own readers while sibling readers stay active.
+        with self._condition:
+            view = copy(self)
+            view._closed = False
+            view._watcher_count = 0
+            return view
+
+    def _client_connected(self) -> None:
+        with self._condition:
+            history = self._history
+            if (
+                history.previously_connected and not history.connected_clients
+                and self._journal_path is None
+            ):
+                # A lazy option view may start after the last connected client
+                # released a volatile engine and its commit sequence.
+                history.events.clear()
+                history.gaps.clear()
+                history.base_offset = 0
+                history.next_token = 1
+                history.publish_failure = None
+            history.previously_connected = True
+            history.connected_clients += 1
+
+    def _client_disconnected(self) -> None:
+        with self._condition:
+            self._history.connected_clients -= 1
+
     def _restore_gaps_from_history(self) -> None:
         """Existing event coordinates retain holes without a journal migration."""
-        expected = 1 if self._base_offset == 0 else None
-        for event in self._events:
+        expected = 1 if self._history.base_offset == 0 else None
+        for event in self._history.events:
             if expected is not None:
                 if event.token < expected:
                     message = "change stream journal could not be loaded"
@@ -107,10 +151,10 @@ class ChangeStreamHub:
                 self._record_gap_range_locked(expected, event.token - 1)
             expected = event.token + 1
         if expected is not None:
-            if expected > self._next_token:
+            if expected > self._history.next_token:
                 message = "change stream journal could not be loaded"
                 raise server_error(message, code=9)
-            self._record_gap_range_locked(expected, self._next_token - 1)
+            self._record_gap_range_locked(expected, self._history.next_token - 1)
 
     @property
     def backend_info(self) -> ChangeStreamBackendInfo:
@@ -144,27 +188,28 @@ class ChangeStreamHub:
     @property
     def state(self) -> ChangeStreamHubState:
         with self._condition:
+            history = self._history
             return build_hub_state_document(
-                retained_events=len(self._events),
-                base_offset=self._base_offset,
+                retained_events=len(history.events),
+                base_offset=history.base_offset,
                 current_offset=self._end_offset_locked(),
-                next_token=self._next_token,
+                next_token=history.next_token,
                 retained_start_token=self._retained_start_token_locked(),
-                retained_end_token=None if not self._events else self._events[-1].token,
+                retained_end_token=history.events[-1].token if history.events else None,
                 journal_enabled=self._journal_path is not None,
                 journal_path=self._journal_path,
                 journal_event_log_path=self._journal_event_log_path,
                 journal_fsync=self._journal_fsync,
                 journal_max_log_bytes=self._journal_max_log_bytes,
-                journal_log_entries_since_compaction=self._journal_log_entries_since_compaction,
-                journal_log_bytes_since_compaction=self._journal_log_bytes_since_compaction,
-                journal_compaction_count=self._journal_compaction_count,
-                last_compaction_time_monotonic=self._last_compaction_time_monotonic,
-                degraded=self._publish_failure is not None,
+                journal_log_entries_since_compaction=history.log_entries,
+                journal_log_bytes_since_compaction=history.log_bytes,
+                journal_compaction_count=history.compactions,
+                last_compaction_time_monotonic=history.last_compaction,
+                degraded=history.publish_failure is not None,
                 last_publish_error=(
                     None
-                    if self._publish_failure is None
-                    else str(self._publish_failure)
+                    if history.publish_failure is None
+                    else str(history.publish_failure)
                 ),
             )
 
@@ -183,6 +228,7 @@ class ChangeStreamHub:
     ) -> _CursorStart:
         """Resolve offset/checkpoint and acquire the watcher under one guard."""
         with self._condition:
+            history = self._history
             self._raise_if_closed_locked()
             self._raise_if_degraded_locked()
             anchor = None
@@ -190,7 +236,7 @@ class ChangeStreamHub:
                 position, invalidate = after
                 if invalidate is None:
                     anchor = next(
-                        (event for event in self._events if event.token == position),
+                        (event for event in history.events if event.token == position),
                         None,
                     )
                 is_invalidate = invalidate is True or (
@@ -201,7 +247,7 @@ class ChangeStreamHub:
                         "resumeAfter cannot use an invalidate event; use startAfter"
                     )
                     raise server_error(message, code=260)
-                if position >= self._next_token:
+                if position >= history.next_token:
                     message = (
                         "resume token is not available in local change stream history"
                     )
@@ -215,17 +261,17 @@ class ChangeStreamHub:
                         "resume token is no longer available "
                         "in retained change stream history",
                     )
-                    offset = self._base_offset
+                    offset = history.base_offset
                 else:
                     offset = self.offset_after_token(position)
             elif operation_time is not None:
                 offset = self.offset_at_or_after_cluster_time(operation_time)
                 position = operation_time - 1
             else:
-                offset, position = self._end_offset_locked(), self._next_token - 1
+                offset, position = self._end_offset_locked(), history.next_token - 1
             checkpoint = (
-                self._next_token - 1
-                if offset == self._end_offset_locked() and position < self._next_token
+                history.next_token - 1
+                if offset == self._end_offset_locked() and position < history.next_token
                 else None
             )
             if register:
@@ -251,20 +297,20 @@ class ChangeStreamHub:
         with self._condition:
             self._raise_if_closed_locked()
             self._raise_if_degraded_locked()
-            if offset < self._base_offset:
+            if offset < self._history.base_offset:
                 message = "change stream history is no longer available"
                 raise server_error(message, code=286)
-            if offset != self._end_offset_locked() or self._next_token - 1 < position:
+            checkpoint = self._history.next_token - 1
+            if offset != self._end_offset_locked() or checkpoint < position:
                 return None
-            checkpoint = self._next_token - 1
             self._raise_if_cursor_crosses_gap_locked(position, checkpoint)
             return checkpoint
 
     def _raise_if_cursor_crosses_gap_locked(
         self, position: int, next_token: int,
     ) -> None:
-        index = bisect_right(self._gaps, (next_token + 1,)) - 1
-        if index >= 0 and self._gaps[index][1] > position:
+        index = bisect_right(self._history.gaps, (next_token + 1,)) - 1
+        if index >= 0 and self._history.gaps[index][1] > position:
             message = "change stream history is unavailable across an omitted event"
             raise server_error(message, code=286, reason="change-stream-gap")
 
@@ -273,11 +319,13 @@ class ChangeStreamHub:
             if self._closed:
                 raise OperationFailure(_HUB_CLOSED_MESSAGE)
             self._watcher_count += 1
+            self._history.watchers += 1
 
     def unregister_watcher(self) -> None:
         with self._condition:
             if self._watcher_count > 0:
                 self._watcher_count -= 1
+                self._history.watchers -= 1
             self._condition.notify_all()
             self._wake_async_waiters_locked()
 
@@ -293,6 +341,7 @@ class ChangeStreamHub:
             if self._closed:
                 return
             self._closed = True
+            self._history.watchers -= self._watcher_count
             self._watcher_count = 0
             self._condition.notify_all()
             self._wake_async_waiters_locked()
@@ -305,14 +354,14 @@ class ChangeStreamHub:
     def should_publish_events(self) -> bool:
         with self._condition:
             return not self._closed and (
-                self._journal_path is not None or self._watcher_count > 0
+                self._journal_path is not None or self._history.watchers > 0
             )
 
     def mark_gap(self) -> None:
         with self._condition:
-            token = self._next_token
+            token = self._history.next_token
             self._record_gap_locked(token)
-            self._next_token += 1
+            self._history.next_token += 1
             self._persist_locked()
             self._condition.notify_all()
             self._wake_async_waiters_locked()
@@ -323,10 +372,10 @@ class ChangeStreamHub:
         if next_sequence < 1:
             raise ValueError('next_sequence must be positive')
         with self._condition:
-            if next_sequence <= self._next_token:
+            if next_sequence <= self._history.next_token:
                 return
-            self._record_gap_range_locked(self._next_token, next_sequence - 1)
-            self._next_token = next_sequence
+            self._record_gap_range_locked(self._history.next_token, next_sequence - 1)
+            self._history.next_token = next_sequence
             self._persist_locked()
             self._condition.notify_all()
             self._wake_async_waiters_locked()
@@ -342,13 +391,13 @@ class ChangeStreamHub:
             raise ValueError('sequence must be positive')
         with self._condition:
             self._raise_if_degraded_locked()
-            if sequence < self._next_token:
+            if sequence < self._history.next_token:
                 return
-            if sequence > self._next_token:
-                self._record_gap_range_locked(self._next_token, sequence - 1)
+            if sequence > self._history.next_token:
+                self._record_gap_range_locked(self._history.next_token, sequence - 1)
             if payload is None:
                 self._record_gap_locked(sequence)
-                self._next_token = sequence + 1
+                self._history.next_token = sequence + 1
                 self._persist_locked()
                 self._condition.notify_all()
                 self._wake_async_waiters_locked()
@@ -362,23 +411,23 @@ class ChangeStreamHub:
     def _record_gap_range_locked(self, start: int, end: int) -> None:
         if start > end:
             return
-        if self._gaps and self._gaps[-1][1] == start - 1:
-            previous_start, _previous_end = self._gaps[-1]
-            self._gaps[-1] = (previous_start, end)
+        if self._history.gaps and self._history.gaps[-1][1] == start - 1:
+            previous_start, _previous_end = self._history.gaps[-1]
+            self._history.gaps[-1] = (previous_start, end)
         else:
-            self._gaps.append((start, end))
+            self._history.gaps.append((start, end))
 
     def _append_committed_event_locked(self, event: ChangeEventSnapshot) -> None:
         self._append_journal_event_locked(event)
-        self._events.append(event)
-        self._next_token = event.token + 1
+        self._history.events.append(event)
+        self._history.next_token = event.token + 1
         self._prune_locked()
         if (
-            self._journal_log_entries_since_compaction
+            self._history.log_entries
             >= self._compaction_threshold()
             or (
                 self._journal_max_log_bytes is not None
-                and self._journal_log_bytes_since_compaction
+                and self._history.log_bytes
                 >= self._journal_max_log_bytes
             )
         ):
@@ -388,44 +437,44 @@ class ChangeStreamHub:
 
     def mark_publish_failure(self, error: Exception) -> None:
         with self._condition:
-            if self._publish_failure is None:
-                self._publish_failure = error
+            if self._history.publish_failure is None:
+                self._history.publish_failure = error
                 self._persist_degraded_locked(error)
             self._condition.notify_all()
             self._wake_async_waiters_locked()
 
     def _raise_if_degraded_locked(self) -> None:
-        if self._publish_failure is not None:
+        if self._history.publish_failure is not None:
             raise OperationFailure(
                 "change stream history is unavailable after an event publication failure"
-            ) from self._publish_failure
+            ) from self._history.publish_failure
 
     def offset_after_token(self, token: int) -> int:
         with self._condition:
             retained_start = self._retained_start_token_locked()
-            if retained_start is not None and token < retained_start and self._base_offset > 0:
+            if retained_start is not None and token < retained_start and self._history.base_offset > 0:
                 raise OperationFailure("resume token is no longer available in retained change stream history")
             self._raise_if_token_crosses_gap_locked(
                 token,
                 "resume token is no longer available in retained change stream history",
             )
-            for index, event in enumerate(self._events):
+            for index, event in enumerate(self._history.events):
                 if event.token > token:
-                    return self._base_offset + index
+                    return self._history.base_offset + index
             return self._end_offset_locked()
 
     def offset_at_or_after_cluster_time(self, cluster_time: int) -> int:
         with self._condition:
             retained_start = self._retained_start_token_locked()
-            if retained_start is not None and cluster_time < retained_start and self._base_offset > 0:
+            if retained_start is not None and cluster_time < retained_start and self._history.base_offset > 0:
                 raise OperationFailure("start_at_operation_time is no longer available in retained change stream history")
             self._raise_if_token_crosses_gap_locked(
                 cluster_time - 1,
                 "start_at_operation_time is no longer available in retained change stream history",
             )
-            for index, event in enumerate(self._events):
+            for index, event in enumerate(self._history.events):
                 if event.token >= cluster_time:
-                    return self._base_offset + index
+                    return self._history.base_offset + index
             return self._end_offset_locked()
 
     def publish(
@@ -443,7 +492,7 @@ class ChangeStreamHub:
         with self._condition:
             self._raise_if_degraded_locked()
             event = ChangeEventSnapshot(
-                token=self._next_token,
+                token=self._history.next_token,
                 operation_type=operation_type,
                 db_name=db_name,
                 coll_name=coll_name,
@@ -464,7 +513,7 @@ class ChangeStreamHub:
         with self._condition:
             self._raise_if_closed_locked()
             self._raise_if_degraded_locked()
-            if offset < self._base_offset:
+            if offset < self._history.base_offset:
                 raise OperationFailure("change stream history is no longer available")
             if timeout_seconds is None:
                 while self._end_offset_locked() <= offset:
@@ -480,11 +529,11 @@ class ChangeStreamHub:
                     self._condition.wait(remaining)
                     self._raise_if_closed_locked()
                     self._raise_if_degraded_locked()
-            if offset < self._base_offset:
+            if offset < self._history.base_offset:
                 raise OperationFailure("change stream history is no longer available")
             if self._end_offset_locked() <= offset:
                 return offset, None
-            return offset + 1, self._events[offset - self._base_offset]
+            return offset + 1, self._history.events[offset - self._history.base_offset]
 
     async def wait_for_event_async(
         self,
@@ -527,11 +576,11 @@ class ChangeStreamHub:
         offset: int,
     ) -> tuple[int, ChangeEventSnapshot | None] | None:
         self._raise_if_degraded_locked()
-        if offset < self._base_offset:
+        if offset < self._history.base_offset:
             raise OperationFailure(_HISTORY_UNAVAILABLE_MESSAGE)
         if self._end_offset_locked() <= offset:
             return None
-        return offset + 1, self._events[offset - self._base_offset]
+        return offset + 1, self._history.events[offset - self._history.base_offset]
 
     def _raise_if_closed_locked(self) -> None:
         if self._closed:
@@ -550,28 +599,28 @@ class ChangeStreamHub:
                 self._async_waiters.discard((loop, waiter))
 
     def _end_offset_locked(self) -> int:
-        return self._base_offset + len(self._events)
+        return self._history.base_offset + len(self._history.events)
 
     def _retained_start_token_locked(self) -> int | None:
-        if not self._events:
+        if not self._history.events:
             return None
-        return self._events[0].token
+        return self._history.events[0].token
 
     def _raise_if_token_crosses_gap_locked(self, token: int, message: str) -> None:
-        if self._gaps and token < self._gaps[-1][1]:
+        if self._history.gaps and token < self._history.gaps[-1][1]:
             raise OperationFailure(message)
 
     def _prune_locked(self) -> bool:
         if self._max_retained_events is None:
             return False
-        excess = len(self._events) - self._max_retained_events
+        excess = len(self._history.events) - self._max_retained_events
         if excess <= 0:
             return False
-        del self._events[:excess]
-        self._base_offset += excess
-        retained_start = self._events[0].token
-        self._gaps = [
-            (start, end) for start, end in self._gaps if end >= retained_start
+        del self._history.events[:excess]
+        self._history.base_offset += excess
+        retained_start = self._history.events[0].token
+        self._history.gaps = [
+            (start, end) for start, end in self._history.gaps if end >= retained_start
         ]
         return True
 
@@ -582,9 +631,9 @@ class ChangeStreamHub:
         if journal_dir:
             os.makedirs(journal_dir, exist_ok=True)
         payload = journal_payload(
-            base_offset=self._base_offset,
-            next_token=self._next_token,
-            events=self._events,
+            base_offset=self._history.base_offset,
+            next_token=self._history.next_token,
+            events=self._history.events,
         )
         temp_path = f"{self._journal_path}.tmp"
         with open(temp_path, "w", encoding="utf-8") as handle:
@@ -607,7 +656,7 @@ class ChangeStreamHub:
             {
                 "version": 1,
                 "error": str(error),
-                "next_token": self._next_token,
+                "next_token": self._history.next_token,
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -627,9 +676,9 @@ class ChangeStreamHub:
         journal_dir = os.path.dirname(self._journal_event_log_path)
         if journal_dir:
             os.makedirs(journal_dir, exist_ok=True)
-        floor = self._base_offset
+        floor = self._history.base_offset
         if self._max_retained_events is not None:
-            floor += max(0, len(self._events) + 1 - self._max_retained_events)
+            floor += max(0, len(self._history.events) + 1 - self._max_retained_events)
         payload = journal_event_entry(event, retained_base_offset=floor)
         with open(self._journal_event_log_path, "a", encoding="utf-8") as handle:
             handle.write(payload)
@@ -639,8 +688,8 @@ class ChangeStreamHub:
                 os.fsync(handle.fileno())
         if self._journal_fsync:
             fsync_parent_directory(self._journal_event_log_path)
-        self._journal_log_entries_since_compaction += 1
-        self._journal_log_bytes_since_compaction += len(payload.encode("utf-8")) + 1
+        self._history.log_entries += 1
+        self._history.log_bytes += len(payload.encode("utf-8")) + 1
 
     def _compaction_threshold(self) -> int:
         if self._max_retained_events is None:
@@ -659,10 +708,10 @@ class ChangeStreamHub:
             else:
                 if self._journal_fsync:
                     fsync_parent_directory(self._journal_event_log_path)
-        self._journal_log_entries_since_compaction = 0
-        self._journal_log_bytes_since_compaction = 0
-        self._journal_compaction_count += 1
-        self._last_compaction_time_monotonic = time.monotonic()
+        self._history.log_entries = 0
+        self._history.log_bytes = 0
+        self._history.compactions += 1
+        self._history.last_compaction = time.monotonic()
 
     def _load_journal(self) -> None:
         if self._journal_path is not None and os.path.exists(self._journal_path):
@@ -686,9 +735,9 @@ class ChangeStreamHub:
                 or not isinstance(raw_events, list)
             ):
                 raise OperationFailure("change stream journal could not be loaded")
-            self._events = [snapshot_from_document(item) for item in raw_events]
-            self._base_offset = base_offset
-            self._next_token = next_token
+            self._history.events = [snapshot_from_document(item) for item in raw_events]
+            self._history.base_offset = base_offset
+            self._history.next_token = next_token
             self._prune_locked()
         self._replay_journal_log()
 
@@ -706,7 +755,7 @@ class ChangeStreamHub:
             raise OperationFailure(message) from exc
 
     def _read_log_entries(self, handle) -> None:
-        retained_floor = self._base_offset
+        retained_floor = self._history.base_offset
         entries = 0
         message = "change stream journal could not be loaded"
         for line in handle:
@@ -723,19 +772,19 @@ class ChangeStreamHub:
                 if not line.endswith(b"\n"):
                     break
                 raise OperationFailure(message) from exc
-            if event.token < self._next_token:
+            if event.token < self._history.next_token:
                 continue
             if floor > self._end_offset_locked():
                 raise OperationFailure(message)
             retained_floor = max(retained_floor, floor)
-            self._events.append(event)
-            self._next_token = event.token + 1
+            self._history.events.append(event)
+            self._history.next_token = event.token + 1
         byte_count = handle.tell()
-        del self._events[:retained_floor - self._base_offset]
-        self._base_offset = retained_floor
+        del self._history.events[:retained_floor - self._history.base_offset]
+        self._history.base_offset = retained_floor
         self._prune_locked()
-        self._journal_log_entries_since_compaction = entries
-        self._journal_log_bytes_since_compaction = byte_count
+        self._history.log_entries = entries
+        self._history.log_bytes = byte_count
 
     def _load_degraded_marker(self) -> None:
         if self._journal_degraded_path is None or not os.path.exists(
@@ -754,4 +803,4 @@ class ChangeStreamHub:
             raise OperationFailure(
                 "change stream degraded marker could not be loaded"
             ) from exc
-        self._publish_failure = OperationFailure(error)
+        self._history.publish_failure = OperationFailure(error)
