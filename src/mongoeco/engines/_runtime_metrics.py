@@ -33,6 +33,12 @@ class LocalRuntimeMetrics:
         with self._lock:
             self._opcounters[opcounter] += amount
 
+    def record_profile(self, operation: str) -> None:
+        # A profiled insert can contain multiple attempted documents. Its
+        # admission owner already supplied that count, including item errors.
+        if operation != "insert":
+            self.record(operation)
+
     def snapshot(self) -> dict[str, int]:
         with self._lock:
             return dict(self._opcounters)

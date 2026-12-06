@@ -2,6 +2,8 @@
 
 import asyncio
 
+from contextlib import nullcontext
+
 import pymongo
 import pytest
 
@@ -68,3 +70,36 @@ async def test_bulk_validation_bypass_and_w0_fail_before_any_insert():
         )
         local_error = await asyncio.to_thread(verify, MongoClient(), WriteConcern(w=0))
         assert driver_error == local_error
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", [CountedMemory, CountedSQLite])
+async def test_opcounter_tracks_attempted_documents_for_all_insert_routes(engine):
+    async with AsyncMongoEcoProxyServer(engine=engine()) as proxy:
+
+        def verify(client):
+            with client:
+                coll = client.metrics.docs
+                coll.insert_one({"_id": 0})
+
+                def count():
+                    return client.admin.command("serverStatus")["opcounters"]["insert"]
+
+                cases = (
+                    (True, [1, 2, 3], 3, nullcontext()),
+                    (True, [4, 1, 5], 2, pytest.raises(pymongo.errors.BulkWriteError)),
+                    (False, [6, 1, 7], 3, pytest.raises(pymongo.errors.BulkWriteError)),
+                    (True, [1], 1, pytest.raises(pymongo.errors.BulkWriteError)),
+                )
+                for ordered, ids, attempts, outcome in cases:
+                    before = count()
+                    with outcome:
+                        coll.insert_many([{"_id": i} for i in ids], ordered=ordered)
+                    assert count() - before == attempts
+                before = count()
+                documents = [{"_id": 8}, {"_id": 9}]
+                coll.database.command({"insert": "docs", "documents": documents})
+                assert count() - before == len(documents)
+
+        await asyncio.to_thread(verify, pymongo.MongoClient(proxy.address.uri))
+        await asyncio.to_thread(verify, MongoClient(engine()))

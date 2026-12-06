@@ -997,7 +997,7 @@ class SQLiteEngine(AsyncStorageEngine):
         ok: float = 1.0,
         errmsg: str | None = None,
     ) -> None:
-        self._runtime_metrics.record(op)
+        self._runtime_metrics.record_profile(op)
         self._admin_runtime.record_profile_event(
             db_name,
             op=op,

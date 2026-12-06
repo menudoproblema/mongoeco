@@ -26,6 +26,7 @@ from mongoeco.api._async._collection_bulk import (
 )
 from mongoeco.api._async._collection_insert import (
     execute_insert_many,
+    record_insert_attempts,
     insert_acknowledged,
 )
 from mongoeco.api._async._collection_runtime import (
@@ -909,6 +910,7 @@ class AsyncCollection:
             ),
         )
         original = self._prepare_insert_document(document)
+        record_insert_attempts(self._engine, 1)
         assert_valid_root_document_id(original["_id"])
         doc = document_with_id_first(DocumentCodec.to_internal(deepcopy(original)))
 

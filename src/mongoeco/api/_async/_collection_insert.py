@@ -67,6 +67,12 @@ def insert_acknowledged(collection, session):
     return acknowledged
 
 
+def record_insert_attempts(engine, amount: int) -> None:
+    record = getattr(engine, "_record_runtime_opcounter", None)
+    if callable(record):
+        record("insert", amount=amount)
+
+
 async def execute_insert_many(  # noqa: PLR0913 - collection options
     collection: AsyncCollection,
     documents: Iterable[Document],
@@ -360,9 +366,12 @@ async def execute_insert_batch(  # noqa: PLR0913, PLR0915 - one admitted command
             inserted_count += 1
             collection._notify_instrumented_insert_outcome(outcome, session=session)
 
-    while pending and (not ordered or not errors):
-        batch, offset = pending.pop()
-        await insert_batch(batch, offset)
-        if session is not None and session._transaction_aborted:
-            break
+    try:
+        while pending and (not ordered or not errors):
+            batch, offset = pending.pop()
+            await insert_batch(batch, offset)
+            if session is not None and session._transaction_aborted:
+                break
+    finally:
+        record_insert_attempts(collection._engine, inserted_count + len(errors))
     return WriteCommandResult(count=inserted_count, write_errors=errors or None)
