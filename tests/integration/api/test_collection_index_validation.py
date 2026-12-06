@@ -153,3 +153,43 @@ def test_validate_uses_single_sqlite_snapshot_during_concurrent_write(
             "_id_": 2,
             "tags": 3,
         }
+
+
+@pytest.mark.parametrize("dialect", ["7.0", "8.0", "9.0"])
+@pytest.mark.parametrize("array", [True, False], ids=["multikey", "scalar"])
+def test_query_remains_complete_after_creating_partial_index(dialect, array, tmp_path):
+    path = str(tmp_path / "partial.sqlite")
+    match = ["y", "x", "y"] if array else "y"
+    query = {"tags": "y"}
+    with MongoClient(SQLiteEngine(path), mongodb_dialect=dialect) as client:
+        coll = client.db.items
+        coll.insert_many(
+            [
+                {"_id": 1, "active": True, "tags": match},
+                {"_id": 2, "active": False, "tags": match},
+            ]
+        )
+        coll.create_index(
+            "tags", name="eligible", partialFilterExpression={"active": True}
+        )
+        assert sorted(row["_id"] for row in coll.find(query)) == [1, 2]
+        coll.insert_one({"_id": 3, "active": False, "tags": match})
+        assert client.db.validate_collection("items")["valid"]
+        coll.update_one({"_id": 2}, {"$set": {"active": True}})
+        coll.update_one({"_id": 1}, {"$set": {"active": False}})
+        assert client.db.validate_collection("items")["valid"]
+
+    with MongoClient(SQLiteEngine(path), mongodb_dialect=dialect) as reopened:
+        coll = reopened.db.items
+        ids = sorted(row["_id"] for row in coll.find(query))
+        assert ids == [1, 2, 3]
+        assert [
+            row["_id"] for row in coll.find(query).sort("_id").skip(1).limit(1)
+        ] == [2]
+        assert coll.count_documents(query) == len(ids)
+        assert coll.update_many(query, {"$set": {"seen": True}}).modified_count == len(
+            ids
+        )
+        assert sorted(row["_id"] for row in coll.find({"seen": True})) == ids
+        assert coll.delete_many(query).deleted_count == len(ids)
+        assert list(coll.find({})) == []

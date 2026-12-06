@@ -277,3 +277,10 @@ una al sparse. MongoDB 7.0.26, 8.0.16 y 9.0.2 con PyMongo 4.20.2 devolvieron
 los mismos cuatro conteos. Los índices especiales de texto, geoespaciales y
 wildcard emulados se identifican con un aviso cuando el recuento físico está
 fuera de la implementación local.
+
+Se repitió además la secuencia completa del índice parcial en SQLite tras
+corregir selección y escrituras. Los tres dialectos devolvieron los mismos
+identificadores, conteos, actualizaciones y borrados que los tres servidores.
+El test cubre claves escalares y arrays, cambio de pertenencia al índice en
+ambos sentidos, ventana ordenada y reapertura. Las rutas que solo conocen el
+campo usan un índice completo y visible o conservan la evaluación del filtro.

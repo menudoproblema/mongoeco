@@ -18,6 +18,7 @@ from mongoeco.engines._sqlite_read_execution import (
     build_scalar_indexed_top_level_range_sql as _sqlite_build_scalar_indexed_top_level_range_sql,
 )
 from mongoeco.engines.semantic_core import compile_find_semantics
+from mongoeco.engines.virtual_indexes import is_virtual_index
 
 
 if TYPE_CHECKING:
@@ -50,7 +51,7 @@ def find_scalar_fast_path_index(
     for index in engine._load_indexes(db_name, coll_name):
         if index["key"] != [(field, 1)]:
             continue
-        if index.get("sparse") or index.get("partial_filter_expression"):
+        if index.get("hidden") or is_virtual_index(index):
             continue
         if not index.get("scalar_physical_name"):
             continue
@@ -314,6 +315,8 @@ def _find_scalar_index(
     field: str,
 ) -> EngineIndexRecord | None:
     for index in engine._load_indexes(db_name, coll_name):
+        if index.get("hidden") or is_virtual_index(index):
+            continue
         if not engine._supports_scalar_index(index):
             continue
         if index["fields"] == [field]:

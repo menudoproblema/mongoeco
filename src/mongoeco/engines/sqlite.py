@@ -311,6 +311,7 @@ from mongoeco.engines.virtual_indexes import (
     compound_multikey_array_paths,
     describe_virtual_index_usage,
     document_in_virtual_index,
+    is_virtual_index,
     normalize_partial_filter_expression,
     query_can_use_index,
     unique_index_conflict,
@@ -1678,7 +1679,7 @@ class SQLiteEngine(AsyncStorageEngine):
         for index in self._load_indexes(db_name, coll_name):
             if index["fields"] != [field]:
                 continue
-            if index.get("sparse") or index.get("partial_filter_expression"):
+            if index.get("hidden") or is_virtual_index(index):
                 continue
             if not index.get("scalar_physical_name"):
                 continue
@@ -1882,6 +1883,9 @@ class SQLiteEngine(AsyncStorageEngine):
         field: str,
     ) -> EngineIndexRecord | None:
         for index in self._load_indexes(db_name, coll_name):
+            # This field-only lookup has no proof of a partial predicate.
+            if index.get("hidden") or is_virtual_index(index):
+                continue
             if not index.get("multikey"):
                 continue
             if index["fields"] == [field]:
@@ -1895,6 +1899,8 @@ class SQLiteEngine(AsyncStorageEngine):
         field: str,
     ) -> EngineIndexRecord | None:
         for index in self._load_indexes(db_name, coll_name):
+            if index.get("hidden") or is_virtual_index(index):
+                continue
             if not self._supports_scalar_index(index):
                 continue
             if index["fields"] == [field]:
@@ -3598,6 +3604,8 @@ class SQLiteEngine(AsyncStorageEngine):
         rows: list[tuple[str, str, int, str]] = []
         for index in indexes:
             if not index.get("multikey"):
+                continue
+            if not document_in_virtual_index(document, index):
                 continue
             field = index["fields"][0]
             for element_type, element_key in self._extract_multikey_entries(
