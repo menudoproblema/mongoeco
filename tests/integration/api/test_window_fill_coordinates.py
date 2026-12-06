@@ -74,3 +74,32 @@ def test_fill_partition_duplicates_missing_and_value_expressions(engine_cls):
             r["y"]
             for r in coll.aggregate([{"$fill": {"output": {"y": {"value": "$p"}}}}])
         ] == ["a", "b"]
+
+
+def test_moving_average_retains_decimal_precision_and_ignores_nonnumeric_inputs():
+    with MongoClient(MemoryEngine()) as client:
+        coll = client.db.docs
+        values = [None, 1, 1.1, "ignored", Decimal128("2"), 3.1]
+        coll.insert_many([{"_id": i, "v": v} for i, v in enumerate(values)])
+        rows = list(
+            coll.aggregate(
+                [
+                    {
+                        "$setWindowFields": {
+                            "sortBy": {"_id": 1},
+                            "output": {"a": {"$expMovingAvg": {"input": "$v", "N": 2}}},
+                        }
+                    }
+                ]
+            )
+        )
+        assert [row["a"] for row in rows[:4]] == [
+            None,
+            1.0,
+            1.0666666666666667,
+            1.0666666666666667,
+        ]
+        assert [str(row["a"]) for row in rows[4:]] == [
+            "1.688888888888888888888888888888889",
+            "2.629629629629629629629629629629630",
+        ]

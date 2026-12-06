@@ -1110,11 +1110,13 @@ class AggregationExpressionBasicsTests(unittest.TestCase):
                 [{"_id": "1", "value": 10}],
                 [{"$setWindowFields": {"sortBy": {"_id": 1}, "output": {"result": {"$expMovingAvg": {"input": "$value", "alpha": 0.0}}}}}],
             )
-        with self.assertRaises(OperationFailure):
-            apply_pipeline(
-                [{"_id": "1", "value": "bad"}],
-                [{"$setWindowFields": {"sortBy": {"_id": 1}, "output": {"result": {"$expMovingAvg": {"input": "$value", "N": 3}}}}}],
-            )
+        rows = apply_pipeline(
+            [{"value": "bad"}],
+            [{"$setWindowFields": {"sortBy": {"_id": 1}, "output": {
+                "result": {"$expMovingAvg": {"input": "$value", "N": 3}}
+            }}}],
+        )
+        self.assertIsNone(rows[0]["result"])
 
     def test_set_window_fields_supports_derivative_and_integral(self):
         result = apply_pipeline(

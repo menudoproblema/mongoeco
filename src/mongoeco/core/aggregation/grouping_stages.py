@@ -44,12 +44,16 @@ from mongoeco.core.aggregation.runtime import (
     evaluate_expression,
 )
 from mongoeco.core.bson_scalars import (
+    _DECIMAL128_ARITHMETIC_CONTEXT,
+    BsonDecimal128,
+    _numeric_to_decimal,
     bson_add,
     bson_datetime_milliseconds,
     bson_divide,
     bson_multiply,
     bson_subtract,
     compare_bson_numeric,
+    exact_bson_int64,
     is_bson_numeric,
     unwrap_bson_numeric,
     wrap_bson_numeric,
@@ -151,28 +155,20 @@ def _apply_linear_fill(values, coordinates, *, deadline=None):
     return filled
 
 
-def _exp_moving_avg_alpha(expression: object) -> float:
-    if not isinstance(expression, dict) or "input" not in expression:
-        raise OperationFailure("$expMovingAvg requires input plus N or alpha")
-    has_n = "N" in expression
-    has_alpha = "alpha" in expression
-    if has_n == has_alpha:
-        raise OperationFailure("$expMovingAvg requires exactly one of N or alpha")
-    unsupported_keys = set(expression) - {"input", "N", "alpha"}
-    if unsupported_keys:
-        raise OperationFailure("$expMovingAvg supports only input plus N or alpha")
-    if has_n:
-        n = expression["N"]
-        if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
-            raise OperationFailure("$expMovingAvg N must be a positive integer")
-        return 2.0 / (n + 1)
-    alpha = expression["alpha"]
-    if not isinstance(alpha, (int, float)) or isinstance(alpha, bool):
-        raise OperationFailure("$expMovingAvg alpha must be numeric")
-    alpha_value = float(alpha)
-    if not (0.0 < alpha_value <= 1.0):
-        raise OperationFailure("$expMovingAvg alpha must be in (0, 1]")
-    return alpha_value
+def _exp_moving_avg_alpha(expression: object) -> decimal.Decimal:
+    if isinstance(expression, dict) and expression.keys() == {"input", "N"}:
+        n = exact_bson_int64(expression["N"])
+        if n is not None and n > 0:
+            with decimal.localcontext(_DECIMAL128_ARITHMETIC_CONTEXT):
+                return decimal.Decimal(2) / (n + 1)
+    elif isinstance(expression, dict) and expression.keys() == {"input", "alpha"}:
+        alpha = wrap_bson_numeric(expression["alpha"])
+        if alpha is not None and compare_bson_numeric(alpha, 0) > 0 and (
+            compare_bson_numeric(alpha, 1) < 0
+        ):
+            return _numeric_to_decimal(alpha.value)
+    message = "$expMovingAvg requires input and positive N or alpha between 0 and 1"
+    raise server_error(message, code=9)
 
 
 def _apply_exp_moving_avg(
@@ -184,29 +180,28 @@ def _apply_exp_moving_avg(
     deadline: float | None = None,
 ) -> list[Any]:
     alpha = _exp_moving_avg_alpha(expression)
-    input_expression = expression["input"] if isinstance(expression, dict) else None
     results: list[Any] = []
-    current_average: float | None = None
-    for document in iter_with_deadline(documents, deadline):
-        value = evaluate_expression(
-            document, input_expression, variables, dialect=dialect
-        )
-        value = unwrap_bson_numeric(value)
-        if value is None:
-            results.append(current_average)
-            continue
-        if not isinstance(value, (int, float)) or isinstance(value, bool):
-            raise OperationFailure(
-                "$expMovingAvg currently supports only numeric inputs"
+    average = None
+    decimal_output = False
+    with decimal.localcontext(_DECIMAL128_ARITHMETIC_CONTEXT):
+        previous_weight = 1 - alpha
+        for document in iter_with_deadline(documents, deadline):
+            value = evaluate_expression(
+                document, expression["input"], variables, dialect=dialect
             )
-        numeric_value = float(value)
-        if current_average is None:
-            current_average = numeric_value
-        else:
-            current_average = (alpha * numeric_value) + (
-                (1.0 - alpha) * current_average
-            )
-        results.append(current_average)
+            numeric = wrap_bson_numeric(value)
+            if numeric is not None:
+                decimal_output |= isinstance(numeric, BsonDecimal128)
+                sample = _numeric_to_decimal(numeric.value)
+                average = sample if average is None else (
+                    alpha * sample + previous_weight * average
+                )
+            if average is None:
+                results.append(None)
+            elif decimal_output:
+                results.append(BsonDecimal128(average))
+            else:
+                results.append(float(average))
     return results
 
 
