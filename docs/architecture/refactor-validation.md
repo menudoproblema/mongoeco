@@ -1050,12 +1050,68 @@ orden, anchos, subtipos, clases de documento, callbacks y mutación posterior.
 | Área y fase | Resultado y decisión |
 |---|---|
 | Planificación SQLite · 4 y 6 | Se cruzaron 200 y 800 filas, los tres dialectos y tres configuraciones (sin índice secundario, con índices y con fallback forzado). Las seis consultas devolvieron los mismos resultados en las tres configuraciones de cada dialecto. Con 800 filas en 7.0, las medianas en ese orden fueron 3,50 / 4,02 / 3,37 ms para rango, sort, skip y limit, y 3,87 / 4,56 / 4,70 ms para filtro compuesto y sort. El plan indexado del primer caso consumió unas 114.200 instrucciones SQLite. El fallback consumió unas 17.700 y además ejecutó el filtro en Python. Ampliar el pushdown o migrar a claves binarias ordenables necesita evidencia por forma de consulta. |
-| Planificación residual · 4 | En las mismas condiciones, `$mod` dio 6,08 / 6,21 / 5,87 ms, regex 5,98 / 6,20 / 5,91 ms, multikey textual 1,88 / 1,85 / 6,73 ms y `$lookup` 4,33 / 4,61 / 5,65 ms. El join restringía a 30 filas externas y tenía ocho claves foráneas. Queda por caracterizar el crecimiento simultáneo de ambas colecciones antes de cambiar el join. En 9.0 se conserva el fallback de los planes sin equivalencia demostrada. |
+| Planificación residual · 4 | En las mismas condiciones, `$mod` dio 6,08 / 6,21 / 5,87 ms, regex 5,98 / 6,20 / 5,91 ms, multikey textual 1,88 / 1,85 / 6,73 ms y `$lookup` 4,33 / 4,61 / 5,65 ms. El join restringía a 30 filas externas y tenía ocho claves foráneas. La sonda con ambas colecciones en crecimiento se detalla a continuación. En 9.0 se conserva el fallback de los planes sin equivalencia demostrada. |
 | Índices, TTL y mutación · 3–5 | Con 800 filas, un insert pasó de 26 a 43 sentencias al añadir los índices de la sonda. Se observaron dos inserciones en las entradas escalares y tres en las multikey. El fichero y el WAL reutilizaron espacio en ese único insert. Para dimensionar almacenamiento se usan las medidas de construcción y reapertura de las fases 3 y 4. TTL parcial, identidad, revalidación y backfill tienen controles de trabajo y de resultados. |
 | Lectura puntual y CRUD múltiple · 3, 5 y 6 | En SQLite, `find_one` sobre una identidad numérica presente decodificó una fila. Una identidad ausente activó también el fallback y decodificó 200 y 800 filas en sendas colecciones. La consulta de cinco IDs existentes decodificó cinco en ambos tamaños. Eliminar el fallback general requiere distinguir ausencia demostrada de un selector que aún puede coincidir, incluidos regex, filas históricas y motores externos. Para cinco IDs, update y delete hicieron cinco unidades físicas cada uno, seis compilaciones y diez decodificaciones por operación. Se mantienen los límites de atomicidad por documento y el prefijo confirmado. |
 | Agregación, memoria y CPU · 6 | Se corrigió el coste cuadrático medido en las tres ventanas y se separó el drenaje streaming de la ordenación externa. Sort, group y spill genérico tienen cifras de primera fila, disco y asignaciones arriba. El límite configurable de documentos y la relectura completa del spill genérico siguen siendo límites operativos. Su sustitución necesita un contrato de memoria y algoritmos específicos por etapa. |
 | Search textual · 7 | Con 16 documentos, una hoja textual, ocho coincidencias, highlight y profundidades 1 / 2 / 4 / 6 en una cadena de `compound.should`, Memory llamó al matcher 32 / 56 / 128 / 232 veces. El ranking de compuestos se llamó 8 / 16 / 32 / 48 veces. Hubo dos compilaciones superiores por operación. La observación confirma recorridos repetidos. Esa cadena no demuestra coste exponencial. Se mantienen los analizadores, regex, scoring y validación de las peticiones del SPI hasta medir un árbol ramificado con sus resultados y highlights. |
 | Change streams y recursos · 5 | La secuencia compartida, la recuperación durable y el cierre bajo bloqueo tienen pruebas. Se midieron reescritura del journal, sentencias del outbox y retención de hilos con y sin observadores. Se conserva el registro que permite reanudación. SQLite en fichero mantiene un solo escritor físico. |
 | Memory, copias y cachés · 3, 5 y 7 | Los índices de identidad y la retención vectorial tienen medidas de memoria, además de pruebas de snapshot, invalidación y expulsión. Los cambios de respuesta BSON eliminan un recorrido de los contenedores comunes. Una sustitución global de HAMT, treaps u orden de inserción se aplaza hasta medir modificaciones aisladas con snapshots simultáneos. |
-| Sync, driver y wire · 1, 5 y 7 | Se conserva el driver y se verifica el SDK por wire. `explain` transaccional devuelve 263 en los tres replica sets. Si era la primera operación, el commit da 251. Si había una operación previa, la transacción puede confirmar. El checksum CRC32C local sobre 4 KiB, 64 KiB y 1 MiB tardó 0,26 / 4,22 / 66,66 ms (cinco repeticiones). Es CPU del checksum. Medir percentiles del loop con conexiones simultáneas y descarte del pool sigue siendo necesario antes de moverlo a un ejecutor o añadir otra dependencia. |
+| Sync, driver y wire · 1, 5 y 7 | Se conserva el driver y se verifica el SDK por wire. `explain` transaccional devuelve 263 en los tres replica sets. Si era la primera operación, el commit da 251. Si había una operación previa, la transacción puede confirmar. El checksum CRC32C local sobre 4 KiB, 64 KiB y 1 MiB tardó 0,26 / 4,22 / 66,66 ms (cinco repeticiones). Es CPU del checksum. La sonda de concurrencia de más abajo mide tráfico normal del SDK. Quedan por aislar el coste incremental de activar checksum y la espera tras descartar el pool. |
 | Distribución y controles · 7 | Se conserva SPI v2, la instalación sin SDK y los extras vigentes. Se ejecutaron dos veces los seis ejemplos en un directorio temporal. El de CXP usa declaraciones de exchange y el de Search usa UUID estándar y datetime BSON. La carga de dependencias del CRUD y el coste de los recursos de distribución se evalúan por separado. |
+
+
+### Costes adicionales del candidato
+
+* **Join con cardinalidades iguales.** Se sembraron dos colecciones SQLite con
+  32, 128 y 512 filas, con una clave numérica distinta y una pareja por fila.
+  Se comprobó cada pareja y se repitió la lectura tres veces por dialecto, con
+  y sin índice en la clave foránea. En 7.0 sin ese índice las medianas fueron
+  17,32 / 93,76 / 1.352,30 ms. Con él fueron 8,92 / 87,67 / 1.284,39 ms.
+  Para 512 parejas se trazaron siete sentencias. Los dos SELECT de documentos
+  leyeron cada namespace completo por el índice de colección, incluidos los
+  casos con índice secundario. En 7.0 y 8.0, para 128 filas se construyeron
+  **128 índices hash temporales** y se comprobaron 128 parejas. En 9.0 se
+  comprobaron **16.384 parejas** por el camino residual. La siguiente mejora
+  prioritaria de lectura es construir el índice una vez por etapa sobre la
+  vista de la colección foránea. Debe conservar consumo bajo demanda, plazos,
+  aislamiento de la sesión, límites de memoria y referencias a colecciones en
+  pipelines anidados. Ampliar el plan físico a 9.0 exige probar sus reglas
+  BSON por separado.
+* **Tráfico normal por wire.** PyMongo 4.20.2 leyó 32 documentos en lotes de
+  16, dieciséis veces por cliente, contra un proxy Memory de loopback. Un
+  temporizador de 5 ms midió el retraso adicional del loop durante las
+  lecturas. El máximo con documentos de 128 bytes de carga fue de 0,36 ms
+  con un cliente y 1,20 ms con cuatro. Con 4 KiB fue de 0,60 y 1,42 ms.
+  Las series duraron de 19 a 64 ms, con entre 4 y 11 muestras por serie.
+  En las cuatro situaciones, un cursor con batch de una fila ocupó una
+  entrada mientras permanecía abierto. Después del cierre explícito del
+  cursor y del cliente hubo cero cursores, sesiones y conexiones en el proxy.
+  La corta duración impide extrapolar percentiles de producción o resultados
+  bajo abandono de sesiones. Otras verificaciones se ejecutaban en la máquina.
+* **Importación y distribución.** En cinco procesos nuevos del wheel local,
+  las medianas con PyMongo 4.20.2 y sin SDK fueron, respectivamente, 1,44 /
+  1,44 ms para la raíz, 240,46 / 203,74 ms para el cliente con Memory, 0,76 /
+  0,83 ms para el primer CRUD y 181,52 / 178,04 ms para el primer explain.
+  El siguiente explain llevó 0,42 / 0,36 ms. La muestra antes/después de la
+  sección anterior usó el SDK 4.19 del entorno de desarrollo. Shapely y NumPy
+  se cargaron al importar el cliente en ambas instalaciones. Cuatro módulos
+  de los motores importan NumPy directamente y por eso se declara el mínimo
+  que ya exige Shapely en el entorno instalado. El recurso ICU de diagnósticos
+  ocupa 1.267.625 bytes descomprimido y 342.507 dentro del wheel medido.
+
+En las suites de cierre se reprodujo además una regresión de
+`distinct` con un dialecto externo que define igualdad de cadenas sin
+distinguir mayúsculas. MongoEco devolvía «Ada» y «ada» como dos valores.
+El cambio `5a882739` conserva la primera grafía y delega la comparación en
+el dialecto. La selección por clave BSON sigue activa en los tres dialectos
+incorporados. La prueba de delegación de `estimated_document_count` observa
+la operación de conteo del SPI. Las pruebas de declaraciones CXP inválidas
+sustituyen el cargador en el módulo que lo proporciona.
+
+La declaración directa de NumPy en `1302cbb0` y la sincronización del lock
+en `dd26fd83` respetan los extras públicos. El lock anterior a este trabajo
+aún reflejaba las cotas viejas de Shapely y USearch y omitía extras de
+pruebas y de PCRE2 presentes en 5.2.0. El lock regenerado resuelve 78
+paquetes y pasa la comprobación offline de uv. Los pins de CI se verifican
+por separado.
