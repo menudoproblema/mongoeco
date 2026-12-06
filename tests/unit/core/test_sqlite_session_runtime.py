@@ -405,7 +405,6 @@ class SQLiteSessionRuntimeTests(unittest.TestCase):
                 replace_scalar_entries_for_document=lambda *_args: None,
                 load_documents=lambda *_args: [],
                 validate_compound_multikey_document=lambda *_args: None,
-                unique_index_conflict=lambda *_args: None,
                 quote_identifier=lambda value: f'"{value}"',
             )
 

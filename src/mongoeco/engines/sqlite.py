@@ -6585,13 +6585,14 @@ class SQLiteEngine(AsyncStorageEngine):
                     ),
                     replace_multikey_entries_for_document=self._replace_multikey_entries_for_index_for_document,
                     replace_scalar_entries_for_document=self._replace_scalar_entries_for_index_for_document,
-                    load_documents=self._load_documents,
+                    load_documents=lambda database, collection: self._load_documents(
+                        database, collection, natural_direction=1
+                    ),
                     validate_compound_multikey_document=lambda document, index: (
                         self._validate_compound_multikey_shape(
                             document, index, building=True
                         )
                     ),
-                    unique_index_conflict=unique_index_conflict,
                     quote_identifier=self._quote_identifier,
                 )
 

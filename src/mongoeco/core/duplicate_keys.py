@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-from itertools import product
-
 from mongoeco.core._public_materialization import materialize_public_value
-from mongoeco.core.bson_ordering import bson_equality_key
 from mongoeco.core.codec import DocumentCodec
 from mongoeco.core.collation import (
     index_collation_document,
@@ -13,7 +10,6 @@ from mongoeco.core.collation import (
     normalize_collation,
 )
 from mongoeco.core.error_documents import error_message, render_bson_diagnostic
-from mongoeco.core.filtering import QueryEngine
 from mongoeco.errors import DuplicateKeyError
 from mongoeco.types import UndefinedType
 
@@ -36,6 +32,10 @@ def duplicate_key_context(*, namespace, index, values, conflict, equality):
         ),
         values[0],
     )
+    return _key_context(namespace, index, key)
+
+
+def _key_context(namespace, index, key):
     context = {
         "namespace": namespace,
         "diagnosticKey": DocumentCodec.to_pymongo(
@@ -45,7 +45,9 @@ def duplicate_key_context(*, namespace, index, values, conflict, equality):
         "keyPattern": dict(index["key"]),
         "keyValue": materialize_public_value(
             {
-                field: None if value == [] else value
+                field: (
+                    None if value == [] or isinstance(value, UndefinedType) else value
+                )
                 for field, value in zip(index["fields"], key, strict=True)
             }
         ),
@@ -117,22 +119,9 @@ def _collated_container(value, collation):
     return value
 
 
-def index_build_duplicate_error(*, namespace, index, document, conflict):
-    """Build both engines' index diagnostics from BSON values before encoding loss."""
-    context = duplicate_key_context(
-        namespace=namespace,
-        index=index,
-        values=list(
-            product(
-                *(
-                    QueryEngine.extract_values(document, field) or [None]
-                    for field in index["fields"]
-                )
-            )
-        ),
-        conflict=conflict,
-        equality=bson_equality_key,
-    )
+def index_build_duplicate_error(*, namespace, index, key):
+    """Report the BSON values in the index entry that actually collided."""
+    context = _key_context(namespace, index, key)
     message = "Index build failed: " + duplicate_key_message(context, command=False)
     return DuplicateKeyError(
         message,

@@ -56,3 +56,39 @@ el repositorio con PyMongo instalado. La salida JSON Lines incluye entorno,
 tiempos individuales y contadores. El focal
 `tests/integration/wire/test_insert_admission.py` verifica el trabajo físico
 por tamaño y entrada.
+
+## Construcción de índices únicos
+
+En ambos motores, cada documento aporta las claves BSON de sus entradas.
+Los elementos repetidos de un array comparten una entrada dentro del documento.
+Una clave ya aportada por otro documento produce el error 11000 con la clave en
+conflicto. En SQLite la comprobación y la publicación del índice comparten la
+transacción de escritura. El focal de dos clientes intercala una inserción
+conflictiva mientras el primer cliente está validando el índice.
+
+Se midió `create_index("v", unique=True)` después de insertar documentos con
+`_id = v = i` en orden ascendente, en colecciones nuevas. Se utilizó el mismo
+entorno que en la medición de lotes, con tres repeticiones por celda y un
+contador de llamadas a `unique_index_values` en ambas revisiones. Los tiempos
+son medianas en milisegundos. La referencia es `2204570e`.
+
+| Motor | Documentos | Tiempo antes → después | Extracciones antes → después |
+|---|---:|---:|---:|
+| Memory | 200 | 144,42 → 3,46 | 40.000 → 400 |
+| Memory | 400 | 594,35 → 6,74 | 160.000 → 800 |
+| Memory | 800 | 2.359,42 → 13,67 | 640.000 → 1.600 |
+| SQLite | 200 | 149,41 → 5,20 | 39.800 → 200 |
+| SQLite | 400 | 601,49 → 12,48 | 159.600 → 400 |
+| SQLite | 800 | 2.394,05 → 31,93 | 639.200 → 800 |
+
+Con 800 documentos, las 319.600 comparaciones por pares desaparecen. En Memory
+la construcción del mapa físico de lectura requiere una segunda extracción.
+El focal de coste usa arrays con claves repetidas para cubrir también multikey.
+
+Se contrastaron doce casos con PyMongo 4.20.2 y MongoDB 7.0.26, 8.0.16 y
+9.0.2. En los 72 contrastes con Memory y SQLite coincidieron el éxito o
+rechazo, el código y la representación de `keyValue` observada por el SDK.
+El corpus incluye alias numéricos, NaN, booleanos, subtipos binarios, orden
+de campos, ausencia, null, arrays vacíos, sparse, multikey compuesto y
+collation sobre strings anidados. Para dos arrays vacíos, el SDK devuelve
+`null` en `keyValue` y el mensaje de duplicado conserva `undefined`.

@@ -6,12 +6,12 @@ from collections.abc import Callable, Iterable
 from copy import deepcopy
 
 from mongoeco.core.codec import DocumentCodec
-from mongoeco.core.duplicate_keys import index_build_duplicate_error
 from mongoeco.core.json_compat import json_dumps_compact
 from mongoeco.core.server_errors import server_error
 from mongoeco.engines._sqlite_write_scope import sqlite_write_scope
 from mongoeco.engines.sqlite_query import index_expressions_sql
 from mongoeco.engines.virtual_indexes import (
+    UniqueIndexBuild,
     document_in_virtual_index,
     existing_index_for_definition,
     normalize_partial_filter_expression,
@@ -87,9 +87,6 @@ def create_index(
     ],
     load_documents: Callable[[str, str], Iterable[tuple[str, Document]]],
     validate_compound_multikey_document: Callable[[Document, EngineIndexRecord], None],
-    unique_index_conflict: Callable[
-        [Document, Document, EngineIndexRecord], tuple[object, ...] | None
-    ],
     quote_identifier: Callable[[str], str],
     validate_ttl_index_candidates: Callable[[list[EngineIndexRecord]], None]
     | None = None,
@@ -177,11 +174,6 @@ def create_index(
     )
 
     enforce_deadline_fn(deadline)
-    indexes = load_indexes(db_name, coll_name)
-    existing_name = existing_index_for_definition(definition, indexes)
-    if existing_name is not None:
-        return existing_name
-
     expressions = None
     if ordered_index:
         expressions = ", ".join(
@@ -216,35 +208,6 @@ def create_index(
         multikey_physical_name=multikey_physical_name,
         scalar_physical_name=scalar_physical_name,
     )
-    if validate_ttl_index_candidates is not None:
-        ttl_indexes = [
-            index for index in indexes if index.expire_after_seconds is not None
-        ]
-        if index_metadata.expire_after_seconds is not None:
-            ttl_indexes.append(index_metadata)
-        validate_ttl_index_candidates(ttl_indexes)
-
-    seen_documents: list[Document] = []
-    for _storage_key, document in load_documents(db_name, coll_name):
-        enforce_deadline_fn(deadline)
-        if not document_in_virtual_index(document, index_metadata):
-            continue
-        validate_compound_multikey_document(document, index_metadata)
-        if unique:
-            for existing_document in seen_documents:
-                duplicate_key = unique_index_conflict(
-                    document, existing_document, index_metadata
-                )
-                if duplicate_key is None:
-                    continue
-                raise index_build_duplicate_error(
-                    namespace=f"{db_name}.{coll_name}",
-                    index=index_metadata,
-                    document=document,
-                    conflict=duplicate_key,
-                )
-            seen_documents.append(document)
-
     try:
         with sqlite_write_scope(
             conn,
@@ -252,6 +215,31 @@ def create_index(
             commit_write=commit_write,
             rollback_write=rollback_write,
         ):
+            indexes = load_indexes(db_name, coll_name)
+            existing_name = existing_index_for_definition(definition, indexes)
+            if existing_name is not None:
+                return existing_name
+            if validate_ttl_index_candidates is not None:
+                ttl_indexes = [
+                    index for index in indexes if index.expire_after_seconds is not None
+                ]
+                if index_metadata.expire_after_seconds is not None:
+                    ttl_indexes.append(index_metadata)
+                validate_ttl_index_candidates(ttl_indexes)
+
+            build = (
+                UniqueIndexBuild(f"{db_name}.{coll_name}", index_metadata)
+                if unique
+                else None
+            )
+            for _storage_key, document in load_documents(db_name, coll_name):
+                enforce_deadline_fn(deadline)
+                if not document_in_virtual_index(document, index_metadata):
+                    continue
+                validate_compound_multikey_document(document, index_metadata)
+                if build is not None:
+                    build.add_document(document)
+
             if ensure_collection is not None:
                 ensure_collection()
             if physical_name is not None and expressions is not None:
@@ -276,7 +264,12 @@ def create_index(
             conn.execute(
                 """
                 INSERT INTO indexes (
-                    db_name, coll_name, name, physical_name, fields, keys, unique_flag, sparse_flag, hidden_flag, collation_json, partial_filter_json, expire_after_seconds, text_weights_json, default_language, language_override, min_value, max_value, bucket_size, multikey_flag, multikey_physical_name, scalar_physical_name
+                    db_name, coll_name, name, physical_name, fields, keys,
+                    unique_flag, sparse_flag, hidden_flag, collation_json,
+                    partial_filter_json, expire_after_seconds, text_weights_json,
+                    default_language, language_override, min_value, max_value,
+                    bucket_size, multikey_flag, multikey_physical_name,
+                    scalar_physical_name
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
@@ -312,72 +305,19 @@ def create_index(
                     scalar_physical_name,
                 ),
             )
-            if multikey:
-                enforce_deadline_fn(deadline)
-                index_metadata = EngineIndexRecord(
-                    name=index_name,
-                    physical_name=physical_name,
-                    fields=fields,
-                    key=normalized_keys,
-                    unique=unique,
-                    sparse=sparse,
-                    hidden=hidden,
-                    collation=deepcopy(collation),
-                    partial_filter_expression=deepcopy(partial_filter_expression),
-                    expire_after_seconds=expire_after_seconds,
-                    weights=deepcopy(definition.weights),
-                    default_language=definition.default_language,
-                    language_override=definition.language_override,
-                    min_value=definition.min_value,
-                    max_value=definition.max_value,
-                    bucket_size=definition.bucket_size,
-                    multikey=True,
-                    multikey_physical_name=multikey_physical_name,
-                    scalar_physical_name=scalar_physical_name,
-                )
+            if multikey or scalar_physical_name is not None:
                 for storage_key, document in load_documents(db_name, coll_name):
                     enforce_deadline_fn(deadline)
-                    replace_multikey_entries_for_document(
-                        conn,
-                        db_name,
-                        coll_name,
-                        storage_key,
-                        document,
-                        index_metadata,
-                    )
-            if scalar_physical_name is not None:
-                enforce_deadline_fn(deadline)
-                index_metadata = EngineIndexRecord(
-                    name=index_name,
-                    physical_name=physical_name,
-                    fields=fields,
-                    key=normalized_keys,
-                    unique=unique,
-                    sparse=sparse,
-                    hidden=hidden,
-                    collation=deepcopy(collation),
-                    partial_filter_expression=deepcopy(partial_filter_expression),
-                    expire_after_seconds=expire_after_seconds,
-                    weights=deepcopy(definition.weights),
-                    default_language=definition.default_language,
-                    language_override=definition.language_override,
-                    min_value=definition.min_value,
-                    max_value=definition.max_value,
-                    bucket_size=definition.bucket_size,
-                    multikey=multikey,
-                    multikey_physical_name=multikey_physical_name,
-                    scalar_physical_name=scalar_physical_name,
-                )
-                for storage_key, document in load_documents(db_name, coll_name):
-                    enforce_deadline_fn(deadline)
-                    replace_scalar_entries_for_document(
-                        conn,
-                        db_name,
-                        coll_name,
-                        storage_key,
-                        document,
-                        index_metadata,
-                    )
+                    if multikey:
+                        replace_multikey_entries_for_document(
+                            conn, db_name, coll_name, storage_key, document,
+                            index_metadata,
+                        )
+                    if scalar_physical_name is not None:
+                        replace_scalar_entries_for_document(
+                            conn, db_name, coll_name, storage_key, document,
+                            index_metadata,
+                        )
             enforce_deadline_fn(deadline)
             mark_index_metadata_changed(db_name, coll_name)
             invalidate_collection_features_cache(db_name, coll_name)

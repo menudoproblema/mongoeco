@@ -34,10 +34,7 @@ from mongoeco.core.codec import DocumentCodec
 from mongoeco.core.collation import (
     normalize_collation,
 )
-from mongoeco.core.duplicate_keys import (
-    duplicate_key_context,
-    index_build_duplicate_error,
-)
+from mongoeco.core.duplicate_keys import duplicate_key_context
 from mongoeco.core.expression_context import (
     current_execution_now,
     ensure_expression_context,
@@ -175,6 +172,7 @@ from mongoeco.engines.snapshots import (
     _ImmediateOwnedReadSnapshot,
 )
 from mongoeco.engines.virtual_indexes import (
+    UniqueIndexBuild,
     array_paths_for_index_field,
     collated_id_conflict,
     compound_multikey_array_paths,
@@ -4704,7 +4702,11 @@ class MemoryEngine(AsyncStorageEngine):
                     bucket_size=index_definition.bucket_size,
                 )
 
-                seen_documents: list[Document] = []
+                build = (
+                    UniqueIndexBuild(f"{db_name}.{coll_name}", new_index)
+                    if unique
+                    else None
+                )
                 coll = storage_view.get(db_name, {}).get(coll_name, {})
                 for data in coll.values():
                     enforce_deadline(deadline)
@@ -4714,22 +4716,8 @@ class MemoryEngine(AsyncStorageEngine):
                     self._validate_compound_multikey_shape(
                         document, new_index, building=True
                     )
-                    if unique:
-                        for existing_document in seen_documents:
-                            duplicate_key = unique_index_conflict(
-                                document,
-                                existing_document,
-                                new_index,
-                            )
-                            if duplicate_key is None:
-                                continue
-                            raise index_build_duplicate_error(
-                                namespace=f"{db_name}.{coll_name}",
-                                index=new_index,
-                                document=document,
-                                conflict=duplicate_key,
-                            )
-                        seen_documents.append(document)
+                    if build is not None:
+                        build.add_document(document)
 
                 ttl_indexes = [
                     index

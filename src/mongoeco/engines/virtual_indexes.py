@@ -15,8 +15,10 @@ from mongoeco.core.collation import (
     CollationSpec,
     compare_with_collation,
     normalize_collation,
+    string_equality_key,
     values_equal_with_collation,
 )
+from mongoeco.core.duplicate_keys import index_build_duplicate_error
 from mongoeco.core.filtering import QueryEngine
 from mongoeco.core.paths import array_paths_for_field
 from mongoeco.core.query_operators import DBREF_FIELDS
@@ -317,6 +319,51 @@ def unique_index_keys(
         tuple(bson_equality_key(value) for value in key)
         for key in unique_index_values(document, fields)
     }
+
+
+def _collated_index_value_key(value: Any, collation: CollationSpec) -> Any:
+    if type(value) is str:
+        return ("str", string_equality_key(value, collation))
+    document = document_mapping(value)
+    if document is not None:
+        return (
+            "dict",
+            tuple(
+                (field, _collated_index_value_key(item, collation))
+                for field, item in document.items()
+            ),
+        )
+    if isinstance(value, list):
+        items = tuple(_collated_index_value_key(item, collation) for item in value)
+        return ("list", items)
+    return bson_equality_key(value)
+
+
+class UniqueIndexBuild:
+    """Track keys of previously admitted documents during one index build."""
+
+    def __init__(self, namespace: str, index: EngineIndexRecord) -> None:
+        self.namespace = namespace
+        self.index = index
+        self.collation = normalize_collation(index.get("collation"))
+        self.seen: set[tuple[Any, ...]] = set()
+
+    def add_document(self, document: Document) -> None:
+        document_keys = set()
+        for values in unique_index_values(document, self.index["fields"]):
+            if self.collation is None:
+                key = tuple(bson_equality_key(value) for value in values)
+            else:
+                key = tuple(
+                    _collated_index_value_key(value, self.collation) for value in values
+                )
+            if key in self.seen:
+                raise index_build_duplicate_error(
+                    namespace=self.namespace, index=self.index, key=values
+                )
+            document_keys.add(key)
+        # Multiple array elements in the same record can own the same index entry.
+        self.seen.update(document_keys)
 
 
 def unique_index_conflict(
