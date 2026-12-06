@@ -5,6 +5,7 @@ import unittest
 
 from mongoeco.compat import MONGODB_DIALECT_70
 from mongoeco.core.query_plan import MatchAll
+from mongoeco.engines._sqlite_write_scope import sqlite_write_scope
 from mongoeco.engines import _sqlite_index_admin as index_admin
 from mongoeco.engines import _sqlite_modify_ops as modify_ops
 from mongoeco.engines import _sqlite_write_ops as write_ops
@@ -387,9 +388,14 @@ class SQLiteSessionRuntimeTests(unittest.TestCase):
                 expire_after_seconds=None,
                 deadline=None,
                 enforce_deadline_fn=lambda _deadline: None,
-                begin_write=lambda current: runtime.begin_write(current, session),
-                commit_write=lambda current: runtime.commit_write(current, session),
-                rollback_write=lambda current: runtime.rollback_write(current, session),
+                write_scope=sqlite_write_scope(
+                    conn,
+                    begin_write=lambda current: runtime.begin_write(current, session),
+                    commit_write=lambda current: runtime.commit_write(current, session),
+                    rollback_write=lambda current: runtime.rollback_write(
+                        current, session
+                    ),
+                ),
                 purge_expired_documents=lambda *_args: (_ for _ in ()).throw(
                     RuntimeError("purge boom")
                 ),

@@ -4,12 +4,12 @@ import sqlite3
 
 from collections.abc import Callable, Iterable
 from copy import deepcopy
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from mongoeco.core.codec import DocumentCodec
 from mongoeco.core.json_compat import json_dumps_compact
 from mongoeco.core.server_errors import server_error
-from mongoeco.engines._sqlite_write_scope import sqlite_write_scope
 from mongoeco.engines.sqlite_query import index_expressions_sql
 from mongoeco.engines.virtual_indexes import (
     UniqueIndexBuild,
@@ -35,6 +35,10 @@ from mongoeco.types import (
     normalize_index_keys,
     special_index_directions,
 )
+
+
+if TYPE_CHECKING:
+    from contextlib import AbstractContextManager
 
 
 def list_index_documents(indexes: Iterable[EngineIndexRecord]) -> list[IndexDocument]:
@@ -68,9 +72,7 @@ def create_index(
     expire_after_seconds: int | None,
     deadline: float | None,
     enforce_deadline_fn: Callable[[float | None], None],
-    begin_write: Callable[[sqlite3.Connection], None],
-    commit_write: Callable[[sqlite3.Connection], None],
-    rollback_write: Callable[[sqlite3.Connection], None],
+    write_scope: AbstractContextManager[object],
     purge_expired_documents: Callable[[sqlite3.Connection, str, str], None],
     mark_index_metadata_changed: Callable[[str, str], None],
     invalidate_collection_features_cache: Callable[[str, str], None],
@@ -201,12 +203,7 @@ def create_index(
         scalar_physical_name=scalar_physical_name,
     )
     try:
-        with sqlite_write_scope(
-            conn,
-            begin_write=begin_write,
-            commit_write=commit_write,
-            rollback_write=rollback_write,
-        ):
+        with write_scope:
             indexes = load_indexes(db_name, coll_name)
             existing_name = existing_index_for_definition(definition, indexes)
             if existing_name is not None:
@@ -333,9 +330,7 @@ def drop_index(
     db_name: str,
     coll_name: str,
     index_or_name: str | IndexKeySpec,
-    begin_write: Callable[[sqlite3.Connection], None],
-    commit_write: Callable[[sqlite3.Connection], None],
-    rollback_write: Callable[[sqlite3.Connection], None],
+    write_scope: AbstractContextManager[object],
     load_indexes: Callable[[str, str], list[EngineIndexRecord]],
     lookup_collection_id: Callable[[sqlite3.Connection, str, str], int | None],
     quote_identifier: Callable[[str], str],
@@ -376,12 +371,7 @@ def drop_index(
         )
         raise server_error(missing_target, code=27)
 
-    with sqlite_write_scope(
-        conn,
-        begin_write=begin_write,
-        commit_write=commit_write,
-        rollback_write=rollback_write,
-    ):
+    with write_scope:
         conn.execute(
             f"DROP INDEX IF EXISTS {quote_identifier(str(target['physical_name']))}"
         )
@@ -431,9 +421,7 @@ def drop_all_indexes(
     *,
     db_name: str,
     coll_name: str,
-    begin_write: Callable[[sqlite3.Connection], None],
-    commit_write: Callable[[sqlite3.Connection], None],
-    rollback_write: Callable[[sqlite3.Connection], None],
+    write_scope: AbstractContextManager[object],
     load_indexes: Callable[[str, str], list[EngineIndexRecord]],
     lookup_collection_id: Callable[[sqlite3.Connection, str, str], int | None],
     quote_identifier: Callable[[str], str],
@@ -441,12 +429,7 @@ def drop_all_indexes(
     invalidate_collection_features_cache: Callable[[str, str], None],
 ) -> None:
     indexes = load_indexes(db_name, coll_name)
-    with sqlite_write_scope(
-        conn,
-        begin_write=begin_write,
-        commit_write=commit_write,
-        rollback_write=rollback_write,
-    ):
+    with write_scope:
         for index in indexes:
             conn.execute(
                 f"DROP INDEX IF EXISTS {quote_identifier(str(index['physical_name']))}"

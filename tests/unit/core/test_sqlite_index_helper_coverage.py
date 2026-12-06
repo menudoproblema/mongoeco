@@ -3,6 +3,8 @@ from __future__ import annotations
 import sqlite3
 import unittest
 
+from contextlib import nullcontext
+
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -10,6 +12,7 @@ import pytest
 
 from mongoeco.compat import MONGODB_DIALECT_70
 from mongoeco.core.query_plan import MatchAll
+from mongoeco.engines._sqlite_write_scope import sqlite_write_scope
 from mongoeco.engines import (
     MemoryEngine,
     SQLiteEngine,
@@ -59,9 +62,7 @@ class SQLiteIndexHelperCoverageTests(unittest.TestCase):
             "expire_after_seconds": None,
             "deadline": None,
             "enforce_deadline_fn": lambda _deadline: None,
-            "begin_write": lambda _conn: None,
-            "commit_write": lambda _conn: None,
-            "rollback_write": lambda _conn: None,
+            "write_scope": nullcontext(),
             "purge_expired_documents": lambda *_args: None,
             "mark_index_metadata_changed": lambda *_args: None,
             "invalidate_collection_features_cache": lambda *_args: None,
@@ -91,9 +92,7 @@ class SQLiteIndexHelperCoverageTests(unittest.TestCase):
                 expire_after_seconds=None,
                 deadline=None,
                 enforce_deadline_fn=lambda _deadline: None,
-                begin_write=lambda _conn: None,
-                commit_write=lambda _conn: None,
-                rollback_write=lambda _conn: None,
+                write_scope=nullcontext(),
                 purge_expired_documents=lambda *_args: None,
                 mark_index_metadata_changed=lambda *_args: None,
                 invalidate_collection_features_cache=lambda *_args: None,
@@ -135,9 +134,12 @@ class SQLiteIndexHelperCoverageTests(unittest.TestCase):
                 db_name="db",
                 coll_name="coll",
                 index_or_name="idx_kind",
-                begin_write=lambda _conn: None,
-                commit_write=lambda _conn: None,
-                rollback_write=lambda current: rollback(current),
+                write_scope=sqlite_write_scope(
+                    conn,
+                    begin_write=lambda _conn: None,
+                    commit_write=lambda _conn: None,
+                    rollback_write=lambda current: rollback(current),
+                ),
                 load_indexes=lambda *_args: [{"name": "idx_kind", "physical_name": "idx_kind"}],
                 lookup_collection_id=lambda *_args: 1,
                 quote_identifier=lambda value: f'"{value}"',
@@ -357,9 +359,12 @@ class SQLiteIndexHelperCoverageTests(unittest.TestCase):
                     expire_after_seconds=None,
                     deadline=1.0,
                     enforce_deadline_fn=enforce_deadline,
-                    begin_write=lambda current: current.execute("BEGIN"),
-                    commit_write=lambda current: current.commit(),
-                    rollback_write=lambda current: current.rollback(),
+                    write_scope=sqlite_write_scope(
+                        conn,
+                        begin_write=lambda current: current.execute("BEGIN"),
+                        commit_write=lambda current: current.commit(),
+                        rollback_write=lambda current: current.rollback(),
+                    ),
                     purge_expired_documents=lambda *_args: None,
                     mark_index_metadata_changed=lambda *_args: None,
                     invalidate_collection_features_cache=lambda *_args: None,

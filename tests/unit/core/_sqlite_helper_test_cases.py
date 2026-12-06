@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import sqlite3
 import unittest
+
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -31,6 +33,7 @@ from mongoeco.core.query_plan import (
     TypeCondition,
     compile_filter,
 )
+from mongoeco.engines._sqlite_write_scope import sqlite_write_scope
 from mongoeco.engines.semantic_core import compile_find_semantics
 from mongoeco.core.search import SearchWildcardQuery, compile_search_stage
 from mongoeco.engines import _sqlite_admin_runtime as admin_runtime_module
@@ -3487,9 +3490,7 @@ class SQLiteInternalHelperTests(unittest.TestCase):
                 expire_after_seconds=None,
                 deadline=None,
                 enforce_deadline_fn=lambda _deadline: None,
-                begin_write=lambda _conn: None,
-                commit_write=lambda _conn: None,
-                rollback_write=lambda _conn: None,
+                write_scope=nullcontext(),
                 purge_expired_documents=lambda *_args: None,
                 mark_index_metadata_changed=lambda *_args: None,
                 invalidate_collection_features_cache=lambda *_args: None,
@@ -3510,9 +3511,7 @@ class SQLiteInternalHelperTests(unittest.TestCase):
                     db_name="db",
                     coll_name="coll",
                     index_or_name="missing",
-                    begin_write=lambda _conn: None,
-                    commit_write=lambda _conn: None,
-                    rollback_write=lambda _conn: None,
+                    write_scope=nullcontext(),
                     load_indexes=lambda *_args: [],
                     lookup_collection_id=lambda *_args: 1,
                     quote_identifier=lambda value: f'"{value}"',
@@ -3529,9 +3528,7 @@ class SQLiteInternalHelperTests(unittest.TestCase):
                     db_name="db",
                     coll_name="coll",
                     index_or_name=[("email", 1)],
-                    begin_write=lambda _conn: None,
-                    commit_write=lambda _conn: None,
-                    rollback_write=lambda _conn: None,
+                    write_scope=nullcontext(),
                     load_indexes=lambda *_args: [],
                     lookup_collection_id=lambda *_args: 1,
                     quote_identifier=lambda value: f'"{value}"',
@@ -3552,11 +3549,14 @@ class SQLiteInternalHelperTests(unittest.TestCase):
                     conn,
                     db_name="db",
                     coll_name="coll",
-                    begin_write=lambda _conn: None,
-                    commit_write=lambda _conn: (_ for _ in ()).throw(
+                    write_scope=sqlite_write_scope(
+                        conn,
+                        begin_write=lambda _conn: None,
+                        commit_write=lambda _conn: (_ for _ in ()).throw(
                         RuntimeError("boom")
                     ),
-                    rollback_write=Mock(),
+                        rollback_write=Mock(),
+                    ),
                     load_indexes=lambda *_args: [target],
                     lookup_collection_id=lambda *_args: 1,
                     quote_identifier=lambda value: f'"{value}"',

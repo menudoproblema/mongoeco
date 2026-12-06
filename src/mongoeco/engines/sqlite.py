@@ -256,7 +256,7 @@ from mongoeco.engines._sqlite_write_ops import (
     insert_document_batch as _sqlite_insert_document_batch,
     insert_document_record as _sqlite_insert_document_record,
 )
-from mongoeco.engines._sqlite_write_scope import sqlite_write_scope
+from mongoeco.engines._sqlite_write_scope import SQLiteWriteScope
 from mongoeco.engines.base import AsyncStorageEngine
 from mongoeco.engines.capabilities import (
     EngineCapabilities,
@@ -1138,6 +1138,16 @@ class SQLiteEngine(AsyncStorageEngine):
     ) -> sqlite3.Connection:
         return self._session_runtime.require_connection(context)
 
+    def _write_scope(
+        self, conn: sqlite3.Connection, context: ClientSession | None
+    ) -> SQLiteWriteScope:
+        return SQLiteWriteScope(
+            conn,
+            begin_write=lambda current: self._begin_write(current, context),
+            commit_write=lambda current: self._commit_write(current, context),
+            rollback_write=lambda current: self._rollback_write(current, context),
+        )
+
     def _begin_write(
         self,
         conn: sqlite3.Connection,
@@ -1226,15 +1236,7 @@ class SQLiteEngine(AsyncStorageEngine):
         if not candidate_storage_keys:
             return 0
         removed = 0
-        with sqlite_write_scope(
-            conn,
-            begin_write=lambda current: self._begin_write(current, context),
-            commit_write=lambda current: self._commit_write(current, context),
-            rollback_write=lambda current: self._rollback_write(
-                current,
-                context,
-            ),
-        ):
+        with self._write_scope(conn, context):
             current_indexes = self._load_indexes(db_name, coll_name)
             current_ttl = [
                 index
@@ -5211,21 +5213,7 @@ class SQLiteEngine(AsyncStorageEngine):
             storage_key = self._storage_key(document.get("_id"))
             serialized_document = self._serialize_document(document)
             with self._bind_connection(conn):
-                with sqlite_write_scope(
-                    conn,
-                    begin_write=lambda current: self._begin_write(
-                        current,
-                        context,
-                    ),
-                    commit_write=lambda current: self._commit_write(
-                        current,
-                        context,
-                    ),
-                    rollback_write=lambda current: self._rollback_write(
-                        current,
-                        context,
-                    ),
-                ):
+                with self._write_scope(conn, context):
                     applied = _sqlite_insert_document_record(
                         conn,
                         db_name=db_name,
@@ -5318,21 +5306,7 @@ class SQLiteEngine(AsyncStorageEngine):
                         )
                     ),
                 )
-                with sqlite_write_scope(
-                    conn,
-                    begin_write=lambda current: self._begin_write(
-                        current,
-                        context,
-                    ),
-                    commit_write=lambda current: self._commit_write(
-                        current,
-                        context,
-                    ),
-                    rollback_write=lambda current: self._rollback_write(
-                        current,
-                        context,
-                    ),
-                ):
+                with self._write_scope(conn, context):
                     original_document = self._load_existing_document_for_storage_key(
                         conn,
                         db_name,
@@ -5597,21 +5571,7 @@ class SQLiteEngine(AsyncStorageEngine):
         with self._lock:
             conn = self._session_runtime.connection_for_write(context)
             with self._bind_connection(conn):
-                with sqlite_write_scope(
-                    conn,
-                    begin_write=lambda current: self._begin_write(
-                        current,
-                        context,
-                    ),
-                    commit_write=lambda current: self._commit_write(
-                        current,
-                        context,
-                    ),
-                    rollback_write=lambda current: self._rollback_write(
-                        current,
-                        context,
-                    ),
-                ):
+                with self._write_scope(conn, context):
                     rejections = {}
                     results = _sqlite_insert_document_batch(
                         conn,
@@ -5874,14 +5834,7 @@ class SQLiteEngine(AsyncStorageEngine):
             conn = self._session_runtime.connection_for_write(context)
             with (
                 self._bind_connection(conn),
-                sqlite_write_scope(
-                    conn,
-                    begin_write=lambda current: self._begin_write(current, context),
-                    commit_write=lambda current: self._commit_write(current, context),
-                    rollback_write=lambda current: self._rollback_write(
-                        current, context
-                    ),
-                ),
+                self._write_scope(conn, context),
             ):
                 record = find_identity_record(
                     conn,
@@ -6218,21 +6171,7 @@ class SQLiteEngine(AsyncStorageEngine):
         with self._lock:
             conn = self._session_runtime.connection_for_write(context)
             with self._bind_connection(conn):
-                with sqlite_write_scope(
-                    conn,
-                    begin_write=lambda current: self._begin_write(
-                        current,
-                        context,
-                    ),
-                    commit_write=lambda current: self._commit_write(
-                        current,
-                        context,
-                    ),
-                    rollback_write=lambda current: self._rollback_write(
-                        current,
-                        context,
-                    ),
-                ):
+                with self._write_scope(conn, context):
                     effective_dialect = (
                         operation_context.dialect
                         if operation_context is not None
@@ -6486,18 +6425,7 @@ class SQLiteEngine(AsyncStorageEngine):
                     bucket_size=bucket_size,
                     deadline=deadline,
                     enforce_deadline_fn=enforce_deadline,
-                    begin_write=lambda current: self._begin_write(
-                        current,
-                        context,
-                    ),
-                    commit_write=lambda current: self._commit_write(
-                        current,
-                        context,
-                    ),
-                    rollback_write=lambda current: self._rollback_write(
-                        current,
-                        context,
-                    ),
+                    write_scope=self._write_scope(conn, context),
                     purge_expired_documents=lambda current, current_db_name, current_coll_name: (
                         self._purge_expired_documents_sync(
                             current,
@@ -6584,18 +6512,7 @@ class SQLiteEngine(AsyncStorageEngine):
                     db_name=db_name,
                     coll_name=coll_name,
                     index_or_name=index_or_name,
-                    begin_write=lambda current: self._begin_write(
-                        current,
-                        context,
-                    ),
-                    commit_write=lambda current: self._commit_write(
-                        current,
-                        context,
-                    ),
-                    rollback_write=lambda current: self._rollback_write(
-                        current,
-                        context,
-                    ),
+                    write_scope=self._write_scope(conn, context),
                     load_indexes=self._load_indexes,
                     lookup_collection_id=lambda current, current_db_name, current_coll_name: (
                         self._lookup_collection_id(
@@ -6640,18 +6557,7 @@ class SQLiteEngine(AsyncStorageEngine):
                     conn,
                     db_name=db_name,
                     coll_name=coll_name,
-                    begin_write=lambda current: self._begin_write(
-                        current,
-                        context,
-                    ),
-                    commit_write=lambda current: self._commit_write(
-                        current,
-                        context,
-                    ),
-                    rollback_write=lambda current: self._rollback_write(
-                        current,
-                        context,
-                    ),
+                    write_scope=self._write_scope(conn, context),
                     load_indexes=self._load_indexes,
                     lookup_collection_id=lambda current, current_db_name, current_coll_name: (
                         self._lookup_collection_id(
@@ -7028,14 +6934,7 @@ class SQLiteEngine(AsyncStorageEngine):
             conn = self._session_runtime.connection_for_write(context)
             with (
                 self._bind_connection(conn),
-                sqlite_write_scope(
-                    conn,
-                    begin_write=lambda current: self._begin_write(current, context),
-                    commit_write=lambda current: self._commit_write(current, context),
-                    rollback_write=lambda current: self._rollback_write(
-                        current, context
-                    ),
-                ),
+                self._write_scope(conn, context),
             ):
                 self._drop_collection_contents(
                     conn, db_name, coll_name,
@@ -7468,21 +7367,7 @@ class SQLiteEngine(AsyncStorageEngine):
         with self._lock:
             conn = self._session_runtime.connection_for_write(context)
             with self._bind_connection(conn):
-                with sqlite_write_scope(
-                    conn,
-                    begin_write=lambda current: self._begin_write(
-                        current,
-                        context,
-                    ),
-                    commit_write=lambda current: self._commit_write(
-                        current,
-                        context,
-                    ),
-                    rollback_write=lambda current: self._rollback_write(
-                        current,
-                        context,
-                    ),
-                ):
+                with self._write_scope(conn, context):
                     semantics = compile_update_semantics(
                         operation,
                         dialect=dialect,
