@@ -21,7 +21,7 @@ from mongoeco.engines.sqlite import SQLiteEngine
 from mongoeco.errors import DuplicateKeyError
 from mongoeco.types import SearchIndexModel
 
-from tests.support import ENGINE_FACTORIES
+from tests.support import ENGINE_FACTORIES, assert_identity_schema_migration
 
 
 FIXTURE = (
@@ -113,7 +113,7 @@ def test_existing_sqlite_file_converts_only_target_rows_and_reopens(
                 assert error.value.code == DUPLICATE_KEY_CODE
                 assert collection.count_documents({"value": 0}, hint="value_1") == 1
     after_schema, after_rows = schema_and_rows(database)
-    assert after_schema == before_schema
+    assert_identity_schema_migration(before_schema, after_schema)
     assert [row[:2] for row in after_rows] == [row[:2] for row in before_rows]
     assert all(
         left[2] != right[2] for left, right in zip(before_rows, after_rows, strict=True)

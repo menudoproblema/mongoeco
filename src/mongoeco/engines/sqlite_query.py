@@ -37,6 +37,7 @@ from mongoeco.core.query_plan import (
     OrCondition,
     QueryNode,
     RegexCondition,
+    SelectedDocumentId,
     SizeCondition,
     TypeCondition,
     WhereCondition,
@@ -58,6 +59,7 @@ HANDLED_SQL_QUERY_NODE_TYPES: tuple[type[QueryNode], ...] = (
     MatchAll,
     DeferredQueryNode,
     EqualsCondition,
+    SelectedDocumentId,
     NotEqualsCondition,
     GreaterThanCondition,
     GreaterThanOrEqualCondition,
@@ -1047,17 +1049,24 @@ def _json_mutation_loses_nonfinite(value: object) -> bool:
     return encoded is not value and _json_mutation_loses_nonfinite(encoded)
 
 
-def translate_query_plan(plan: QueryNode) -> SqlFragment:
+def _require_sql_query_node(plan: QueryNode) -> None:
     if not is_concrete_query_node(plan):
-        raise TypeError(f'Unsupported query plan node: {type(plan)!r}')
+        message = f'Unsupported query plan node: {type(plan)!r}'
+        raise TypeError(message)
     _require_sql_identity_comparison(
         field := getattr(plan, 'field', None),
         *(getattr(plan, name, None) for name in ('value', 'values', 'lower', 'upper')),
     )
     if isinstance(field, str) and _path_uses_dbref_special_segment(field):
-        raise NotImplementedError(
-            'DBRef special subfields require Python query fallback'
-        )
+        message = 'DBRef special subfields require Python query fallback'
+        raise NotImplementedError(message)
+    if isinstance(plan, SelectedDocumentId):
+        message = 'Selected document identity requires a BSON residual'
+        raise NotImplementedError(message)
+
+
+def translate_query_plan(plan: QueryNode) -> SqlFragment:
+    _require_sql_query_node(plan)
     match plan:
         case MatchAll():
             return '1 = 1', []

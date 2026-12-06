@@ -36,7 +36,9 @@ def test_selective_index_never_enumerates_the_collection(operation, matches):
                 def values(self):
                     pytest.fail("indexed access enumerated collection values")
 
-            engine._storage["test"]["records"] = NoScan(storage)
+            guarded = NoScan(storage.collation)
+            guarded.update(storage)
+            engine._storage["test"]["records"] = guarded
             if operation == "find":
                 assert await collection.find({"key": "yes"}).to_list() == [
                     document for document in documents if document["key"] == "yes"

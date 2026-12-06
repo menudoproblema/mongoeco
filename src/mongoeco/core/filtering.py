@@ -60,6 +60,7 @@ HANDLED_QUERY_NODE_TYPES: tuple[type[QueryNode], ...] = (
     MatchAll,
     DeferredQueryNode,
     EqualsCondition,
+    SelectedDocumentId,
     NotEqualsCondition,
     GreaterThanCondition,
     GreaterThanOrEqualCondition,

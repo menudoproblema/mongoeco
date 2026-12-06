@@ -20,6 +20,20 @@ ENGINE_SESSION_KEYS = {
 }
 
 
+def assert_identity_schema_migration(before, after):
+    """The legacy schema is retained and gains only the identity lookup objects."""
+    before, after = set(before), set(after)
+    assert before <= after
+    assert {(kind, name) for kind, name, _ in after - before} == {
+        ("table", "document_identities"),
+        ("trigger", "document_identity_insert"),
+        ("trigger", "document_identity_update"),
+        ("trigger", "document_identity_delete"),
+        ("index", "document_identity_simple"),
+        ("index", "document_identity_collated"),
+    }
+
+
 @asynccontextmanager
 async def open_engine(engine_name: str):
     engine = ENGINE_FACTORIES[engine_name]()

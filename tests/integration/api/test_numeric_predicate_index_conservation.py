@@ -17,6 +17,7 @@ from mongoeco import MongoClient
 from mongoeco.engines.sqlite import SQLiteEngine
 
 from tests.differential.semantic_numeric_predicate_cases import SEED, query_observations
+from tests.support import assert_identity_schema_migration
 
 
 FIXTURES = Path(__file__).parents[2] / "fixtures"
@@ -68,7 +69,7 @@ def test_legacy_index_readers_match_native_without_changing_storage(
             FIXTURES / f"semantic_numeric_predicates_{dialect.replace('.', '_')}.json"
         ).read_text()
     )["cases"]["semantic_numeric_predicate_index"]
-    for _ in range(2):
+    for opening in range(2):
         with localcontext() as context:
             context.prec = precision
             with MongoClient(
@@ -78,7 +79,11 @@ def test_legacy_index_readers_match_native_without_changing_storage(
                     query_observations(client.semantic_numeric.records, indexed=True)
                     == expected
                 )
-        assert _snapshot(target) == before
+        after = _snapshot(target)
+        if opening == 0:
+            assert_identity_schema_migration(before["schema"], after["schema"])
+            before["schema"] = after["schema"]
+        assert after == before
 
 
 @pytest.mark.parametrize("dialect", ["7.0", "8.0"])

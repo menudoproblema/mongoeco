@@ -18,7 +18,7 @@ from mongoeco.engines.sqlite import SQLiteEngine
 from mongoeco.errors import BulkWriteError, DuplicateKeyError, OperationFailure
 from mongoeco.types import Decimal128 as InternalDecimal128
 
-from tests.support import ENGINE_FACTORIES
+from tests.support import ENGINE_FACTORIES, assert_identity_schema_migration
 
 
 DUPLICATE_KEY_CODE = 11000
@@ -91,15 +91,7 @@ def test_legacy_sqlite_numeric_ids_keep_physical_keys_and_indexes(tmp_path, surf
     old_schema, old_keys = before
     schema, keys = migrated
     assert keys == old_keys
-    assert set(old_schema) <= set(schema)
-    assert {name for _, name, _ in set(schema) - set(old_schema)} == {
-        "document_identities",
-        "document_identity_insert",
-        "document_identity_update",
-        "document_identity_delete",
-        "document_identity_simple",
-        "document_identity_collated",
-    }
+    assert_identity_schema_migration(old_schema, schema)
     with MongoClient(SQLiteEngine(str(database))) as reopened:
         for n, equivalent in enumerate(queries):
             assert (
