@@ -716,3 +716,46 @@ En macOS arm64, sin fsync, la mediana de un único escritor respecto a
 `6b88fcb4` pasó de 94,03 a 151,19 ms sin observador y de 95,15 a 147,44 ms
 con uno. El tiempo adicional incluye adquirir el bloqueo y comprobar la
 revisión de los ficheros. El ensayo multiproceso se ejecutó en macOS.
+
+### Conflictos WAL, transacciones numeradas y contadores de inserción
+
+Antes de `cc6f3bba`, un cliente SQLite leía una fila, otro la modificaba
+y el primero recibía un error SQLite 517 al intentar escribir. Podía
+confirmar después. La colisión con ese snapshot ahora devuelve 112 y
+`TransientTransactionError`. La siguiente escritura y el commit devuelven 251.
+Se probó con update, replacement y delete, índice único, estado final y journal
+compartido por los dos clientes. La API async y PyMongo 4.20.2 por wire repiten
+el callback y leen el valor confirmado en el segundo intento. El límite
+físico de escritor único todavía puede causar conflictos entre filas
+independientes.
+
+Se contrastaron comandos normales con PyMongo 4.20.2 en replica sets de un
+miembro de MongoDB 7.0.26, 8.0.16 y 9.0.2. Una sesión del pool del SDK
+puede reutilizar el mismo `lsid` al abrir otro contexto. Las sondas asignaron
+números crecientes entre escenarios. En los tres servidores coincidieron el
+código, el nombre y la presencia de la etiqueta transitoria.
+
+| Operación sobre una sesión | Resultado verificado |
+|---|---|
+| Continuar o confirmar un número inferior al vigente | 225. Se conserva la transacción vigente. |
+| Continuar o confirmar un número superior sin iniciarlo | 251 con etiqueta transitoria. La transacción anterior aún puede confirmar. |
+| Volver a iniciar el mismo número | 117. Al iniciar un número mayor se descartan las escrituras anteriores sin confirmar. |
+| Repetir commit después de confirmar | Éxito. Un intento de continuar o abortar el mismo número devuelve 256. |
+| Continuar, confirmar o abortar después de abortar | 251 con etiqueta transitoria. |
+| Leer con el mismo lsid sin metadatos de transacción | Se observa el estado confirmado. |
+| Iniciar con `txnNumber` BSON int32 o string | 14. El tipo correcto es int64, incluido el número cero. |
+
+La prueba de solapamiento retiene en el motor una petición de escritura y
+encola otra con el mismo lsid. Un tercer comando con otro lsid puede terminar
+mientras espera el segundo. El caso verifica el contenido tras reemplazar la
+transacción y confirmar el número más reciente. Estas pruebas conciernen
+a la identidad y al resultado de la transacción. No acreditan la deduplicación
+de todas las escrituras reintentables por número de sentencia.
+
+En los mismos tres servidores, `serverStatus.opcounters.insert` aumentó en
+3 para tres inserciones correctas, en 2 para un lote ordenado detenido por
+un duplicado en segunda posición, en 3 para el mismo patrón sin ordenar y en
+1 para un único duplicado. Las rutas de colección, comando y SDK repiten
+estos cuatro casos en Memory y SQLite. El perfilado conserva un registro por
+comando físico. En el árbol de `62b24d44` la suite de unidad e integración
+wire pasó con 2.778 pruebas y 134 subpruebas.
