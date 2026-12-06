@@ -1,15 +1,13 @@
 from __future__ import annotations
 
+import sqlite3
+
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
 
+from mongoeco.core.server_errors import transaction_write_conflict
 from mongoeco.errors import InvalidOperation
 from mongoeco.session import ClientSession, EngineTransactionContext
-
-
-if TYPE_CHECKING:
-    import sqlite3
 
 
 @dataclass(slots=True)
@@ -22,6 +20,7 @@ class _WriteState:
 class SQLiteSessionRuntime:
     def __init__(self, engine):
         self._engine = engine
+        self.owner: ClientSession | None = None
         self._write_savepoint_counter = 0
         self._write_states: dict[sqlite3.Connection, _WriteState] = {}
 
@@ -43,6 +42,7 @@ class SQLiteSessionRuntime:
     def clear_write_states(self) -> None:
         """Release write-frame references when the engine detaches its storage."""
         self._write_states.clear()
+        self.owner = None
 
     def _clear_rollback_sensitive_caches(self) -> None:
         self._engine._invalidate_index_cache()
@@ -95,7 +95,7 @@ class SQLiteSessionRuntime:
             if self._engine._connection is None:
                 msg = "SQLiteEngine must be connected before starting a transaction"
                 raise InvalidOperation(msg)
-            if self._engine._transaction_owner_session_id is not None:
+            if self.owner is not None:
                 msg = (
                     "SQLiteEngine already has an active transaction "
                     "bound to another session"
@@ -104,7 +104,7 @@ class SQLiteSessionRuntime:
             conn = self._engine._connection
             self._ensure_write_state_usable(conn)
             conn.execute("BEGIN")
-            self._engine._transaction_owner_session_id = session.session_id
+            self.owner = session
             self._engine._mvcc_version += 1
             self.sync_session_state(session, transaction_active=True)
 
@@ -114,7 +114,7 @@ class SQLiteSessionRuntime:
                 msg = "SQLiteEngine is not connected"
                 raise InvalidOperation(msg)
             context = session.get_engine_context(self._engine._engine_key())
-            if self._engine._transaction_owner_session_id != session.session_id:
+            if self.owner is not session:
                 # The physical commit may have succeeded before its reply was lost.
                 if (
                     context is not None
@@ -136,7 +136,7 @@ class SQLiteSessionRuntime:
                     session.transaction_number
                 )
             self._write_states.pop(conn, None)
-            self._engine._transaction_owner_session_id = None
+            self.owner = None
             self._engine._mvcc_version += 1
             self.sync_session_state(session, transaction_active=False)
 
@@ -144,12 +144,12 @@ class SQLiteSessionRuntime:
         with self._engine._lock:
             if self._engine._connection is None:
                 return
-            if self._engine._transaction_owner_session_id != session.session_id:
+            if self.owner is not session:
                 return
             self._engine._connection.rollback()
             self._clear_rollback_sensitive_caches()
             self._write_states.pop(self._engine._connection, None)
-            self._engine._transaction_owner_session_id = None
+            self.owner = None
             self.sync_session_state(session, transaction_active=False)
 
     @contextmanager
@@ -158,6 +158,19 @@ class SQLiteSessionRuntime:
         self._engine._thread_local.connection = conn
         try:
             yield
+        except sqlite3.OperationalError as exc:
+            # Nested writes must unwind their savepoints before aborting the
+            # owning transaction. Other connections have independent snapshots.
+            code = getattr(exc, "sqlite_errorcode", None)
+            if (
+                previous is conn
+                or self.owner is None
+                or conn is not self._engine._connection
+                or code != sqlite3.SQLITE_BUSY_SNAPSHOT
+            ):
+                raise
+            self.owner._abort_server_transaction()
+            raise transaction_write_conflict() from exc
         finally:
             self._engine._thread_local.connection = previous
 
@@ -165,7 +178,7 @@ class SQLiteSessionRuntime:
         return (
             context is not None
             and context.in_transaction
-            and self._engine._transaction_owner_session_id == context.session_id
+            and self.owner is context
         )
 
     def ensure_session_can_use_engine(self, context: ClientSession | None) -> None:
@@ -201,7 +214,7 @@ class SQLiteSessionRuntime:
             raise RuntimeError(msg)
         self._ensure_transaction_session_can_use_engine(context)
         if (
-            self._engine._transaction_owner_session_id is not None
+            self.owner is not None
             and not self.session_owns_transaction(context)
         ):
             msg = "SQLiteEngine has an active transaction bound to another session"

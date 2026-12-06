@@ -98,7 +98,7 @@ from mongoeco.core.search_models import (
     SearchExecutionTrace,
     SearchExplainVerbosity,
 )
-from mongoeco.core.server_errors import ErrorScope, server_error
+from mongoeco.core.server_errors import server_error, transaction_write_conflict
 from mongoeco.core.sorting import natural_scan_direction, sort_documents
 from mongoeco.engines._active_operations import LocalActiveOperationRegistry
 from mongoeco.engines._change_dispatch import ConsumerDispatchCoordinator
@@ -1182,15 +1182,6 @@ class MemoryEngine(AsyncStorageEngine):
             snapshot_version=snapshot.snapshot_version,
         )
 
-    @staticmethod
-    def _write_conflict():
-        return server_error(
-            "Write conflict during transaction",
-            code=_WRITE_CONFLICT,
-            scope=ErrorScope.COMMAND,
-            context={"errorLabels": ["TransientTransactionError"]},
-        )
-
     def _commit_session_transaction(self, session: ClientSession) -> None:
         with self._meta_lock:
             self._ensure_publication_boundary()
@@ -1205,7 +1196,7 @@ class MemoryEngine(AsyncStorageEngine):
                     )
                     return
                 if snapshot.has_write_conflict():
-                    raise self._write_conflict()
+                    raise transaction_write_conflict()
                 sequence, changes, pruned_through = (
                     self._prepare_committed_changes_locked(
                         snapshot.pending_changes,
@@ -1387,7 +1378,7 @@ class MemoryEngine(AsyncStorageEngine):
                 or records.get(write.source, _MISSING) is not write.before
                 or (write.source != write.target and write.target in records)
             ):
-                raise self._write_conflict()
+                raise transaction_write_conflict()
             index_views = {
                 "index_data_view": index_data,
                 "publication_collection": records,
@@ -1419,7 +1410,7 @@ class MemoryEngine(AsyncStorageEngine):
                     scan_payload_id=True,
                 )
             except DuplicateKeyError as exc:
-                raise self._write_conflict() from exc
+                raise transaction_write_conflict() from exc
             if write.source != write.target:
                 if isinstance(records, MemoryCollection):
                     records.replace_key(write.source, write.target)
@@ -2441,7 +2432,7 @@ class MemoryEngine(AsyncStorageEngine):
             or namespace in state.concurrent_catalog
             or not state.concurrent_records.isdisjoint(keys)
         ):
-            raise self._write_conflict()
+            raise transaction_write_conflict()
         publication.record_writes.append(
             MemoryRecordWrite(
                 namespace, source, target, collection.get(source, _MISSING), after

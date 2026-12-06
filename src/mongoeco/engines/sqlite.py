@@ -551,11 +551,8 @@ class SQLiteEngine(AsyncStorageEngine):
 
     @property
     def _transaction_owner_session_id(self) -> str | None:
-        return self._runtime_state.transaction_owner_session_id
-
-    @_transaction_owner_session_id.setter
-    def _transaction_owner_session_id(self, value: str | None) -> None:
-        self._runtime_state.transaction_owner_session_id = value
+        owner = self._session_runtime.owner
+        return owner.session_id if owner is not None else None
 
     @property
     def _scan_condition(self) -> threading.Condition:
@@ -4097,7 +4094,7 @@ class SQLiteEngine(AsyncStorageEngine):
             self._connection = None
             self._change_delivery_connection = None
             self._connection_count = 0
-            self._transaction_owner_session_id = None
+            self._session_runtime.clear_write_states()
             self._registered_change_consumers.clear()
             self._change_outbox_checkpoints.clear()
             self._invalidate_index_cache()
@@ -5039,7 +5036,6 @@ class SQLiteEngine(AsyncStorageEngine):
         self._change_outbox_checkpoints.clear()
         self._connection = None
         self._change_delivery_connection = None
-        self._transaction_owner_session_id = None
         self._session_runtime.clear_write_states()
         self._invalidate_index_cache()
         self._invalidate_collection_id_cache()

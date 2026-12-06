@@ -86,6 +86,15 @@ def server_error(message, *, code, scope=ErrorScope.ITEM, context=None, reason=N
     return error
 
 
+def transaction_write_conflict() -> OperationFailure:
+    return server_error(
+        "Write conflict during transaction",
+        code=112,
+        scope=ErrorScope.COMMAND,
+        context={"errorLabels": ["TransientTransactionError"]},
+    )
+
+
 def error_scope(error):
     diagnostic = getattr(error, "_server_diagnostic", None)
     return (

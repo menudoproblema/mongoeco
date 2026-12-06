@@ -23,7 +23,6 @@ from mongoeco.types import EngineIndexRecord  # noqa: TC001 - introspectable
 class SQLiteRuntimeState:
     connection: sqlite3.Connection | None = None
     connection_count: int = 0
-    transaction_owner_session_id: str | None = None
     scan_condition: threading.Condition = field(default_factory=threading.Condition)
     active_scan_count: int = 0
     scan_stop_events: set[threading.Event] = field(default_factory=set)
