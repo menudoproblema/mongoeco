@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
-from mongoeco.core.server_errors import server_error
+from mongoeco.core.server_errors import ErrorScope, server_error
 from mongoeco.errors import OperationFailure
 from mongoeco.types import ChangeEventSnapshot, Document
 
@@ -848,7 +848,7 @@ class ChangeStreamHub:
             return
         except OSError as exc:
             message = "change stream journal could not be loaded"
-            raise OperationFailure(message) from exc
+            raise server_error(message, code=39, scope=ErrorScope.COMMAND) from exc
 
     def _read_log_entries(self, handle) -> None:
         retained_floor = self._history.base_offset
@@ -861,7 +861,9 @@ class ChangeStreamHub:
                 entry = json.loads(line)
             except (ValueError, UnicodeDecodeError) as exc:
                 if line.endswith(b"\n"):
-                    raise OperationFailure(message) from exc
+                    raise server_error(
+                        message, code=301, scope=ErrorScope.COMMAND
+                    ) from exc
                 self._history.log_repair_offset = handle.tell() - len(line)
                 break
             if not line.endswith(b"\n"):
@@ -873,11 +875,11 @@ class ChangeStreamHub:
                 if type(floor) is not int or floor < 0:
                     raise ValueError(message)
             except Exception as exc:
-                raise OperationFailure(message) from exc
+                raise server_error(message, code=301, scope=ErrorScope.COMMAND) from exc
             if event.token < self._history.next_token:
                 continue
             if floor > self._end_offset_locked():
-                raise OperationFailure(message)
+                raise server_error(message, code=301, scope=ErrorScope.COMMAND)
             retained_floor = max(retained_floor, floor)
             self._record_gap_range_locked(self._history.next_token, event.token - 1)
             self._history.events.append(event)

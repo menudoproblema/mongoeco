@@ -17,8 +17,8 @@ from mongoeco.core.collation import (
 )
 from mongoeco.core.identity import is_valid_root_document_id
 from mongoeco.core.json_compat import json_loads
+from mongoeco.core.server_errors import ErrorScope, server_error
 from mongoeco.engines._sqlite_connection import SQLiteConnection
-from mongoeco.errors import OperationFailure
 
 
 if TYPE_CHECKING:
@@ -125,7 +125,7 @@ def ensure_identity_schema(
     if version is not None:
         if version[0] != 1:
             message = f"unsupported document identity schema version {version[0]}"
-            raise OperationFailure(message)
+            raise server_error(message, code=12, scope=ErrorScope.COMMAND)
         return
     # The caller owns the startup transaction. All DDL, population and the
     # version record must roll back together. Raw and older writers can use

@@ -109,7 +109,7 @@ from mongoeco.core.search_models import (
     SearchExecutionTrace,
     SearchExplainVerbosity,
 )
-from mongoeco.core.server_errors import server_error
+from mongoeco.core.server_errors import ErrorScope, server_error
 from mongoeco.core.sorting import natural_scan_direction
 from mongoeco.engines._active_operations import LocalActiveOperationRegistry
 from mongoeco.engines._change_dispatch import ConsumerDispatchCoordinator
@@ -3544,14 +3544,14 @@ class SQLiteEngine(AsyncStorageEngine):
                 if not isinstance(parsed_fields, list) or not all(
                     isinstance(field, str) for field in parsed_fields
                 ):
-                    raise OperationFailure(message)
+                    raise server_error(message, code=301, scope=ErrorScope.COMMAND)
                 parsed_keys = (
                     [(field, 1) for field in parsed_fields]
                     if keys is None else normalize_index_keys(json_loads(keys))
                 )
                 collation = json_loads(collation_json) if collation_json else None
                 if collation_json is not None and not isinstance(collation, dict):
-                    raise OperationFailure(message)
+                    raise server_error(message, code=301, scope=ErrorScope.COMMAND)
                 partial_filter_expression = (
                     normalize_partial_filter_expression(
                         DocumentCodec.decode(json_loads(partial_filter_json))
@@ -3562,19 +3562,19 @@ class SQLiteEngine(AsyncStorageEngine):
                     json_loads(text_weights_json) if text_weights_json else None
                 )
             except (TypeError, ValueError) as exc:
-                raise OperationFailure(message) from exc
+                raise server_error(message, code=301, scope=ErrorScope.COMMAND) from exc
             if text_weights_json is not None and (
                 not isinstance(text_weights, dict) or not all(
                     isinstance(field, str) and field and type(weight) is int
                     and weight > 0 for field, weight in text_weights.items()
                 )
             ):
-                raise OperationFailure(message)
+                raise server_error(message, code=301, scope=ErrorScope.COMMAND)
             if any(
                 lang is not None and not (isinstance(lang, str) and lang)
                 for lang in (default_language, language_override)
             ):
-                raise OperationFailure(message)
+                raise server_error(message, code=301, scope=ErrorScope.COMMAND)
             if is_ordered_index_spec(parsed_keys):
                 physical_name = physical_name or self._physical_index_name(
                     db_name, coll_name, name
@@ -4037,7 +4037,7 @@ class SQLiteEngine(AsyncStorageEngine):
         if row is not None:
             if row[0] != 1:
                 message = f"unsupported secondary index schema version {row[0]}"
-                raise OperationFailure(message)
+                raise server_error(message, code=12, scope=ErrorScope.COMMAND)
             return
         backfill_secondary_indexes(self, conn)
         conn.execute(

@@ -135,8 +135,9 @@ def test_complete_entry_with_invalid_checksum_and_no_newline_is_rejected(tmp_pat
     record = json.loads(log.read_bytes())
     record["checksum"] = "invalid"
     log.write_text(json.dumps(record))
-    with pytest.raises(OperationFailure, match="could not be loaded"):
+    with pytest.raises(OperationFailure, match="could not be loaded") as caught:
         ChangeStreamHub(journal_path=journal)
+    assert caught.value.details["codeName"] == "DataCorruptionDetected"
 
 
 def _insert_from_second_client(db_file, journal, ready, proceed):

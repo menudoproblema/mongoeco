@@ -9,7 +9,7 @@ from decimal import Decimal
 from threading import RLock
 from typing import TYPE_CHECKING, Any, Self
 
-from mongoeco.errors import OperationFailure
+from mongoeco.core.server_errors import ErrorScope, server_error
 
 
 if TYPE_CHECKING:
@@ -37,7 +37,7 @@ def unpack_index_row(row, namespace):
         return row
     if len(row) not in _CATALOG_WIDTHS:
         message = f"Invalid SQLite index metadata for {namespace}"
-        raise OperationFailure(message)
+        raise server_error(message, code=301, scope=ErrorScope.COMMAND)
     values = iter(row)
     return tuple(
         next(values) if width <= len(row) else None for _, width in _INDEX_COLUMNS
