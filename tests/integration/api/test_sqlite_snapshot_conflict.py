@@ -1,5 +1,8 @@
 """Write attempts against an obsolete WAL snapshot abort the transaction."""
 
+import asyncio
+import threading
+
 import pytest
 
 from mongoeco import AsyncMongoClient, MongoClient
@@ -168,3 +171,94 @@ async def test_last_disconnect_releases_every_file_transaction(tmp_path):
         assert "staged" not in reopened.txn.list_collection_names()
         reopened.txn.staged.insert_one({"_id": 0})
         assert reopened.txn.staged.find_one(0) == {"_id": 0}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("commit", [True, False])
+async def test_file_writer_wait_allows_the_owner_to_finish(
+    tmp_path, monkeypatch, commit
+):
+    engine = SQLiteEngine(str(tmp_path / "concurrent.db"))
+    async with AsyncMongoClient(engine) as client:
+        coll = client.txn.docs
+        await coll.insert_many([{"_id": i, "v": 0} for i in [0, 1]])
+        session = client.start_session()
+        session.start_transaction()
+        await coll.update_one({"_id": 0}, {"$inc": {"v": 1}}, session=session)
+        started = threading.Event()
+        write = engine._update_with_operation_sync
+
+        def concurrent_write(*args, **kwargs):
+            with engine._lock:
+                started.set()
+                return write(*args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(engine, "_update_with_operation_sync", concurrent_write)
+            other = asyncio.create_task(coll.update_one({"_id": 1}, {"$inc": {"v": 1}}))
+            try:
+                assert await asyncio.to_thread(started.wait, 5)
+                await asyncio.to_thread(
+                    session.commit_transaction if commit else session.abort_transaction
+                )
+                assert (await other).modified_count == 1
+            finally:
+                session.close()
+                await asyncio.gather(other, return_exceptions=True)
+        assert await coll.find().sort("_id", 1).to_list() == [
+            {"_id": 0, "v": int(commit)}, {"_id": 1, "v": 1}
+        ]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_writer_wait_releases_the_only_worker(tmp_path, monkeypatch):
+    engine = SQLiteEngine(str(tmp_path / "cancel.db"), executor_workers=1)
+    async with AsyncMongoClient(engine) as client:
+        coll = client.txn.docs
+        await coll.insert_one({"_id": 0, "v": 0})
+        session = client.start_session()
+        session.start_transaction()
+        await coll.update_one({"_id": 0}, {"$inc": {"v": 1}}, session=session)
+        started = threading.Event()
+        write = engine._update_with_operation_sync
+
+        def observe(*args, **kwargs):
+            with engine._lock:
+                started.set()
+                return write(*args, **kwargs)
+
+        try:
+            with monkeypatch.context() as patch:
+                patch.setattr(engine, "_update_with_operation_sync", observe)
+                pending = asyncio.create_task(
+                    coll.update_one({"_id": 0}, {"$set": {"v": 99}})
+                )
+                assert await asyncio.to_thread(started.wait, 5)
+                await asyncio.wait_for(
+                    coll.insert_one({"_id": 1}, session=session), timeout=2
+                )
+                pending.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await pending
+            session.commit_transaction()
+            assert await coll.find().sort("_id", 1).to_list() == [
+                {"_id": 0, "v": 1}, {"_id": 1}
+            ]
+        finally:
+            session.close()
+
+
+def test_writer_wait_honors_the_connection_timeout_without_aborting_owner(tmp_path):
+    engine = SQLiteEngine(str(tmp_path / "timeout.db"))
+    with MongoClient(engine) as client, client.start_session() as session:
+        coll = client.txn.docs
+        coll.insert_one({"_id": 0})
+        session.start_transaction()
+        coll.insert_one({"_id": 1}, session=session)
+        engine._connection.execute("PRAGMA busy_timeout = 0")
+        with pytest.raises(OperationFailure) as waiting:
+            coll.insert_one({"_id": 2})
+        assert waiting.value.code == _WRITE_CONFLICT
+        assert not waiting.value.has_error_label("TransientTransactionError")
+        session.commit_transaction()
+        assert list(coll.find().sort("_id", 1)) == [{"_id": 0}, {"_id": 1}]

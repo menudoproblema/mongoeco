@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 
+from concurrent.futures import Future
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 
@@ -9,6 +10,15 @@ from mongoeco.core.server_errors import transaction_write_conflict
 from mongoeco.engines._sqlite_runtime import SQLiteCacheState
 from mongoeco.errors import InvalidOperation
 from mongoeco.session import ClientSession, EngineTransactionContext
+
+
+class SQLiteWriterPendingError(Exception):
+    """The job has not started mutating and can wait off the worker pool."""
+
+    def __init__(self, finished: Future[None], timeout_ms: int):
+        super().__init__("An active file transaction owns the SQLite writer")
+        self.finished = finished
+        self.timeout_ms = timeout_ms
 
 
 @dataclass(slots=True)
@@ -23,6 +33,7 @@ class _Transaction:
     session: ClientSession
     connection: sqlite3.Connection
     dedicated: bool
+    finished: Future[None] = field(default_factory=Future)
 
 
 class SQLiteSessionRuntime:
@@ -53,6 +64,7 @@ class SQLiteSessionRuntime:
         with ExitStack() as cleanup:
             for txn in self._transactions.values():
                 if txn.dedicated:
+                    cleanup.callback(txn.finished.set_result, None)
                     cleanup.callback(txn.connection.close)
             self._transactions.clear()
 
@@ -197,7 +209,10 @@ class SQLiteSessionRuntime:
         self._write_states.pop(txn.connection, None)
         del self._transactions[txn.session.session_id]
         if txn.dedicated:
-            txn.connection.close()
+            try:
+                txn.connection.close()
+            finally:
+                txn.finished.set_result(None)
 
     @contextmanager
     def bind_connection(self, conn: sqlite3.Connection):
@@ -273,6 +288,20 @@ class SQLiteSessionRuntime:
         else:
             conn = self._engine._connection
         self._ensure_write_state_usable(conn)
+        return conn
+
+    def connection_for_write(self, context: ClientSession | None) -> sqlite3.Connection:
+        # Called under the engine lock, before loading candidates or metadata.
+        # A normal writer must allow the owning session to acquire that same
+        # lock for commit or abort while SQLite's writer slot is occupied.
+        conn = self._engine._require_connection(context)
+        if conn is not self._engine._connection or not self._transactions:
+            return conn
+
+        for txn in self._transactions.values():
+            if txn.dedicated and txn.connection.total_changes:
+                timeout_ms = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+                raise SQLiteWriterPendingError(txn.finished, timeout_ms)
         return conn
 
     def begin_write(

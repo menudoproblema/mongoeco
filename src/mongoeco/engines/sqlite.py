@@ -244,7 +244,10 @@ from mongoeco.engines._sqlite_search_runtime import (
     search_index_is_ready_sync as _sqlite_search_index_is_ready_sync,
     update_search_index_sync as _sqlite_update_search_index_sync,
 )
-from mongoeco.engines._sqlite_session_runtime import SQLiteSessionRuntime
+from mongoeco.engines._sqlite_session_runtime import (
+    SQLiteSessionRuntime,
+    SQLiteWriterPendingError,
+)
 from mongoeco.engines._sqlite_vector_backend import (
     SQLiteVectorBackendState,
     vector_backend_stats_document,
@@ -868,23 +871,35 @@ class SQLiteEngine(AsyncStorageEngine):
         context = contextvars.copy_context()
         executor = self._ensure_executor()
         admission = executor_admission(executor, self._executor_workers)
-        await admission.acquire()
-        release_on_exit = True
-        try:
-            physical = executor.submit(
-                context.run,
-                partial(func, *args, **kwargs),
-            )
-            submitted = asyncio.wrap_future(physical, loop=loop)
+        deadline = None
+        while True:
+            await admission.acquire()
+            release_on_exit = True
             try:
-                return await asyncio.shield(submitted)
-            except asyncio.CancelledError:
-                physical.add_done_callback(lambda _future: admission.release())
-                release_on_exit = False
-                raise
-        finally:
-            if release_on_exit:
-                admission.release()
+                physical = executor.submit(context.run, partial(func, *args, **kwargs))
+                submitted = asyncio.wrap_future(physical, loop=loop)
+                try:
+                    return await asyncio.shield(submitted)
+                except asyncio.CancelledError:
+                    submitted.add_done_callback(_observe_scan_completion)
+                    physical.add_done_callback(lambda _future: admission.release())
+                    release_on_exit = False
+                    raise
+            except SQLiteWriterPendingError as busy:
+                finished = busy.finished
+                if deadline is None:
+                    deadline = loop.time() + busy.timeout_ms / 1000
+            finally:
+                if release_on_exit:
+                    admission.release()
+            # A waiting operation must not occupy the engine lock or a worker.
+            # Cancellation here cannot submit the deferred write.
+            try:
+                async with asyncio.timeout_at(deadline):
+                    await asyncio.shield(asyncio.wrap_future(finished))
+            except TimeoutError:
+                message = "Timed out waiting for an active SQLite writer"
+                raise server_error(message, code=112) from None
 
     def _engine_key(self) -> str:
         return f"sqlite:{id(self)}"
@@ -5129,9 +5144,6 @@ class SQLiteEngine(AsyncStorageEngine):
         if "_id" in document:
             assert_valid_root_document_id(document["_id"])
         validate_insert_size(document)
-        storage_key = self._storage_key(document.get("_id"))
-        serialized_document = self._serialize_document(document)
-
         def purge_expired_documents(
             current: sqlite3.Connection,
             current_db_name: str,
@@ -5185,7 +5197,9 @@ class SQLiteEngine(AsyncStorageEngine):
             )
 
         with self._lock:
-            conn = self._require_connection(context)
+            conn = self._session_runtime.connection_for_write(context)
+            storage_key = self._storage_key(document.get("_id"))
+            serialized_document = self._serialize_document(document)
             with self._bind_connection(conn):
                 with sqlite_write_scope(
                     conn,
@@ -5279,7 +5293,7 @@ class SQLiteEngine(AsyncStorageEngine):
         )
 
         with self._lock:
-            conn = self._require_connection(context)
+            conn = self._session_runtime.connection_for_write(context)
             with self._bind_connection(conn):
                 self._purge_expired_documents_sync(
                     conn,
@@ -5571,7 +5585,7 @@ class SQLiteEngine(AsyncStorageEngine):
             else MONGODB_DIALECT_70
         )
         with self._lock:
-            conn = self._require_connection(context)
+            conn = self._session_runtime.connection_for_write(context)
             with self._bind_connection(conn):
                 with sqlite_write_scope(
                     conn,
@@ -5847,7 +5861,7 @@ class SQLiteEngine(AsyncStorageEngine):
         if self._is_profile_namespace(coll_name):
             return False
         with self._lock:
-            conn = self._require_connection(context)
+            conn = self._session_runtime.connection_for_write(context)
             with (
                 self._bind_connection(conn),
                 sqlite_write_scope(
@@ -6192,7 +6206,7 @@ class SQLiteEngine(AsyncStorageEngine):
         operation_context: OperationContext | None = None,
     ) -> DeleteOutcome:
         with self._lock:
-            conn = self._require_connection(context)
+            conn = self._session_runtime.connection_for_write(context)
             with self._bind_connection(conn):
                 with sqlite_write_scope(
                     conn,
@@ -6435,7 +6449,7 @@ class SQLiteEngine(AsyncStorageEngine):
     ) -> str:
         deadline = operation_deadline(max_time_ms)
         with self._lock:
-            conn = self._require_connection(context)
+            conn = self._session_runtime.connection_for_write(context)
             def ensure_collection():
                 if not self._collection_exists_sync(conn, db_name, coll_name):
                     self._create_collection_sync(db_name, coll_name, context=context)
@@ -6553,7 +6567,7 @@ class SQLiteEngine(AsyncStorageEngine):
         context: ClientSession | None,
     ) -> None:
         with self._lock:
-            conn = self._require_connection(context)
+            conn = self._session_runtime.connection_for_write(context)
             with self._bind_connection(conn):
                 _sqlite_drop_index(
                     conn,
@@ -6592,7 +6606,7 @@ class SQLiteEngine(AsyncStorageEngine):
         context: ClientSession | None = None,
     ) -> None:
         with self._lock:
-            conn = self._require_connection(context)
+            conn = self._session_runtime.connection_for_write(context)
             with self._bind_connection(conn):
                 self._admin_runtime.drop_database(db_name, context=context)
             self._clear_search_backend_state_for_database(db_name)
@@ -6610,7 +6624,7 @@ class SQLiteEngine(AsyncStorageEngine):
         context: ClientSession | None,
     ) -> None:
         with self._lock:
-            conn = self._require_connection(context)
+            conn = self._session_runtime.connection_for_write(context)
             with self._bind_connection(conn):
                 _sqlite_drop_all_indexes(
                     conn,
@@ -6649,7 +6663,10 @@ class SQLiteEngine(AsyncStorageEngine):
         max_time_ms: int | None,
         context: ClientSession | None,
     ) -> str:
-        with self._lock, self._bind_connection(self._require_connection(context)):
+        with (
+            self._lock,
+            self._bind_connection(self._session_runtime.connection_for_write(context)),
+        ):
             return _sqlite_create_search_index_sync(
                 self,
                 db_name,
@@ -6684,7 +6701,10 @@ class SQLiteEngine(AsyncStorageEngine):
         max_time_ms: int | None,
         context: ClientSession | None,
     ) -> None:
-        with self._lock, self._bind_connection(self._require_connection(context)):
+        with (
+            self._lock,
+            self._bind_connection(self._session_runtime.connection_for_write(context)),
+        ):
             _sqlite_update_search_index_sync(
                 self,
                 db_name,
@@ -6703,7 +6723,10 @@ class SQLiteEngine(AsyncStorageEngine):
         max_time_ms: int | None,
         context: ClientSession | None,
     ) -> None:
-        with self._lock, self._bind_connection(self._require_connection(context)):
+        with (
+            self._lock,
+            self._bind_connection(self._session_runtime.connection_for_write(context)),
+        ):
             _sqlite_drop_search_index_sync(
                 self,
                 db_name,
@@ -6863,7 +6886,10 @@ class SQLiteEngine(AsyncStorageEngine):
         options: dict[str, object] | None = None,
         context: ClientSession | None = None,
     ) -> None:
-        with self._lock, self._bind_connection(self._require_connection(context)):
+        with (
+            self._lock,
+            self._bind_connection(self._session_runtime.connection_for_write(context)),
+        ):
             conn = self._require_connection(context)
             _sqlite_create_collection(
                 conn=conn,
@@ -6890,7 +6916,10 @@ class SQLiteEngine(AsyncStorageEngine):
         self, db_name, coll_name, *, options, context=None, dialect=None
     ):
         def modify():
-            with self._lock, self._bind_connection(self._require_connection(context)):
+            with (
+                self._lock,
+                self._bind_connection(self._session_runtime.connection_for_write(context)),
+            ):
                 conn = self._require_connection(context)
                 self._begin_write(conn, context)
                 try:
@@ -6941,7 +6970,7 @@ class SQLiteEngine(AsyncStorageEngine):
         drop_target: bool = False,
     ) -> None:
         with self._lock:
-            conn = self._require_connection(context)
+            conn = self._session_runtime.connection_for_write(context)
             with self._bind_connection(conn):
                 _sqlite_rename_collection(
                     conn=conn,
@@ -6986,7 +7015,7 @@ class SQLiteEngine(AsyncStorageEngine):
             self._admin_runtime.clear_profile_namespace(db_name)
             return
         with self._lock:
-            conn = self._require_connection(context)
+            conn = self._session_runtime.connection_for_write(context)
             with (
                 self._bind_connection(conn),
                 sqlite_write_scope(
@@ -7427,7 +7456,7 @@ class SQLiteEngine(AsyncStorageEngine):
             return options_for_write[key]
 
         with self._lock:
-            conn = self._require_connection(context)
+            conn = self._session_runtime.connection_for_write(context)
             with self._bind_connection(conn):
                 with sqlite_write_scope(
                     conn,
