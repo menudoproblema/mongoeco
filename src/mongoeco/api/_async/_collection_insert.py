@@ -22,13 +22,16 @@ from mongoeco.core.operation_context import ChangePublicationPolicy
 from mongoeco.engines.virtual_indexes import INDEX_DOCUMENT_ERROR_CODES
 from mongoeco.errors import (
     BulkWriteError,
+    ConfigurationError,
     DocumentValidationFailure,
     DuplicateKeyError,
+    OperationFailure,
     WriteError,
 )
 from mongoeco.types import (
     BulkWriteErrorDetails,
     InsertManyResult,
+    WriteCommandResult,
     WriteErrorEntry,
 )
 
@@ -41,7 +44,7 @@ if TYPE_CHECKING:
     from mongoeco.types import Document, DocumentId
 
 
-async def execute_insert_many(  # noqa: PLR0913, PLR0915 - one public batch owns preparation, errors and publication
+async def execute_insert_many(  # noqa: PLR0913 - collection options
     collection: AsyncCollection,
     documents: Iterable[Document],
     *,
@@ -55,17 +58,69 @@ async def execute_insert_many(  # noqa: PLR0913, PLR0915 - one public batch owns
         message = "ordered must be a bool"
         raise TypeError(message)
     originals = collection._prepare_insert_documents(documents)
+    acknowledged = collection.write_concern.w != 0 or bool(
+        session is not None and session.in_transaction
+    )
+    if not acknowledged:
+        if session is not None:
+            message = (
+                "Explicit sessions are incompatible with unacknowledged "
+                "write concern: WriteConcern(w=0)"
+            )
+            raise ConfigurationError(message)
+        if bypass_document_validation:
+            message = (
+                "Cannot set bypass_document_validation with "
+                "unacknowledged write concern"
+            )
+            raise OperationFailure(message)
     request = {}
     if comment is not None:
         request["comment"] = comment
     request["documents"] = originals
     encoded = encode_bson_request(request, codec_options=collection._codec_options)
     public_documents = deepcopy(originals)
+    result = await execute_insert_batch(
+        collection,
+        encoded["documents"],
+        ordered=ordered,
+        bypass_document_validation=bypass_document_validation,
+        session=session,
+        comment=encoded.get("comment"),
+        public_documents=public_documents,
+    )
+    if acknowledged and result.write_errors:
+        message = "batch insert failed"
+        raise BulkWriteError(
+            message,
+            details=BulkWriteErrorDetails(
+                write_errors=result.write_errors,
+                inserted_count=result.count,
+            ).to_document(),
+        )
+    return InsertManyResult(
+        inserted_ids=[DocumentCodec.to_pymongo(doc["_id"]) for doc in public_documents],
+        acknowledged=acknowledged,
+    )
+
+
+async def execute_insert_batch(  # noqa: PLR0913, PLR0915 - one admitted command and its session
+    collection: AsyncCollection,
+    documents: list[Document],
+    *,
+    ordered: bool,
+    bypass_document_validation: bool,
+    session: ClientSession | None,
+    comment: object | None,
+    public_documents: list[Document] | None = None,
+) -> WriteCommandResult:
+    """Execute documents from one admitted request, retaining each item's outcome."""
     normalized = [
-        document_with_id_first(item)
-        for item in DocumentCodec.to_internal(encoded["documents"])
+        document_with_id_first(
+            DocumentCodec.to_internal(collection._prepare_insert_document(item))
+        )
+        for item in documents
     ]
-    comment = encoded.get("comment")
     context = collection._new_operation_context(
         session=session,
         change_operation_type="insert",
@@ -76,7 +131,7 @@ async def execute_insert_many(  # noqa: PLR0913, PLR0915 - one public batch owns
         ),
     )
     errors = []
-    inserted = []
+    inserted_count = 0
 
     def failed(index, error):
         if session is not None and isinstance(error, DuplicateKeyError):
@@ -87,13 +142,43 @@ async def execute_insert_many(  # noqa: PLR0913, PLR0915 - one public batch owns
                 code=error.code,
                 errmsg=write_error_message(error),
                 details=write_error_details(error),
-                operation=public_documents[index],
+                operation=public_documents[index]
+                if public_documents is not None
+                else None,
             )
         )
 
     pending = [(normalized, 0)]
 
+    async def insert_singles(batch, offset):
+        nonlocal inserted_count
+        for index, document in enumerate(batch, offset):
+            try:
+                outcome = await collection._runtime.engine_insert_document(
+                    document,
+                    overwrite=False,
+                    session=session,
+                    bypass_document_validation=bypass_document_validation,
+                    operation_context=context.derive(change_event_index=index),
+                    on_commit=lambda value: collection._publish_insert_outcome(
+                        value, session=session
+                    ),
+                )
+            except WriteError as error:
+                failed(index, error)
+            else:
+                if outcome:
+                    inserted_count += 1
+                    collection._notify_instrumented_insert_outcome(
+                        outcome, session=session
+                    )
+                else:
+                    failed(index, duplicate_key_error(outcome, "Duplicate key"))
+            if errors and (ordered or (session and session._transaction_aborted)):
+                break
+
     async def insert_batch(batch, offset):  # noqa: PLR0911, PLR0912 - batch and single writes share ordered outcomes
+        nonlocal inserted_count
         for position, document in enumerate(batch):
             if is_valid_root_document_id(document["_id"]):
                 continue
@@ -110,11 +195,10 @@ async def execute_insert_many(  # noqa: PLR0913, PLR0915 - one public batch owns
             if not ordered and batch[1:]:
                 pending.append((batch[1:], offset + 1))
             return
+        if not collection._runtime._engine_spi.capabilities.batch_inserts:
+            await insert_singles(batch, offset)
+            return
         try:
-            if not collection._runtime._engine_spi.capabilities.batch_inserts:
-                # The adapter's single-write fallback can raise after a committed
-                # prefix. Consume each outcome here so errors retain that prefix.
-                raise NotImplementedError
             outcomes = await collection._runtime.engine_insert_documents(
                 batch,
                 session=session,
@@ -144,37 +228,12 @@ async def execute_insert_many(  # noqa: PLR0913, PLR0915 - one public batch owns
             if len(batch) == 1:
                 failed(offset, error)
                 return
+            if error._unwritten_insert_batch is not batch:
+                # A third-party engine can report an error after a committed prefix.
+                raise
             middle = len(batch) // 2
             pending.append((batch[middle:], offset + middle))
             pending.append((batch[:middle], offset))
-            return
-        except NotImplementedError:
-            # Engines without optional batch insertion keep their single-write
-            # path, publication context and per-document validation.
-            for index, document in enumerate(batch, offset):
-                try:
-                    outcome = await collection._runtime.engine_insert_document(
-                        document,
-                        overwrite=False,
-                        session=session,
-                        bypass_document_validation=bypass_document_validation,
-                        operation_context=context.derive(change_event_index=index),
-                        on_commit=lambda value: collection._publish_insert_outcome(
-                            value, session=session
-                        ),
-                    )
-                except WriteError as error:
-                    failed(index, error)
-                else:
-                    if outcome:
-                        inserted.append(document["_id"])
-                        collection._notify_instrumented_insert_outcome(
-                            outcome, session=session
-                        )
-                    else:
-                        failed(index, duplicate_key_error(outcome, "Duplicate key"))
-                if errors and (ordered or (session and session._transaction_aborted)):
-                    break
             return
         if len(outcomes) > len(batch) or (
             len(outcomes) != len(batch) and (not outcomes or outcomes[-1])
@@ -190,7 +249,7 @@ async def execute_insert_many(  # noqa: PLR0913, PLR0915 - one public batch owns
                 if not ordered and batch[position + 1 :]:
                     pending.append((batch[position + 1 :], offset + position + 1))
                 return
-            inserted.append(batch[position]["_id"])
+            inserted_count += 1
             collection._notify_instrumented_insert_outcome(outcome, session=session)
 
     started = time.perf_counter_ns()
@@ -225,15 +284,6 @@ async def execute_insert_many(  # noqa: PLR0913, PLR0915 - one public batch owns
         collection._record_operation_metadata(
             operation="insert_many", comment=comment, session=session
         )
-        if errors:
-            message = "batch insert failed"
-            raise BulkWriteError(
-                message,
-                details=BulkWriteErrorDetails(
-                    write_errors=errors,
-                    inserted_count=len(inserted),
-                ).to_document(),
-            )
     except Exception as error:
         await collection._profile_operation(
             op="insert",
@@ -246,9 +296,6 @@ async def execute_insert_many(  # noqa: PLR0913, PLR0915 - one public batch owns
         op="insert",
         command_factory=command,
         duration_ns=time.perf_counter_ns() - started,
+        errmsg="batch insert failed" if errors else None,
     )
-    return InsertManyResult(
-        inserted_ids=[
-            DocumentCodec.to_pymongo(document["_id"]) for document in public_documents
-        ]
-    )
+    return WriteCommandResult(count=inserted_count, write_errors=errors or None)

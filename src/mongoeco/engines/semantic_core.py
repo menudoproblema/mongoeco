@@ -1,4 +1,5 @@
 from collections.abc import Iterable, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from mongoeco.api.operations import FindOperation, UpdateOperation
@@ -150,6 +151,16 @@ def compile_collection_validation_semantics(
     if isinstance(options, CompiledCollectionValidator):
         return options
     return compile_collection_validator(options, dialect=dialect)
+
+
+@contextmanager
+def insert_batch_preflight(documents):
+    """Mark failures that provably precede every document write in this batch."""
+    try:
+        yield
+    except WriteError as error:
+        error._unwritten_insert_batch = documents
+        raise
 
 
 def validate_insert_size(document: Document, *, allow_opaque: bool = False) -> None:

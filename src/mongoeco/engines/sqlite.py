@@ -259,6 +259,7 @@ from mongoeco.engines.results import (
     _RejectedInsertOutcome,
 )
 from mongoeco.engines.semantic_core import (
+    insert_batch_preflight,
     EngineFindSemantics,
     EngineReadExecutionPlan,
     FiniteDocumentScan,
@@ -7261,18 +7262,19 @@ class SQLiteEngine(AsyncStorageEngine):
             ),
             validator,
         )
-        try:
-            while preparation.position < len(documents):
-                # Only one step is submitted at a time, not N tasks gated by
-                # a semaphore. Each completion returns admission to the pool.
-                await self._run_blocking(preparation.step)
-            if preparation.preparation_error is not None:
-                raise preparation.preparation_error
-        finally:
-            # Cancellation of an await cannot stop an already-running native
-            # call. The preparation job holds no connection and cannot publish;
-            # its cooperative stop prevents processing the rest of the block.
-            preparation.stop_event.set()
+        with insert_batch_preflight(documents):
+            try:
+                while preparation.position < len(documents):
+                    # Only one step is submitted at a time, not N tasks gated by
+                    # a semaphore. Each completion returns admission to the pool.
+                    await self._run_blocking(preparation.step)
+                if preparation.preparation_error is not None:
+                    raise preparation.preparation_error
+            finally:
+                # Cancellation of an await cannot stop an already-running native
+                # call. The preparation job holds no connection and cannot publish;
+                # its cooperative stop prevents processing the rest of the block.
+                preparation.stop_event.set()
         return await self._run_blocking(
             self._insert_documents_sync,
             db_name,

@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from mongoeco.api._async import _collection_indexing, _collection_modify
+from mongoeco.api._async._collection_insert import execute_insert_batch
 from mongoeco.api._async._write_command_validation import (
     validate_delete_command_shapes as _validate_delete_command_shapes,
     validate_update_command_shapes as _validate_update_command_shapes,
@@ -164,29 +165,12 @@ class DatabaseAdminWriteCommandService:
             spec, dialect=self._admin._mongodb_dialect.key
         )
         collection = self._admin._database.get_collection(collection_name)
-        inserted = 0
-        write_errors: list[WriteErrorEntry] = []
-        command_failure = None
-        for index, document in enumerate(documents):
-            try:
-                await collection._insert_one(
-                    document,
-                    bypass_document_validation=bypass_document_validation,
-                    session=session,
-                )
-                inserted += 1
-            except (WriteError, OperationFailure, TypeError, ValueError) as exc:
-                command_failure = record_write_failure(
-                    write_errors, exc, index=index, first_failure=command_failure
-                )
-                if ordered or (session is not None and session._transaction_aborted):
-                    break
-        if command_failure is not None:
-            raise command_failure
-        return _write_command_result(
-            WriteCommandResult(count=inserted, write_errors=write_errors or None),
-            acknowledged=acknowledged,
+        result = await execute_insert_batch(
+            collection, documents, ordered=ordered,
+            bypass_document_validation=bypass_document_validation,
+            session=session, comment=spec.get("comment"),
         )
+        return _write_command_result(result, acknowledged=acknowledged)
 
     async def command_update(
         self,

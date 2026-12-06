@@ -53,7 +53,6 @@ class _FakeCollection:
 
     def __init__(self, documents=None):
         self.documents = list(documents or [])
-        self.insert_calls = []
         self.update_one_calls = []
         self.delete_one_calls = []
         self.find_one_and_delete_calls = []
@@ -72,15 +71,6 @@ class _FakeCollection:
     def _build_aggregation_cursor(self, operation, *, session=None):
         del operation, session
         return _AsyncCursor(self.documents)
-
-    async def _insert_one(self, document, **kwargs):
-        return await self.insert_one(document, **kwargs)
-
-    async def insert_one(self, document, **kwargs):
-        self.insert_calls.append((document, kwargs))
-        if document.get("fail"):
-            raise WriteError("insert failed")
-        return SimpleNamespace()
 
     async def update_one(self, query, update, **kwargs):
         self.update_one_calls.append((query, update, kwargs))
@@ -576,18 +566,21 @@ class AsyncDatabaseAdminServiceTests(unittest.TestCase):
     def test_command_insert_collects_unordered_errors_after_successes(self):
         database = AsyncDatabase(MemoryEngine(), "db")
         service = database._admin
-        fake_collection = _FakeCollection()
 
         async def _run():
-            with patch.object(database, "get_collection", return_value=fake_collection):
-                exc_info = await service._command_insert(
-                        {
-                            "insert": "users",
-                            "documents": [{"fail": True}, {"_id": 2}],
-                            "ordered": False,
-                        }
-                    )
-                return exc_info.to_document()
+            await database._engine.connect()
+            try:
+                result = await service._command_insert(
+                    {
+                        "insert": "users",
+                        "documents": [{"_id": []}, {"_id": 2}],
+                        "ordered": False,
+                    }
+                )
+                self.assertEqual(await database.users.find_one({"_id": 2}), {"_id": 2})
+                return result.to_document()
+            finally:
+                await database._engine.disconnect()
 
         details = asyncio.run(_run())
 
@@ -667,24 +660,15 @@ class AsyncDatabaseAdminServiceTests(unittest.TestCase):
         service = database._admin
         fake_collection = _FakeCollection()
 
-        async def _insert_one(document, **kwargs):
-            del document, kwargs
-            raise WriteError("invalid id", code=53)
-
         async def _update_one(_collection, query, update, **kwargs):
             del query, update, kwargs
             raise WriteError("immutable id", code=66)
 
         async def _run_insert():
-            fake_collection.insert_one = _insert_one
-            with patch.object(database, "get_collection", return_value=fake_collection):
-                exc_info = await service._command_insert(
-                        {
-                            "insert": "users",
-                            "documents": [{"_id": [1]}],
-                        }
-                    )
-                return exc_info.to_document()
+            result = await service._command_insert(
+                {"insert": "users", "documents": [{"_id": [1]}]}
+            )
+            return result.to_document()
 
         async def _run_update():
             fake_collection.update_one = _update_one

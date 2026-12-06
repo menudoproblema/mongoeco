@@ -200,6 +200,8 @@ class OperationFailure(PyMongoError, _OperationFailureBase):
 class WriteError(OperationFailure, _WriteErrorBase):
     """Se produce cuando una operación de escritura falla."""
 
+    _unwritten_insert_batch: object | None = None
+
     @classmethod
     def _from_server_document(cls, message, *, code, details):
         """A per-item server document does not acquire command-only codeName."""

@@ -155,6 +155,7 @@ from mongoeco.engines.results import (
     _RejectedInsertOutcome,
 )
 from mongoeco.engines.semantic_core import (
+    insert_batch_preflight,
     EngineFindSemantics,
     EngineReadExecutionPlan,
     build_query_plan_explanation,
@@ -3139,34 +3140,35 @@ class MemoryEngine(AsyncStorageEngine):
                     )
                     else None
                 )
-                for document in documents:
-                    if "_id" in document:
-                        assert_valid_root_document_id(document["_id"])
-                    validate_insert_size(
-                        document, allow_opaque=operation_context is None
-                    )
-                bulk_insert_prevalidated = (
-                    not bypass_document_validation and not overwrite
-                )
-                collection_validation = (
-                    compile_collection_validation_semantics(
-                        collection_options, dialect=effective_dialect
-                    )
-                    if not bypass_document_validation
-                    else None
-                )
-                if bulk_insert_prevalidated:
+                with insert_batch_preflight(documents):
                     for document in documents:
-                        enforce_collection_document_validation(
-                            document,
-                            options=collection_validation,
-                            original_document=None,
-                            dialect=effective_dialect,
+                        if "_id" in document:
+                            assert_valid_root_document_id(document["_id"])
+                        validate_insert_size(
+                            document, allow_opaque=operation_context is None
                         )
-                for document in documents:
-                    for index in indexes_view.get(db_name, {}).get(coll_name, []):
-                        if document_in_virtual_index(document, index):
-                            validate_index_document(document, index)
+                    bulk_insert_prevalidated = (
+                        not bypass_document_validation and not overwrite
+                    )
+                    collection_validation = (
+                        compile_collection_validation_semantics(
+                            collection_options, dialect=effective_dialect
+                        )
+                        if not bypass_document_validation
+                        else None
+                    )
+                    if bulk_insert_prevalidated:
+                        for document in documents:
+                            enforce_collection_document_validation(
+                                document,
+                                options=collection_validation,
+                                original_document=None,
+                                dialect=effective_dialect,
+                            )
+                    for document in documents:
+                        for index in indexes_view.get(db_name, {}).get(coll_name, []):
+                            if document_in_virtual_index(document, index):
+                                validate_index_document(document, index)
                 for document in documents:
                     doc_id = document.get("_id")
                     storage_key = self._storage_key(doc_id)

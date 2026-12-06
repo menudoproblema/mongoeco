@@ -11,6 +11,7 @@ from mongoeco.core.identity import (
 )
 from mongoeco.engines._sqlite_write_scope import sqlite_write_scope
 from mongoeco.engines.semantic_core import (
+    insert_batch_preflight,
     compile_collection_validation_semantics,
     enforce_collection_document_validation,
 )
@@ -242,26 +243,27 @@ def insert_document_batch(  # noqa: PLR0912, PLR0913, PLR0915 - SQLite batch tra
 ) -> list[bool]:
     purge_expired_documents(conn, db_name, coll_name)
     collection_options = collection_options_or_empty(conn, db_name, coll_name)
-    if (
-        not bypass_document_validation
-        and snapshot_options is not None
-        and collection_options != snapshot_options
-    ):
-        collection_validation = compile_collection_validation_semantics(
-            collection_options, dialect=dialect
-        )
-        for document in documents:
-            enforce_collection_document_validation(
-                document,
-                options=collection_validation,
-                original_document=None,
-                dialect=dialect,
+    with insert_batch_preflight(documents):
+        if (
+            not bypass_document_validation
+            and snapshot_options is not None
+            and collection_options != snapshot_options
+        ):
+            collection_validation = compile_collection_validation_semantics(
+                collection_options, dialect=dialect
             )
-    indexes = load_indexes(db_name, coll_name)
-    for document in documents:
-        for index in indexes:
-            if document_in_virtual_index(document, index):
-                validate_index_document(document, index)
+            for document in documents:
+                enforce_collection_document_validation(
+                    document,
+                    options=collection_validation,
+                    original_document=None,
+                    dialect=dialect,
+                )
+        indexes = load_indexes(db_name, coll_name)
+        for document in documents:
+            for index in indexes:
+                if document_in_virtual_index(document, index):
+                    validate_index_document(document, index)
 
     search_indexes = load_search_index_rows(db_name, coll_name)
     results: list[bool] = []

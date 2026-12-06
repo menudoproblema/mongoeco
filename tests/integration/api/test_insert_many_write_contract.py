@@ -6,9 +6,9 @@ from dataclasses import replace
 
 import pytest
 
-from mongoeco import AsyncMongoClient
+from mongoeco import AsyncMongoClient, MongoClient, WriteConcern
 from mongoeco.engines.memory import MemoryEngine
-from mongoeco.errors import BulkWriteError, DuplicateKeyError
+from mongoeco.errors import BulkWriteError, DocumentValidationFailure, DuplicateKeyError
 
 from tests.support import ENGINE_FACTORIES
 
@@ -144,3 +144,41 @@ def test_failed_unique_update_retains_index_and_allows_subsequent_writes(factory
             assert await collection.count_documents({}) == THREE_DOCUMENTS
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("factory", BATCH_FACTORIES)
+@pytest.mark.parametrize("ordered", [False, True])
+def test_unacknowledged_direct_batch_retains_ids_and_ordered_effects(factory, ordered):
+    with MongoClient(factory()) as client:
+        coll = client.batch.items
+        coll.insert_one({"_id": "dup"})
+        unacked = coll.with_options(write_concern=WriteConcern(w=0))
+        result = unacked.insert_many(
+            [{"_id": key} for key in ("a", "dup", "z")], ordered=ordered
+        )
+        assert not result.acknowledged
+        assert result.inserted_ids == ["a", "dup", "z"]
+        expected = ["a", "dup"] if ordered else ["a", "dup", "z"]
+        assert [doc["_id"] for doc in coll.find().sort("_id")] == expected
+
+
+@pytest.mark.parametrize("route", ["collection", "command"])
+@pytest.mark.parametrize("failure", [NotImplementedError, DocumentValidationFailure])
+def test_failed_engine_batch_is_never_replayed_after_a_committed_prefix(route, failure):
+    class InterruptedBatch(MemoryEngine):
+        async def insert_documents(self, db_name, coll_name, documents, **options):
+            await super().insert_documents(db_name, coll_name, documents[:1], **options)
+            message = "interrupted after first commit"
+            raise failure(message)
+
+    with MongoClient(InterruptedBatch()) as client:
+        coll = client.batch.items
+        docs = [{"_id": 0}, {"_id": 1}]
+        def insert():
+            if route == "command":
+                return coll.database.command({"insert": coll.name, "documents": docs})
+            return coll.insert_many(docs)
+
+        with pytest.raises(failure, match="interrupted after first commit"):
+            insert()
+        assert list(coll.find()) == [docs[0]]

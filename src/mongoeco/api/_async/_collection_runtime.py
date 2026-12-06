@@ -578,19 +578,24 @@ class CollectionRuntimeCoordinator:
             if operation_context is not None
             else self._collection._resolve_now()
         )
-        documents = [
+        prepared_documents = [
             substitute_empty_root_timestamps(item, now, increments=increments)
             for item in documents
         ]
-        with self._engine_change_delivery_scope(operation_context):
-            return await self._engine_spi.insert_many_outcomes(
-                self._collection._db_name,
-                self._collection._collection_name,
-                documents,
-                operation_context=operation_context,
-                bypass_document_validation=bypass_document_validation,
-                on_commit=on_commit,
-            )
+        try:
+            with self._engine_change_delivery_scope(operation_context):
+                return await self._engine_spi.insert_many_outcomes(
+                    self._collection._db_name,
+                    self._collection._collection_name,
+                    prepared_documents,
+                    operation_context=operation_context,
+                    bypass_document_validation=bypass_document_validation,
+                    on_commit=on_commit,
+                )
+        except WriteError as error:
+            if error._unwritten_insert_batch is prepared_documents:
+                error._unwritten_insert_batch = documents
+            raise
 
     async def engine_merge_document(
         self,
