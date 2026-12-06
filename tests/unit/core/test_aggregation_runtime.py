@@ -139,9 +139,9 @@ class AggregationRuntimeTests(unittest.TestCase):
         self.assertEqual(
             apply_pipeline(
                 [{"_id": 1, "name": "Ada"}],
-                [{"$addFields": {"profile.city": _MISSING}}],
+                [{"$addFields": {"profile.city": "$absent"}}],
             ),
-            [{"_id": 1, "name": "Ada"}],
+            [{"_id": 1, "name": "Ada", "profile": {}}],
         )
         with self.assertRaisesRegex(
             OperationFailure,

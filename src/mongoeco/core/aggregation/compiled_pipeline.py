@@ -17,12 +17,11 @@ from mongoeco.core.aggregation.planning import (
     _require_stage,
 )
 from mongoeco.core.aggregation.transform_stages import (
-    _apply_add_fields,
+    _AddedFields,
     _apply_match,
     _apply_project,
     _apply_unset,
 )
-from mongoeco.core.collation import CollationSpec
 from mongoeco.core.compiled_query import CompiledQuery
 from mongoeco.core.query_plan import compile_filter
 from mongoeco.core.sorting import sort_documents, sort_documents_window
@@ -31,6 +30,7 @@ from mongoeco.types import Document
 
 
 if TYPE_CHECKING:
+    from mongoeco.core.collation import CollationSpec
     from mongoeco.core.aggregation.spill import AggregationSpillPolicy
 
 
@@ -286,12 +286,12 @@ def _compile_document_step(
 
         return _project_step
     if operator in {"$addFields", "$set"}:
-        _apply_add_fields([], spec, None, dialect=dialect)
+        fields = _AddedFields.from_spec(spec)
 
         def _add_fields_step(
             document: Document, variables: dict[str, Any] | None
         ) -> Document:
-            return _apply_add_fields([document], spec, variables, dialect=dialect)[0]
+            return fields.apply(document, variables, dialect=dialect)
 
         return _add_fields_step
     if operator == "$unset":

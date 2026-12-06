@@ -13,13 +13,12 @@ from mongoeco.core.aggregation.planning import (
     _require_unset_spec,
 )
 from mongoeco.core.aggregation.runtime import (
-    _evaluate_expression_with_missing,
+    _MISSING,
     _expression_truthy,
     evaluate_expression,
 )
 from mongoeco.core.collation import CollationSpec
 from mongoeco.core.filtering import QueryEngine
-from mongoeco.core.paths import delete_document_value, set_document_value
 from mongoeco.core.projections import (
     _delete_projection_value,
     apply_computed_projection_fields,
@@ -124,6 +123,98 @@ def _apply_match(  # noqa: PLR0913
     return result
 
 
+class _AddedFields:
+    """Ordered destinations of an aggregation $set or $addFields stage."""
+
+    def __init__(self):
+        self.fields = {}
+
+    @classmethod
+    def from_spec(cls, spec):
+        if not isinstance(spec, dict):
+            message = "$addFields requires a document specification"
+            raise OperationFailure(message)
+        root = cls()
+        for path, expression in spec.items():
+            if not isinstance(path, str):
+                message = "$addFields field names must be strings"
+                raise OperationFailure(message)
+            if not path or path.endswith("."):
+                message = f"Invalid field path '{path}'"
+                raise server_error(message, code=40353 if path else 40352)
+            root._insert(path.split("."), expression, path)
+        return root
+
+    def _insert(self, parts, expression, path):
+        name, *tail = parts
+        if not name:
+            message = "FieldPath field names may not be empty strings"
+            raise server_error(message, code=15998)
+        embedded = (
+            not tail
+            and isinstance(expression, dict)
+            and bool(expression)
+            and not any(
+                isinstance(key, str) and key.startswith("$") for key in expression
+            )
+        )
+        if not tail and not embedded and name not in self.fields:
+            self.fields[name] = expression
+            return
+        if name not in self.fields:
+            self.fields[name] = _AddedFields()
+        node = self.fields[name]
+        if not isinstance(node, _AddedFields) or not (tail or embedded):
+            message = f"Conflicting paths in $addFields at {path}"
+            raise server_error(message, code=40176)
+        if tail:
+            node._insert(tail, expression, path)
+        else:
+            for child, value in expression.items():
+                if not isinstance(child, str) or "." in child:
+                    message = "Dotted field name in an embedded object"
+                    raise server_error(message, code=40183)
+                node._insert([child], value, f"{path}.{child}")
+
+    def destinations(self, prefix=""):
+        for name, value in self.fields.items():
+            path = prefix + name
+            if isinstance(value, _AddedFields):
+                yield from value.destinations(path + ".")
+            else:
+                yield path
+
+    def apply(self, document, variables, *, dialect):
+        output = (
+            document.public_document()
+            if isinstance(document, RuntimeDocumentState)
+            else deepcopy(document)
+        )
+
+        def evaluate(expression):
+            return evaluate_expression(document, expression, variables, dialect=dialect)
+
+        return self._apply_to(output, evaluate)
+
+    def _apply_to(self, target, evaluate):
+        if isinstance(target, list):
+            for index, member in enumerate(target):
+                target[index] = self._apply_to(member, evaluate)
+            return target
+        if not isinstance(target, dict):
+            target = {}
+        for name, item in self.fields.items():
+            if isinstance(item, _AddedFields):
+                target[name] = item._apply_to(target.get(name), evaluate)
+            else:
+                value = evaluate(item)
+                if value is _MISSING:
+                    target.pop(name, None)
+                else:
+                    target[name] = deepcopy(value)
+        return target
+
+
 def _apply_add_fields(
     documents: list[Document],
     spec: object,
@@ -132,31 +223,11 @@ def _apply_add_fields(
     dialect: MongoDialect = MONGODB_DIALECT_70,
     deadline: float | None = None,
 ) -> list[Document]:
-    if not isinstance(spec, dict):
-        raise OperationFailure("$addFields requires a document specification")
-    for path in spec:
-        if not isinstance(path, str):
-            raise OperationFailure("$addFields field names must be strings")
-    result: list[Document] = []
-    for document in iter_with_deadline(documents, deadline):
-        enriched = deepcopy(document)
-        evaluated = {
-            path: _evaluate_expression_with_missing(
-                document, expression, variables, dialect=dialect
-            )
-            for path, expression in spec.items()
-        }
-        for path in spec:
-            if evaluated[path] is _MISSING:
-                delete_document_value(enriched, path)
-                continue
-            set_document_value(
-                enriched,
-                path,
-                deepcopy(evaluated[path]),
-            )
-        result.append(enriched)
-    return result
+    fields = _AddedFields.from_spec(spec)
+    return [
+        fields.apply(document, variables, dialect=dialect)
+        for document in iter_with_deadline(documents, deadline)
+    ]
 
 
 def _apply_unset(
@@ -277,6 +348,3 @@ def _apply_replace_root(
             )
         result.append(deepcopy(new_root))
     return result
-
-
-from mongoeco.core.aggregation.runtime import _MISSING  # noqa: E402

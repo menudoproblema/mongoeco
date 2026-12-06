@@ -48,11 +48,8 @@ from mongoeco.core.aggregation.resources import (
 )
 from mongoeco.core.aggregation.runtime import (
     _CURRENT_COLLECTION_RESOLVER_KEY,
-    _MISSING,
-    _REMOVE,
     AggregationStageContext,
     _apply_unwind,
-    _evaluate_expression_with_missing,
     _lookup_matches,
     _require_lookup_spec,
     _require_union_with_spec,
@@ -61,7 +58,7 @@ from mongoeco.core.aggregation.runtime import (
 )
 from mongoeco.core.aggregation.stages import apply_pipeline
 from mongoeco.core.aggregation.transform_stages import (
-    _apply_add_fields,
+    _AddedFields,
     _apply_match,
     _apply_project,
     _apply_replace_root,
@@ -251,35 +248,11 @@ def _apply_add_fields_states(
     dialect: MongoDialect,
     deadline: float | None = None,
 ) -> list[RuntimeDocumentState]:
-    if not isinstance(spec, dict):
-        return _apply_add_fields(
-            [],
-            spec,
-            variables,
-            dialect=dialect,
-            deadline=deadline,
-        )
-    destinations = {path for path in spec if isinstance(path, str)}
+    fields = _AddedFields.from_spec(spec)
+    destinations = set(fields.destinations())
     result: list[RuntimeDocumentState] = []
     for state in iter_with_deadline(states, deadline):
-        output = _apply_add_fields(
-            [state.public_document()],
-            spec,
-            variables,
-            dialect=dialect,
-            deadline=deadline,
-        )[0]
-        for path, expression in spec.items():
-            value = _evaluate_expression_with_missing(
-                state,
-                expression,
-                variables,
-                dialect=dialect,
-            )
-            if value is _REMOVE:
-                delete_document_value(output, path)
-            elif value is not _MISSING:
-                set_document_value(output, path, deepcopy(value))
+        output = fields.apply(state, variables, dialect=dialect)
         result.append(
             _preserve_unshadowed_virtuals(
                 state,
