@@ -134,6 +134,40 @@ class ReadSnapshotTests(unittest.IsolatedAsyncioTestCase):
         assert snapshot.closed
         assert source.close_calls == 1
 
+    async def test_close_waits_for_inflight_read_before_releasing_generator(self):
+        async def exercise(factory):
+            reading, resume = asyncio.Event(), asyncio.Event()
+            released = []
+
+            async def source():
+                try:
+                    reading.set()
+                    await resume.wait()
+                    yield {"_id": 0}
+                finally:
+                    released.append(True)
+
+            snapshot = factory(source(), policy=SnapshotPolicy.STABLE)
+            pending = asyncio.create_task(anext(snapshot))
+            await reading.wait()
+            queued = asyncio.create_task(anext(snapshot))
+            close = asyncio.create_task(snapshot.aclose())
+            await asyncio.sleep(0)
+            resume.set()
+            await close
+            assert await pending == {"_id": 0}
+            with self.assertRaises(StopAsyncIteration):
+                await queued
+            assert snapshot.closed
+            assert snapshot.close_error is None
+            assert released == [True]
+            with self.assertRaises(StopAsyncIteration):
+                await anext(snapshot)
+
+        for factory in (ReadSnapshot, _ImmediateReadSnapshot):
+            with self.subTest(factory=factory):
+                await exercise(factory)
+
     async def test_immediate_snapshot_preserves_failed_state_without_error(self):
         snapshot = _ImmediateReadSnapshot(
             _Source(),

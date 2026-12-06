@@ -69,6 +69,8 @@ class ReadSnapshot(AsyncIterator[Document]):
             close_timeout_seconds=float(close_timeout_seconds),
         )
         self._source = source
+        self._reading = False
+        self._read_finished: asyncio.Event | None = None
         self._iterator: AsyncIterator[Document] | None = None
         self._lifecycle = SnapshotLifecycle.OPEN
         self._close_error: BaseException | None = None
@@ -100,11 +102,22 @@ class ReadSnapshot(AsyncIterator[Document]):
     async def __anext__(self) -> Document:
         if self._lifecycle is not SnapshotLifecycle.OPEN:
             raise StopAsyncIteration
+        while self._reading:
+            await self._wait_for_read()
+            if self._lifecycle is not SnapshotLifecycle.OPEN:
+                raise StopAsyncIteration
         callback, self._first_read_callback = self._first_read_callback, None
         try:
-            if self._iterator is None:
-                self._iterator = self._source.__aiter__()
-            return self._own_document(await self._iterator.__anext__())
+            self._reading = True
+            try:
+                if self._iterator is None:
+                    self._iterator = self._source.__aiter__()
+                return self._own_document(await self._iterator.__anext__())
+            finally:
+                self._reading = False
+                if self._read_finished is not None:
+                    self._read_finished.set()
+                    self._read_finished = None
         except StopAsyncIteration:
             await self.aclose()
             raise
@@ -118,6 +131,12 @@ class ReadSnapshot(AsyncIterator[Document]):
         finally:
             if callback is not None:
                 callback()
+
+    async def _wait_for_read(self) -> None:
+        # Only overlapping calls need a waiter. A sequential scan allocates none.
+        if self._read_finished is None:
+            self._read_finished = asyncio.Event()
+        await self._read_finished.wait()
 
     def _own_document(self, document: Document) -> Document:
         return deepcopy(document)
@@ -225,6 +244,9 @@ class ReadSnapshot(AsyncIterator[Document]):
             return
         self._lifecycle = SnapshotLifecycle.CLOSING
         self._first_read_callback = None
+        # An async generator cannot be closed during a pending __anext__.
+        if self._reading:
+            await self._wait_for_read()
         iterator = self._iterator
         self._iterator = None
         first_error: BaseException | None = None
@@ -290,7 +312,7 @@ class _ImmediateReadSnapshot(ReadSnapshot):
             if self._close_error is not None:
                 raise self._close_error
             return
-        if self._close_task is not None:
+        if self._close_task is not None or self._reading:
             await super().aclose()
             return
         self._lifecycle = SnapshotLifecycle.CLOSING
