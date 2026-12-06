@@ -100,3 +100,16 @@ def test_external_spi_estimate_uses_engine_count():
         assert coll.estimated_document_count() == 0
         coll.insert_one({"_id": 0})
         assert coll.estimated_document_count() == 1
+
+
+def test_estimated_count_reports_virtual_profile_rows():
+    with MongoClient(MemoryEngine()) as client:
+        db = client.profiled
+        db.command({"profile": 2, "slowms": 0})
+        db.docs.insert_one({"_id": "sample"})
+        db.docs.find_one("sample")
+        db.command({"profile": 0})
+        profile = db.get_collection("system.profile")
+        rows = list(profile.find())
+        assert rows
+        assert profile.estimated_document_count() == len(rows)

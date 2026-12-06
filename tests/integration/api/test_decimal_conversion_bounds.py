@@ -1,5 +1,7 @@
 """Public Decimal128 conversion and numeric width, checked with MongoDB 7/8/9."""
 
+import datetime
+
 import pytest
 
 from mongoeco import MongoClient
@@ -47,3 +49,30 @@ def test_decimal_conversion_limits(engine_cls, dialect):
 
 
 _CONVERSION_FAILURE = 241
+
+
+@pytest.mark.parametrize("engine_cls", [MemoryEngine, SQLiteEngine])
+def test_decimal_date_and_signaling_nan_take_the_conversion_boundary(engine_cls):
+    with MongoClient(engine_cls()) as client:
+        coll = client.db.docs
+        coll.insert_one({"_id": 0})
+        (row,) = coll.aggregate(
+            [
+                {
+                    "$project": {
+                        "date": {"$toDate": Decimal128("-1.9")},
+                        "number": {
+                            "$convert": {
+                                "input": Decimal128("sNaN"),
+                                "to": "double",
+                                "onError": "invalid",
+                            }
+                        },
+                    }
+                }
+            ]
+        )
+        assert row["date"] == datetime.datetime.fromtimestamp(
+            -0.001, datetime.UTC
+        ).replace(tzinfo=None)
+        assert row["number"] == "invalid"
