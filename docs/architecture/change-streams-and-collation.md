@@ -94,6 +94,11 @@ ordenar recursivamente los documentos. No se cambian tokens ni esquema del
 outbox SQLite. El orden o ancho ya perdido en journals antiguos no puede
 reconstruirse a partir del fichero.
 
+Al superar la retención, la entrada incremental v2 guarda el desplazamiento
+inicial retenido dentro de su checksum. Se conserva al reabrir con una ventana
+mayor. El hub compacta según el número de entradas, el presupuesto de bytes o
+una solicitud explícita. Los huecos siguen usando las coordenadas del journal.
+
 La arquitectura persigue robustez local, no durabilidad de cluster. Por eso se
 admiten opciones como:
 

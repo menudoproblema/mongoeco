@@ -7,7 +7,10 @@ import threading
 import time
 import unittest
 
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
+
+import pytest
 
 from mongoeco._change_streams import journal as journal_module
 from mongoeco._change_streams.pipeline import (
@@ -466,9 +469,9 @@ class ChangeStreamHubTests(unittest.TestCase):
             self.assertEqual(reloaded.current_offset(), 2)
             self.assertEqual(reloaded.offset_after_token(1), 1)
 
-    def test_hub_compacts_journal_after_pruning_or_explicit_request(self):
+    def test_hub_replays_retention_floor_before_periodic_compaction(self):
         with tempfile.TemporaryDirectory() as temp_dir:
-            journal_path = os.path.join(temp_dir, "changes.json")
+            journal_path = str(Path(temp_dir) / "changes.json")
             log_path = f"{journal_path}.events"
             hub = ChangeStreamHub(max_retained_events=2, journal_path=journal_path)
             hub.publish(
@@ -490,10 +493,14 @@ class ChangeStreamHubTests(unittest.TestCase):
                 document_key={"_id": 3},
             )
 
-            self.assertFalse(os.path.exists(log_path))
-            reloaded = ChangeStreamHub(max_retained_events=2, journal_path=journal_path)
+            self.assertTrue(Path(log_path).exists())
+            reloaded = ChangeStreamHub(
+                max_retained_events=None, journal_path=journal_path
+            )
             self.assertEqual(reloaded.current_offset(), 3)
             self.assertEqual(reloaded.offset_after_token(2), 2)
+            with self.assertRaisesRegex(OperationFailure, "no longer available"):
+                reloaded.offset_after_token(1)
 
     def test_hub_can_explicitly_compact_incremental_journal(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1181,3 +1188,32 @@ class ChangeStreamOffsetHelpersTests(unittest.TestCase):
             _parse_resume_token({"_data": 1})
         with self.assertRaises(OperationFailure):
             _parse_resume_token({"_data": encode_change_stream_token(True)})
+
+
+def test_journal_prunes_each_event_and_compacts_by_batch(tmp_path):
+    journal = str(tmp_path / "events.json")
+    retention = 32
+    batches = 3
+    total = batches * retention
+    hub = ChangeStreamHub(
+        journal_path=journal, max_retained_events=retention, journal_max_log_bytes=None
+    )
+    for n in range(total):
+        hub.publish(
+            operation_type="insert", db_name="d", coll_name="c", document_key={"_id": n}
+        )
+    state = hub.state.to_document()
+    assert state["journalCompactionCount"] == batches
+    assert state["retainedEvents"] == retention
+    # Leave an uncheckpointed event after the periodic snapshot.
+    event = {
+        "operation_type": "drop", "db_name": "d", "coll_name": "c", "document_key": {}
+    }
+    hub.publish_committed(total + 3, event)
+    reloaded = ChangeStreamHub(journal_path=journal, max_retained_events=None)
+    assert reloaded.current_offset() == total + 1
+    assert reloaded.state.to_document()["retainedEvents"] == retention
+    with pytest.raises(OperationFailure, match="no longer available"):
+        reloaded.offset_after_token(total)
+    offset = reloaded.offset_after_token(total + 3)
+    assert offset == reloaded.current_offset()

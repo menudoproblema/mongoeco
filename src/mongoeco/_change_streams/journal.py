@@ -99,9 +99,14 @@ def journal_payload(
     )
 
 
-def journal_event_entry(event: ChangeEventSnapshot) -> str:
+def journal_event_entry(
+    event: ChangeEventSnapshot, *, retained_base_offset: int = 0
+) -> str:
+    document = snapshot_to_document(event)
+    if retained_base_offset:
+        document["retained_base_offset"] = retained_base_offset
     payload = json.dumps(
-        snapshot_to_document(event),
+        document,
         separators=(",", ":"),
         sort_keys=False,
     )
@@ -111,7 +116,7 @@ def journal_event_entry(event: ChangeEventSnapshot) -> str:
             # V2 authenticates the actual ordered document; legacy logs remain
             # readable below without rewriting their checksums or tokens.
             "version": 2,
-            "event": json.loads(payload),
+            "event": document,
             "checksum": hashlib.sha256(payload.encode("utf-8")).hexdigest(),
         },
         separators=(",", ":"),

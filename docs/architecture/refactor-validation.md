@@ -457,3 +457,27 @@ en todas las ejecuciones (200, 800 y 3.200 filas). Las medianas de confirmación
 instrumentada fueron 0,147 / 0,145 / 0,143 ms. El coste adicional de seguimiento
 depende de los registros modificados mientras hay snapshots activos. Este
 ensayo no caracteriza transacciones largas con muchas versiones intermedias.
+
+### Compactación del journal con retención acotada
+
+Cuando una inserción expulsa un evento, su entrada incremental incluye el
+nuevo desplazamiento inicial en el contenido autenticado por el checksum v2.
+La recuperación aplica ese suelo incluso al reabrir con retención ilimitada.
+El snapshot v1 se reescribe al alcanzar los límites por entradas o bytes, o
+al solicitar compactación. El lector acepta entradas v1 y v2 anteriores.
+
+CPython 3.14.5, fichero nuevo, sin fsync ni límite de bytes, tres repeticiones.
+Cada evento contiene identidad entera y una cadena de cien caracteres. Se
+midieron por separado los bytes anexados y los snapshots escritos. Se comprobó
+la ventana completa y el siguiente token al reabrir con retención ilimitada.
+Referencia 95ecdcee.
+
+| Retención / eventos | Compactaciones | Bytes de snapshot | Bytes anexados | Mediana sin observador, ms | Con un observador, ms |
+|---|---:|---:|---:|---:|---:|
+| 6 / 12 | 6 → 0 | 8.482 → 0 | 3.919 → 4.069 | 3,21 → 0,96 | 3,22 → 0,83 |
+| 64 / 256 | 193 → 4 | 2.863.663 → 59.296 | 84.664 → 89.740 | 357,89 → 24,13 | 361,49 → 24,34 |
+| 256 / 1.024 | 769 → 4 | 45.703.455 → 237.548 | 339.713 → 360.341 | 5.333,85 → 95,15 | 5.226,32 → 93,11 |
+
+El focal de coste fija cuatro condiciones observables: retención exacta, tres
+compactaciones por 96 eventos con ventana de 32, hueco de secuencia al añadir
+un drop tras el último snapshot y mismo estado de reanudación al reabrir.

@@ -7,6 +7,7 @@ import threading
 import time
 
 from bisect import bisect_right
+from pathlib import Path
 from typing import NamedTuple
 
 from mongoeco.core.server_errors import server_error
@@ -371,10 +372,9 @@ class ChangeStreamHub:
         self._append_journal_event_locked(event)
         self._events.append(event)
         self._next_token = event.token + 1
-        pruned = self._prune_locked()
+        self._prune_locked()
         if (
-            pruned
-            or self._journal_log_entries_since_compaction
+            self._journal_log_entries_since_compaction
             >= self._compaction_threshold()
             or (
                 self._journal_max_log_bytes is not None
@@ -627,7 +627,10 @@ class ChangeStreamHub:
         journal_dir = os.path.dirname(self._journal_event_log_path)
         if journal_dir:
             os.makedirs(journal_dir, exist_ok=True)
-        payload = journal_event_entry(event)
+        floor = self._base_offset
+        if self._max_retained_events is not None:
+            floor += max(0, len(self._events) + 1 - self._max_retained_events)
+        payload = journal_event_entry(event, retained_base_offset=floor)
         with open(self._journal_event_log_path, "a", encoding="utf-8") as handle:
             handle.write(payload)
             handle.write("\n")
@@ -687,30 +690,52 @@ class ChangeStreamHub:
             self._base_offset = base_offset
             self._next_token = next_token
             self._prune_locked()
-        if self._journal_event_log_path is None or not os.path.exists(self._journal_event_log_path):
+        self._replay_journal_log()
+
+    def _replay_journal_log(self) -> None:
+        if self._journal_event_log_path is None:
             return
+        path = Path(self._journal_event_log_path)
         try:
-            with open(self._journal_event_log_path, encoding="utf-8") as handle:
-                lines = handle.readlines()
-        except Exception as exc:
-            raise OperationFailure("change stream journal could not be loaded") from exc
-        for index, raw_line in enumerate(lines):
-            line = raw_line.strip()
-            if not line:
+            with path.open("rb") as handle:
+                self._read_log_entries(handle)
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            message = "change stream journal could not be loaded"
+            raise OperationFailure(message) from exc
+
+    def _read_log_entries(self, handle) -> None:
+        retained_floor = self._base_offset
+        entries = 0
+        message = "change stream journal could not be loaded"
+        for line in handle:
+            if not line.strip():
                 continue
+            entries += 1
             try:
-                event = snapshot_from_log_entry(json.loads(line))
+                entry = json.loads(line)
+                event = snapshot_from_log_entry(entry)
+                floor = entry["event"].get("retained_base_offset", 0)
+                if type(floor) is not int or floor < 0:
+                    raise ValueError(message)
             except Exception as exc:
-                if index == len(lines) - 1 and not raw_line.endswith("\n"):
+                if not line.endswith(b"\n"):
                     break
-                raise OperationFailure("change stream journal could not be loaded") from exc
+                raise OperationFailure(message) from exc
             if event.token < self._next_token:
                 continue
+            if floor > self._end_offset_locked():
+                raise OperationFailure(message)
+            retained_floor = max(retained_floor, floor)
             self._events.append(event)
             self._next_token = event.token + 1
+        byte_count = handle.tell()
+        del self._events[:retained_floor - self._base_offset]
+        self._base_offset = retained_floor
         self._prune_locked()
-        self._journal_log_entries_since_compaction = sum(1 for raw_line in lines if raw_line.strip())
-        self._journal_log_bytes_since_compaction = os.path.getsize(self._journal_event_log_path)
+        self._journal_log_entries_since_compaction = entries
+        self._journal_log_bytes_since_compaction = byte_count
 
     def _load_degraded_marker(self) -> None:
         if self._journal_degraded_path is None or not os.path.exists(
