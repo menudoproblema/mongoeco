@@ -53,14 +53,19 @@ def pipeline(vector, *, filter_spec=None, limit=2):
     "filter_spec", [None, {"group": 1}, {"name": {"$regex": "^yes"}}]
 )
 @pytest.mark.parametrize(
-    ["engine_factory", "search_runtime"],
-    [(MemoryEngine, runtime), (SQLiteEngine, sqlite_runtime)],
+    ["engine_factory", "search_runtime", "omitted_id"],
+    [
+        (MemoryEngine, runtime, None),
+        (SQLiteEngine, sqlite_runtime, None),
+        (SQLiteEngine, sqlite_runtime, 99),
+    ],
 )
 def test_only_selected_vector_hits_are_materialized(
-    monkeypatch, filter_spec, engine_factory, search_runtime
+    monkeypatch, filter_spec, engine_factory, search_runtime, omitted_id
 ):
     async def exercise():
-        async with AsyncMongoClient(engine_factory()) as client:
+        engine = engine_factory()
+        async with AsyncMongoClient(engine) as client:
             coll = client.db.records
             await coll.insert_many(
                 [
@@ -83,12 +88,35 @@ def test_only_selected_vector_hits_are_materialized(
                 return original(document, score)
 
             with monkeypatch.context() as patch:
+                if engine_factory is SQLiteEngine:
+                    # Hold the candidate universe fixed while measuring the ranking
+                    # and number of document copies. ANN may omit a global winner.
+                    select = sqlite_runtime.search_sqlite_vector_backend
+
+                    def select_candidates(state, *, count, query_vector):
+                        hits = select(
+                            state,
+                            count=count + 1,
+                            query_vector=query_vector,
+                            exact=True,
+                        )
+                        if omitted_id is not None:
+                            excluded = engine._storage_key(omitted_id)
+                            hits = [hit for hit in hits if hit[0] != excluded]
+                        return hits[:count]
+
+                    patch.setattr(
+                        sqlite_runtime,
+                        "search_sqlite_vector_backend",
+                        select_candidates,
+                    )
                 patch.setattr(search_runtime, "attach_vector_search_score", observe)
                 result = await coll.aggregate(
                     pipeline([0.0, 1.0], filter_spec=filter_spec)
                 ).to_list()
-            assert [row["_id"] for row in result] == [99, 98]
-            assert materialized == [99, 98]
+            expected = [99, 98] if omitted_id is None else [98, 97]
+            assert [row["_id"] for row in result] == expected
+            assert materialized == expected
 
     asyncio.run(exercise())
 
