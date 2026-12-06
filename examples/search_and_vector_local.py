@@ -4,6 +4,7 @@ import datetime
 
 from mongoeco import MongoClient
 from mongoeco.engines.sqlite import SQLiteEngine
+from mongoeco.types import CodecOptions, UuidRepresentation
 from _demo_support import (
     LOCAL_SEARCH_DOCUMENTS,
     build_content_search_index,
@@ -17,7 +18,8 @@ from _demo_support import (
 def main() -> None:
     database_path = demo_database_path("mongoeco-search-example.db")
 
-    with MongoClient(SQLiteEngine(database_path)) as client:
+    codec_options = CodecOptions(uuid_representation=UuidRepresentation.STANDARD)
+    with MongoClient(SQLiteEngine(database_path), codec_options=codec_options) as client:
         collection = client.demo.docs
 
         load_demo_documents(collection, LOCAL_SEARCH_DOCUMENTS)
@@ -410,7 +412,7 @@ def main() -> None:
                         "index": "content_search",
                         "near": {
                             "path": "metadata.publishedAt",
-                            "origin": datetime.date(2024, 1, 15),
+                            "origin": datetime.datetime(2024, 1, 15, tzinfo=datetime.UTC),
                             "pivot": 10 * 86400,
                         },
                     }
@@ -426,7 +428,7 @@ def main() -> None:
                         "index": "content_search",
                         "near": {
                             "path": "metadata.publishedAt",
-                            "origin": datetime.date(2024, 1, 15),
+                            "origin": datetime.datetime(2024, 1, 15, tzinfo=datetime.UTC),
                             "pivot": 10 * 86400,
                         },
                     }

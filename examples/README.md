@@ -37,10 +37,9 @@ Use them when you want to answer one of these questions quickly:
   `hybridRetrieval`, `pruningSummary`, `prefilterSources`, projected
   `vectorSearchScore`, residual filters and exact fallback.
 * [cxp_adapter.py](cxp_adapter.py)
-  Inspect the canonical `database/mongodb` catalog, the reusable CXP profile
-  export, the evaluated profile support view, an operation-centric catalog, a
-  simple profile gate, write operation metadata, and the `cxp` projection
-  exposed by `find(...).explain()` and `aggregate(...).explain()`.
+  Inspect the MongoDB exchange catalog and core profile, find operation declarations,
+  and use the installed provider’s profile verdict to gate a read. Both find and
+  aggregate publish the `cxp` projection in their explain output.
 
 Run them from the repository root after installing the package:
 
