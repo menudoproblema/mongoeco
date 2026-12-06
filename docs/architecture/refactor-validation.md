@@ -872,3 +872,94 @@ En SQLite la segunda escritura efectiva depende de que la primera libere
 el fichero. Para una transacción explícita que encuentra contención procede
 el reintento completo. El comportamiento de una escritura ordinaria en espera
 y el de los lectores se describen en el [contrato del motor](storage-engines.md#concurrencia-de-escritura-en-un-fichero-sqlite).
+
+## Agregación y lecturas después de las correcciones
+
+Los contrastes se hicieron con PyMongo 4.20.2 y procesos independientes de
+MongoDB 7.0.26, 8.0.16 y 9.0.2. Se repitió el corpus en Memory y SQLite en
+los tres dialectos.
+
+- En `2d49bebe`, una clave escalar ausente de `$group` forma el grupo null.
+  Una clave con un solo nombre conserva ese nombre y materializa null. En
+  una clave compuesta se omite cada campo ausente. El focal ampliado de
+  agrupación pasó con 17.880 pruebas y 336 omisiones.
+- En `bde48f3b`, la etapa `$set` modifica los campos hijos y conserva sus
+  hermanos, también dentro de arrays anidados. Un objeto vacío o devuelto por
+  `$literal` reemplaza el valor. La actualización clásica sigue reemplazando el
+  subdocumento. En el camino con metadata, tres elementos de array reciben
+  exactamente tres evaluaciones de `$rand`.
+- En `f22d9198`, `$fill` usa las mismas ventanas que `$setWindowFields`. Entre
+  coordenadas 0 y 10 con valores 0 y 10, la coordenada 1 recibe 1. Se probaron
+  orden descendente, fechas y decimales en el eje, extremos ausentes y
+  duplicados por partición. Una fecha como valor da error 14. En `768e25e7`
+  la media móvil conserva precisión decimal y omite entradas no numéricas.
+  Las 75 combinaciones de valores, operadores y ejes coincidieron con los
+  tres servidores. Otro corpus comprobó la representación decimal después
+  de combinar doubles, Decimal128, ausencias y distintos pesos.
+- En `9f70d140`, las conversiones de Decimal128 conservan anchos, truncan hacia
+  cero y aplican los límites de int, long y double. En 103 de 105 combinaciones
+  por motor y dialecto coincidieron valor, tipo y selección de `onError`.
+  En las otras dos MongoDB puede formar una fecha BSON fuera del intervalo
+  de Python y PyMongo falla al decodificarla con sus opciones predeterminadas.
+  MongoEco llega al límite al construir el datetime y entra en `onError`.
+- En `93a7bb83`, una ruta con doubles etiquetados requiere comparación BSON
+  para rangos y orden. El conteo SQL exacto de `v > 0` omitía infinito
+  positivo. Se reprodujo también un falso negativo al reutilizar la decisión
+  cacheada después de una escritura de otro cliente. La regresión comprueba
+  conteo, orden y límite, modificación, y reapertura con y sin índice.
+- En `9857ca44`, el hash elige qué candidatos comparar en `distinct` y la
+  igualdad BSON decide si conservar el primero. Sobre un corpus con números,
+  binarios, JS con scope, Regex, documentos y arrays hubo 22 clases de igualdad
+  y 20 con collation inglesa de fuerza 1 en todos los motores. SQLite escogió
+  el infinito decimal y el servidor el infinito double de la misma clase
+  según el orden de entrada. El conteo estimado usa el contador de SPI v2.
+  Un consumidor externo independiente devolvió tanto cero como uno.
+
+### Trabajo en función del número de filas
+
+CPython 3.14.5, SQLite 3.53.4 y macOS arm64. Para las ventanas se usaron
+documentos con `_id = v = i`, dos particiones por paridad y tres salidas
+(`$locf`, `$linearFill` y `$expMovingAvg` con N=3). En `deaa3467` cada
+función recibe solo su partición. Se midió el tiempo de consumir todo el
+cursor en tres repeticiones. Para las dos lecturas se midieron cinco
+repeticiones con valores únicos, antes y después en el mismo equipo.
+Los tiempos siguientes son medianas en milisegundos para 80 / 160 / 320 filas.
+
+| Operación | Motor | Antes | Después |
+|---|---|---|---|
+| Tres ventanas | Memory | 18,03 / 65,11 / 247,92 | 2,85 / 5,12 / 9,62 |
+| Tres ventanas | SQLite | 18,50 / 65,20 / 249,80 | 3,22 / 5,67 / 10,46 |
+| Distinct | Memory | 10,25 / 39,20 / 156,20 | 0,95 / 1,65 / 3,04 |
+| Distinct | SQLite | 10,73 / 39,93 / 157,74 | 1,34 / 2,29 / 4,10 |
+| Conteo estimado | Memory | 0,43 / 0,71 / 1,29 | 0,06 / 0,06 / 0,06 |
+| Conteo estimado | SQLite | 1,01 / 1,52 / 2,61 | 0,28 / 0,25 / 0,26 |
+
+A 320 filas, cada ventana pasa de procesar 51.200 entradas a 320. En
+`distinct` desaparecen las 51.040 comparaciones entre valores únicos. Si cada
+entero va seguido de su double equivalente hay una comparación por pareja.
+El conteo pasa de 320 IDs materializados a cero. La ruta Memory sin filtro
+comprueba TTL y plazo antes de usar la longitud de la colección.
+
+### Primera fila, memoria y temporales del cursor
+
+En `a28f01d5` se extrajeron la transformación bajo demanda y el ciclo de vida
+de la ordenación externa. Se midieron tres ejecuciones por combinación con
+160 y 640 documentos, texto de 96 bytes, umbral de spill de 32 documentos y
+batch de una fila. Se abrió el cursor, se leyó una fila y se cerró. El pico
+de memoria Python es el de tracemalloc desde la apertura. Los bytes son la
+suma de tamaños de ficheros temporales al eliminarlos. Todas las rutas
+dejaron el directorio limpio.
+
+| Ruta, 640 documentos | Primera fila Memory / SQLite (ms) | Pico Memory / SQLite (KiB) | Bytes temporales, ambos motores |
+|---|---:|---:|---|
+| Etapa streaming | 0,99 / 2,00 | 27 / 48 | 0 |
+| Ordenación externa | 99,70 / 85,82 | 2.911 / 2.800 | 89.914 en runs |
+| Agrupación de 640 claves | 258,57 / 232,37 | 4.305 / 4.244 | 193.070 en particiones y 125.222 en runs |
+| Spill genérico de una ventana | 115,18 / 101,03 | 903 / 912 | 97.486 en copia y recarga del resultado |
+
+Antes de la extracción, el volumen temporal era idéntico. En Memory la
+ordenación externa tardaba 97,34 ms y en SQLite 86,27 ms. La extracción cambia
+la propiedad de la ejecución y conserva el perfil de coste observado. El spill
+genérico sigue requiriendo materializar el resultado. Estas cifras excluyen
+asignaciones nativas de SQLite y RSS. El focal de cursor, spill, plazos y UUID
+con el SDK real pasó con 316 pruebas y 46 subpruebas.
