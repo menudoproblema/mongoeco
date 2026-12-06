@@ -973,11 +973,11 @@ class AggregationExpressionBasicsTests(unittest.TestCase):
     def test_set_window_fields_supports_locf_and_linear_fill(self):
         result = apply_pipeline(
             [
-                {"_id": "1", "group": "a", "value": 10},
-                {"_id": "2", "group": "a", "value": None},
-                {"_id": "3", "group": "a", "value": 30},
-                {"_id": "4", "group": "a", "value": None},
-                {"_id": "5", "group": "a", "value": 50},
+                {"_id": 1, "group": "a", "value": 10},
+                {"_id": 2, "group": "a", "value": None},
+                {"_id": 3, "group": "a", "value": 30},
+                {"_id": 4, "group": "a", "value": None},
+                {"_id": 5, "group": "a", "value": 50},
             ],
             [
                 {
@@ -996,20 +996,22 @@ class AggregationExpressionBasicsTests(unittest.TestCase):
         self.assertEqual(
             result,
             [
-                {"_id": "1", "group": "a", "value": 10, "carry": 10, "interpolated": 10},
-                {"_id": "2", "group": "a", "value": None, "carry": 10, "interpolated": 20.0},
-                {"_id": "3", "group": "a", "value": 30, "carry": 30, "interpolated": 30},
-                {"_id": "4", "group": "a", "value": None, "carry": 30, "interpolated": 40.0},
-                {"_id": "5", "group": "a", "value": 50, "carry": 50, "interpolated": 50},
+                {"_id": 1, "group": "a", "value": 10, "carry": 10, "interpolated": 10},
+                {"_id": 2, "group": "a", "value": None, "carry": 10, "interpolated": 20.0},
+                {"_id": 3, "group": "a", "value": 30, "carry": 30, "interpolated": 30},
+                {"_id": 4, "group": "a", "value": None, "carry": 30, "interpolated": 40.0},
+                {"_id": 5, "group": "a", "value": 50, "carry": 50, "interpolated": 50},
             ],
         )
 
     def test_set_window_fields_locf_and_linear_fill_reject_invalid_payloads(self):
-        with self.assertRaises(OperationFailure):
+        self.assertEqual(
             apply_pipeline(
-                [{"_id": "1", "value": 10}],
+                [{"value": 10}],
                 [{"$setWindowFields": {"output": {"result": {"$locf": "$value"}}}}],
-            )
+            ),
+            [{"value": 10, "result": 10}],
+        )
         with self.assertRaises(OperationFailure):
             apply_pipeline(
                 [{"_id": "1", "value": 10}],
@@ -1027,26 +1029,23 @@ class AggregationExpressionBasicsTests(unittest.TestCase):
             [None, 10, 10, 20],
         )
         self.assertEqual(
-            grouping_stages._apply_linear_fill([10, None, 30, 40]),
+            grouping_stages._apply_linear_fill([10, None, 30, 40], [0, 1, 2, 3]),
             [10, 20.0, 30, 40],
         )
 
         start = datetime.datetime(2026, 4, 1, tzinfo=datetime.UTC)
         end = datetime.datetime(2026, 4, 3, tzinfo=datetime.UTC)
-        filled = grouping_stages._apply_linear_fill([start, None, end])
         self.assertEqual(
-            filled,
-            [
-                start,
-                datetime.datetime(2026, 4, 2, tzinfo=datetime.UTC),
-                end,
-            ],
+            grouping_stages._apply_linear_fill(
+                [10, None, 30], [start, start + datetime.timedelta(hours=12), end]
+            ),
+            [10, 15.0, 30],
         )
-        self.assertEqual(grouping_stages._apply_linear_fill([10, 20]), [10, 20])
-        with self.assertRaises(OperationFailure):
-            grouping_stages._apply_linear_fill([True, None, 3])
-        with self.assertRaises(OperationFailure):
-            grouping_stages._apply_linear_fill([1, None, True])
+        self.assertEqual(grouping_stages._apply_linear_fill([10, 20], [1, 2]), [10, 20])
+        for invalid in ([True, None, 3], [1, None, True], [start, None, end]):
+            with self.assertRaises(OperationFailure) as raised:
+                grouping_stages._apply_linear_fill(invalid, [1, 2, 3])
+            self.assertEqual(raised.exception.code, 14)
 
     def test_set_window_fields_supports_exp_moving_avg(self):
         result = apply_pipeline(

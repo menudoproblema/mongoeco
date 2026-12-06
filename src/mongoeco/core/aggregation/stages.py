@@ -78,6 +78,7 @@ from mongoeco.core.geo import (
 )
 from mongoeco.core.operation_limits import enforce_deadline
 from mongoeco.core.paths import get_document_value, set_document_value
+from mongoeco.core.server_errors import server_error
 from mongoeco.core.sorting import sort_documents, sort_documents_window
 from mongoeco.core.work_control import DeadlineCheckpoint, iter_with_deadline
 from mongoeco.errors import OperationFailure
@@ -626,54 +627,94 @@ def _stage_fill(
 ) -> list[Document]:
     if not isinstance(spec, dict):
         raise OperationFailure("$fill requires a document specification")
-    sort_by = spec.get("sortBy")
-    if not isinstance(sort_by, dict) or len(sort_by) != 1:
-        raise OperationFailure("$fill sortBy must be a single-field document")
-    sort_field, sort_direction = next(iter(sort_by.items()))
-    if sort_direction not in (1, -1) or isinstance(sort_direction, bool):
-        raise OperationFailure("$fill sortBy directions must be 1 or -1")
-    partition_by_fields = spec.get("partitionByFields", [])
-    if partition_by_fields is None:
-        partition_by_fields = []
-    if not isinstance(partition_by_fields, list) or not all(
-        isinstance(item, str) and item for item in partition_by_fields
-    ):
-        raise OperationFailure(
-            "$fill partitionByFields must be a list of non-empty strings"
-        )
-    output = spec.get("output")
+    unknown = spec.keys() - {"sortBy", "partitionBy", "partitionByFields", "output"}
+    if unknown:
+        message = f"Unknown $fill field: {min(unknown)}"
+        raise server_error(message, code=40415)
+    if "output" not in spec:
+        message = "Missing required $fill output"
+        raise server_error(message, code=40414)
+    output = spec["output"]
     if not isinstance(output, dict) or not output:
-        raise OperationFailure("$fill output must be a non-empty document")
+        message = "$fill output must be a non-empty document"
+        raise server_error(message, code=6050203)
 
-    grouped: dict[tuple[object, ...], list[Document]] = {}
-    checkpoint = DeadlineCheckpoint(context.deadline)
-    for document in iter_with_deadline(documents, context.deadline):
-        key = tuple(_partition_value(document, path) for path in partition_by_fields)
-        grouped.setdefault(key, []).append(deepcopy(document))
+    window_outputs, replacements = _fill_outputs(output)
+    window = _fill_window_spec(spec, window_outputs, context.dialect)
+    if window_outputs:
+        documents = _stage_set_window_fields(documents, window, context)
+    if replacements:
+        documents = _stage_add_fields(documents, replacements, context)
+    return documents
 
-    result: list[Document] = []
-    for partition_documents in iter_with_deadline(
-        grouped.values(),
-        context.deadline,
-    ):
 
-        ordered = sort_documents(
-            partition_documents,
-            [(sort_field, sort_direction)],
-            dialect=context.dialect,
-            collation=context.collation,
-            deadline=context.deadline,
-        )
-        for field, field_spec in output.items():
-            checkpoint()
-            _apply_fill_output(
-                ordered,
-                field,
-                field_spec,
-                deadline=context.deadline,
-            )
-        result.extend(ordered)
-    return result
+
+def _fill_outputs(output):
+    window_outputs = {}
+    replacements = {}
+    for field, mode in output.items():
+        if not isinstance(mode, dict):
+            message = "$fill output fields must be documents"
+            raise server_error(message, code=6050200)
+        if mode.keys() - {"method", "value"}:
+            message = "Unknown $fill output option"
+            raise server_error(message, code=40415)
+        if "value" in mode and "method" in mode:
+            message = "$fill output requires only one of method or value"
+            raise server_error(message, code=6050201)
+        if "value" in mode:
+            replacements[field] = {"$ifNull": ["$" + field, mode["value"]]}
+        elif "method" in mode:
+            method = mode["method"]
+            if not isinstance(method, str):
+                message = "$fill method must be a string"
+                raise server_error(message, code=14)
+            if method not in {"locf", "linear"}:
+                message = "$fill output supports only value, locf or linear"
+                raise server_error(message, code=6050202)
+            operator = "$locf" if method == "locf" else "$linearFill"
+            window_outputs[field] = {operator: "$" + field}
+
+    return window_outputs, replacements
+
+
+def _fill_window_spec(spec, window_outputs, dialect):
+    window = {"output": window_outputs}
+    if "partitionBy" in spec:
+        partition = spec["partitionBy"]
+        if not isinstance(partition, (dict, str)):
+            message = "$fill partitionBy must be an object or a field reference"
+            raise server_error(message, code=14)
+        window["partitionBy"] = partition
+    if "partitionByFields" in spec:
+        paths = spec["partitionByFields"]
+        if paths is None and dialect.key != "7.0":
+            paths = []
+        if not isinstance(paths, list):
+            message = "$fill partitionByFields must be a list"
+            raise server_error(message, code=10065 if dialect.key == "7.0" else 14)
+        if "partitionBy" in window:
+            message = "$fill accepts just one partition specification"
+            raise server_error(message, code=6050204)
+        for path in paths:
+            if not isinstance(path, str) or not path:
+                message = "$fill partitionByFields must be a list of non-empty strings"
+                raise server_error(message, code=40352 if path == "" else 14)
+        if paths:
+            window["partitionBy"] = {str(i): "$" + path for i, path in enumerate(paths)}
+    if "sortBy" in spec:
+        sort = spec["sortBy"]
+        if not isinstance(sort, dict):
+            message = "$fill sortBy must be a document"
+            raise server_error(message, code=14)
+        if (window_outputs or dialect.key == "9.0") and any(
+            isinstance(direction, bool) or direction not in (1, -1)
+            for direction in sort.values()
+        ):
+            message = "$fill sortBy directions must be 1 or -1"
+            raise server_error(message, code=15975)
+        window["sortBy"] = sort
+    return window
 
 
 def _stage_geo_near(
@@ -968,11 +1009,6 @@ def _redact_descended_value(
     return deepcopy(value)
 
 
-def _partition_value(document: Document, path: str) -> object | None:
-    found, value = get_document_value(document, path)
-    return value if found else None
-
-
 def _require_densify_value(document: Document, field: str) -> object:
     found, value = get_document_value(document, field)
     if not found:
@@ -1032,85 +1068,6 @@ def _densify_datetime_delta(step: int | float, unit: str | None) -> datetime.tim
 
 def _densify_value_leq(left: object, right: object) -> bool:
     return bool(left <= right)
-
-
-def _apply_fill_output(
-    documents: list[Document],
-    field: str,
-    field_spec: object,
-    *,
-    deadline: float | None = None,
-) -> None:
-    if not isinstance(field_spec, dict):
-        raise OperationFailure("$fill output fields must be documents")
-    if "value" in field_spec:
-        replacement = field_spec["value"]
-        for document in iter_with_deadline(documents, deadline):
-            found, current = get_document_value(document, field)
-            if not found or current is None:
-                set_document_value(document, field, deepcopy(replacement))
-        return
-    method = field_spec.get("method")
-    if method == "locf":
-        previous: object | None = None
-        for document in iter_with_deadline(documents, deadline):
-            found, current = get_document_value(document, field)
-            if found and current is not None:
-                previous = current
-                continue
-            if previous is not None:
-                set_document_value(document, field, deepcopy(previous))
-        return
-    if method == "linear":
-        _apply_linear_fill(documents, field, deadline=deadline)
-        return
-    raise OperationFailure("$fill output supports only value, locf or linear")
-
-
-def _apply_linear_fill(
-    documents: list[Document],
-    field: str,
-    *,
-    deadline: float | None = None,
-) -> None:
-    known_points: list[tuple[int, object]] = []
-    for index, document in enumerate(iter_with_deadline(documents, deadline)):
-        found, current = get_document_value(document, field)
-        if found and current is not None:
-            known_points.append((index, current))
-    checkpoint = DeadlineCheckpoint(deadline)
-    for point_index, (left_index, left_input) in enumerate(known_points[:-1]):
-        checkpoint()
-        left_value = unwrap_bson_numeric(left_input)
-        right_index, right_value = known_points[point_index + 1]
-        gap = right_index - left_index
-        if gap <= 1:
-            continue
-        if isinstance(left_value, datetime.datetime) and isinstance(
-            right_value, datetime.datetime
-        ):
-            total = (right_value - left_value).total_seconds()
-            for offset in range(1, gap):
-                checkpoint()
-                set_document_value(
-                    documents[left_index + offset],
-                    field,
-                    left_value + datetime.timedelta(seconds=(total * offset) / gap),
-                )
-            continue
-        right_value = unwrap_bson_numeric(right_value)
-        if not isinstance(left_value, (int, float)) or not isinstance(
-            right_value, (int, float)
-        ):
-            raise OperationFailure(
-                "$fill linear currently supports only numeric or date values"
-            )
-        step = (right_value - left_value) / gap
-        for offset in range(1, gap):
-            checkpoint()
-            set_document_value(
-                documents[left_index + offset], field, left_value + (step * offset)
-            )
 
 
 AGGREGATION_STAGE_SPECS: dict[str, AggregationStageSpec] = {

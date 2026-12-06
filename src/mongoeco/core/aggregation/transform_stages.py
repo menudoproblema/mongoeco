@@ -133,12 +133,12 @@ class _AddedFields:
     def from_spec(cls, spec):
         if not isinstance(spec, dict):
             message = "$addFields requires a document specification"
-            raise OperationFailure(message)
+            raise server_error(message, code=40272)
         root = cls()
         for path, expression in spec.items():
             if not isinstance(path, str):
                 message = "$addFields field names must be strings"
-                raise OperationFailure(message)
+                raise server_error(message, code=2)
             if not path or path.endswith("."):
                 message = f"Invalid field path '{path}'"
                 raise server_error(message, code=40353 if path else 40352)

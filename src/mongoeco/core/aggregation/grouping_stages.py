@@ -6,7 +6,6 @@ import math
 from collections.abc import Iterable
 from copy import deepcopy
 from functools import cmp_to_key
-from itertools import pairwise
 from typing import Any
 
 from mongoeco.compat import MONGODB_DIALECT_70, MongoDialect
@@ -45,7 +44,13 @@ from mongoeco.core.aggregation.runtime import (
     evaluate_expression,
 )
 from mongoeco.core.bson_scalars import (
+    bson_add,
     bson_datetime_milliseconds,
+    bson_divide,
+    bson_multiply,
+    bson_subtract,
+    compare_bson_numeric,
+    is_bson_numeric,
     unwrap_bson_numeric,
     wrap_bson_numeric,
 )
@@ -102,48 +107,47 @@ def _apply_locf_fill(
     return filled
 
 
-def _apply_linear_fill(
-    values: list[Any],
-    *,
-    deadline: float | None = None,
-) -> list[Any]:
-    filled = [_copy_if_mutable(value) for value in iter_with_deadline(values, deadline)]
-    known_points = [
-        (index, value)
-        for index, value in enumerate(iter_with_deadline(values, deadline))
-        if value is not None
-    ]
+def _apply_linear_fill(values, coordinates, *, deadline=None):
+    """Fill interior gaps using distances on one sorted numeric or date axis."""
+    filled = list(values)
     checkpoint = DeadlineCheckpoint(deadline)
-    for point_index, (left_index, left_input) in enumerate(known_points[:-1]):
+    left = None
+    date_axis = bool(coordinates) and isinstance(coordinates[0], datetime.datetime)
+    positions = []
+    for index, (axis_value, value) in enumerate(zip(coordinates, values, strict=True)):
         checkpoint()
-        left_value = unwrap_bson_numeric(left_input)
-        right_index, right_value = known_points[point_index + 1]
-        gap = right_index - left_index
-        if gap <= 1:
+        if date_axis and isinstance(axis_value, datetime.datetime):
+            coordinate = bson_datetime_milliseconds(axis_value)
+        elif not date_axis and is_bson_numeric(axis_value):
+            coordinate = axis_value
+        else:
+            message = "$linearFill sort field must contain numbers or dates of one type"
+            raise server_error(message, code=14)
+        if positions and compare_bson_numeric(positions[-1], coordinate) == 0:
+            message = (
+                "There can be no repeated values in the sort field "
+                "in the same partition"
+            )
+            raise server_error(message, code=6050106)
+        positions.append(coordinate)
+        if value is None:
             continue
-        if isinstance(left_value, datetime.datetime) and isinstance(
-            right_value, datetime.datetime
-        ):
-            total = (right_value - left_value).total_seconds()
-            for offset in range(1, gap):
+        if not is_bson_numeric(value):
+            message = "$linearFill requires numeric values or null"
+            raise server_error(message, code=14)
+        if left is not None and left + 1 < index:
+            span = bson_subtract(coordinate, positions[left], promote_overflow=True)
+            rise = bson_subtract(value, values[left], promote_overflow=True)
+            for offset in range(left + 1, index):
                 checkpoint()
-                filled[left_index + offset] = left_value + datetime.timedelta(
-                    seconds=(total * offset) / gap
+                distance = bson_subtract(
+                    positions[offset], positions[left], promote_overflow=True
                 )
-            continue
-        right_value = unwrap_bson_numeric(right_value)
-        if not isinstance(left_value, (int, float)) or isinstance(left_value, bool):
-            raise OperationFailure(
-                "$linearFill currently supports only numeric or date values"
-            )
-        if not isinstance(right_value, (int, float)) or isinstance(right_value, bool):
-            raise OperationFailure(
-                "$linearFill currently supports only numeric or date values"
-            )
-        step = (right_value - left_value) / gap
-        for offset in range(1, gap):
-            checkpoint()
-            filled[left_index + offset] = left_value + (step * offset)
+                delta = bson_divide(
+                    bson_multiply(distance, rise, promote_overflow=True), span
+                )
+                filled[offset] = bson_add(values[left], delta, promote_overflow=True)
+        left = index
     return filled
 
 
@@ -443,6 +447,14 @@ def validate_window_fill_sort(spec: object) -> None:
     for output in spec["output"].values():
         if not isinstance(output, dict):
             continue
+        if "$expMovingAvg" in output and not sort:
+            message = "$expMovingAvg requires an explicit 'sortBy'"
+            raise server_error(message, code=9)
+        if "window" in output:
+            for operator in ("$linearFill", "$locf", "$expMovingAvg"):
+                if operator in output:
+                    message = f"'window' field is not allowed in {operator}"
+                    raise server_error(message, code=9)
         if "$shift" in output and not sort:
             message = "'$shift' requires a sortBy"
             raise server_error(message, code=9)
@@ -1146,17 +1158,6 @@ def _apply_set_window_fields(  # noqa: PLR0913
             if sort_spec is not None
             else []
         )
-        if any(item[0] == "$linearFill" for item in prepared_window_outputs.values()):
-            for left, right in pairwise(window_sort_keys):
-                checkpoint()
-                if _window_sort_keys_equal(
-                    left, right, dialect=dialect, collation=collation
-                ):
-                    message = (
-                        "There can be no repeated values in the sort field "
-                        "in the same partition"
-                    )
-                    raise server_error(message, code=6050106)
         ranks, dense_ranks = _precompute_window_ranks(
             window_sort_keys,
             dialect=dialect,
@@ -1228,12 +1229,6 @@ def _apply_set_window_fields(  # noqa: PLR0913
                     continue
                 if operator in {"$locf", "$linearFill", "$expMovingAvg"}:
                     if field not in partition_outputs:
-                        if sort_spec is None:
-                            message = f"{operator} requires sortBy"
-                            raise OperationFailure(message)
-                        if window is not None:
-                            message = f"{operator} does not support an explicit window"
-                            raise OperationFailure(message)
                         if operator == "$expMovingAvg":
                             values = _apply_exp_moving_avg(
                                 ordered, expression, variables, dialect=dialect,
@@ -1246,11 +1241,16 @@ def _apply_set_window_fields(  # noqa: PLR0913
                                 ))
                                 for candidate in iter_with_deadline(ordered, deadline)
                             ]
-                            fill = (
-                                _apply_locf_fill if operator == "$locf"
-                                else _apply_linear_fill
-                            )
-                            values = fill(partition_values, deadline=deadline)
+                            if operator == "$locf":
+                                values = _apply_locf_fill(
+                                    partition_values, deadline=deadline
+                                )
+                            else:
+                                values = _apply_linear_fill(
+                                    partition_values,
+                                    [key[0] for key in window_sort_keys],
+                                    deadline=deadline,
+                                )
                         partition_outputs[field] = values
                     set_document_value(
                         enriched, field, partition_outputs[field][current_index]

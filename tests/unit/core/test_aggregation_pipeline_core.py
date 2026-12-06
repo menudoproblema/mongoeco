@@ -5,7 +5,6 @@ from unittest.mock import patch
 
 from mongoeco.compat import MongoDialect, MONGODB_DIALECT_70
 from mongoeco.core.aggregation.stages import (
-    _apply_fill_output,
     _densify_datetime_delta,
     _require_densify_value,
     _resolve_densify_bounds,
@@ -549,26 +548,21 @@ class AggregationPipelineCoreTests(unittest.TestCase):
                 ],
             )
 
-        with self.assertRaisesRegex(
-            OperationFailure, 'sortBy must be a single-field document'
-        ):
+        self.assertEqual(
             apply_pipeline(
                 [{'order': 1}],
                 [{'$fill': {'sortBy': {}, 'output': {'x': {'value': 1}}}}],
-            )
+            ),
+            [{'order': 1, 'x': 1}],
+        )
         with self.assertRaisesRegex(
             OperationFailure, 'sortBy directions must be 1 or -1'
         ):
             apply_pipeline(
                 [{'order': 1}],
-                [
-                    {
-                        '$fill': {
-                            'sortBy': {'order': 0},
-                            'output': {'x': {'value': 1}},
-                        }
-                    }
-                ],
+                [{'$fill': {
+                    'sortBy': {'order': 0}, 'output': {'x': {'method': 'locf'}}
+                }}],
             )
         with self.assertRaisesRegex(
             OperationFailure, 'partitionByFields must be a list'
@@ -618,26 +612,16 @@ class AggregationPipelineCoreTests(unittest.TestCase):
             {'order': 2, 'value': None},
             {'order': 3, 'value': datetime.datetime(2024, 1, 1, 0, 0, 10)},
         ]
-        _apply_fill_output(linear_docs, 'value', {'method': 'linear'})
-        self.assertEqual(
-            linear_docs[1]['value'], datetime.datetime(2024, 1, 1, 0, 0, 5)
-        )
-        with self.assertRaisesRegex(
-            OperationFailure, 'supports only value, locf or linear'
+        for docs, field_spec, code in (
+            (linear_docs, {'method': 'linear'}, 14),
+            (linear_docs, {'method': 'future'}, 6050202),
+            (linear_docs, 1, 6050200),
         ):
-            _apply_fill_output([{'x': None}], 'x', {'method': 'future'})
-        with self.assertRaisesRegex(
-            OperationFailure, 'output fields must be documents'
-        ):
-            _apply_fill_output([{'x': None}], 'x', 1)
-        with self.assertRaisesRegex(
-            OperationFailure, 'supports only numeric or date values'
-        ):
-            _apply_fill_output(
-                [{'x': 'a'}, {'x': None}, {'x': 'b'}],
-                'x',
-                {'method': 'linear'},
-            )
+            with self.assertRaises(OperationFailure) as raised:
+                apply_pipeline(docs, [{'$fill': {
+                    'sortBy': {'order': 1}, 'output': {'value': field_spec}
+                }}])
+            self.assertEqual(raised.exception.code, code)
 
     def test_densify_and_fill_cover_none_partition_fields_and_gap_skips(self):
         result = apply_pipeline(
@@ -660,7 +644,7 @@ class AggregationPipelineCoreTests(unittest.TestCase):
                 {
                     '$fill': {
                         'sortBy': {'order': 1},
-                        'partitionByFields': None,
+                        'partitionByFields': [],
                         'output': {'value': {'method': 'locf'}},
                     }
                 }
@@ -690,11 +674,13 @@ class AggregationPipelineCoreTests(unittest.TestCase):
         )
 
         docs = [{'value': None}, {'value': 2}, {}]
-        _apply_fill_output(docs, 'value', {'value': 7})
+        docs = apply_pipeline(docs, [{'$fill': {'output': {'value': {'value': 7}}}}])
         self.assertEqual(docs, [{'value': 7}, {'value': 2}, {'value': 7}])
 
         adjacent = [{'value': 1}, {'value': 2}]
-        _apply_fill_output(adjacent, 'value', {'method': 'linear'})
+        adjacent = apply_pipeline(adjacent, [{'$fill': {
+            'sortBy': {'value': 1}, 'output': {'value': {'method': 'linear'}}
+        }}])
         self.assertEqual(adjacent, [{'value': 1}, {'value': 2}])
 
     def test_pipeline_supports_coll_stats_stage_with_count_and_storage_stats(
