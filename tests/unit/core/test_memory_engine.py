@@ -940,14 +940,18 @@ class MemoryEngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(found, {"_id": doc_id, "kind": "event"})
 
     async def test_get_document_uses_is_none_check_for_storage_payload(self):
+        class FalseyPayload(dict):
+            def __bool__(self):
+                return False
+
         engine = MemoryEngine()
         await engine.connect()
         try:
             with engine._meta_lock:
                 engine._storage.setdefault("db", {}).setdefault("coll", {})[
                     engine._storage_key("empty")
-                ] = {}
-            found = await engine.get_document("db", "coll", "empty")
+                ] = FalseyPayload(_id="empty")
+            found = await engine.get_document("db", "coll", "empty", projection={"_id": 0})
         finally:
             await engine.disconnect()
 
