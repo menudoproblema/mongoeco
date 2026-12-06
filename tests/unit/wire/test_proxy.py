@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from mongoeco.core.bson_scalars import BsonInt64
 from mongoeco.errors import (
     ExecutionTimeout,
     MongoEcoError,
@@ -561,7 +562,13 @@ class WireProxyUnitTests(unittest.TestCase):
 
         session = store.resolve_for_command(
             proxy._client,
-            {"lsid": lsid, "find": "events", "startTransaction": True, "autocommit": False},
+            {
+                "lsid": lsid,
+                "find": "events",
+                "txnNumber": BsonInt64(1),
+                "startTransaction": True,
+                "autocommit": False,
+            },
             capability=capability,
         )
         self.assertIsNotNone(session)
@@ -570,7 +577,12 @@ class WireProxyUnitTests(unittest.TestCase):
 
         same_session = store.resolve_for_command(
             proxy._client,
-            {"lsid": lsid, "find": "events"},
+            {
+                "lsid": lsid,
+                "find": "events",
+                "autocommit": False,
+                "txnNumber": BsonInt64(1),
+            },
             capability=capability,
         )
         self.assertIs(session, same_session)
@@ -736,6 +748,7 @@ class WireProxyUnitTests(unittest.TestCase):
             {
                 "lsid": transactional_lsid,
                 "find": "events",
+                "txnNumber": BsonInt64(1),
                 "startTransaction": True,
                 "autocommit": False,
             },
@@ -1843,7 +1856,13 @@ class WireProxyAsyncUnitTests(unittest.IsolatedAsyncioTestCase):
         lsid = {"id": "wire-txn"}
         session = proxy._session_store.resolve_for_command(
             proxy._client,
-            {"lsid": lsid, "find": "events", "startTransaction": True, "autocommit": False},
+            {
+                "lsid": lsid,
+                "find": "events",
+                "txnNumber": BsonInt64(1),
+                "startTransaction": True,
+                "autocommit": False,
+            },
             capability=resolve_wire_command_capability("find"),
             connection=connection,
         )
@@ -1856,7 +1875,13 @@ class WireProxyAsyncUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(killed["cursorsKilled"], [cursor_id])
 
         committed = await proxy._executor.execute_command(
-            {"commitTransaction": 1, "$db": "admin", "lsid": lsid},
+            {
+                "commitTransaction": 1,
+                "$db": "admin",
+                "lsid": lsid,
+                "txnNumber": BsonInt64(1),
+                "autocommit": False,
+            },
             connection=connection,
         )
         self.assertEqual(committed, {"ok": 1.0})
@@ -1864,12 +1889,24 @@ class WireProxyAsyncUnitTests(unittest.IsolatedAsyncioTestCase):
 
         proxy._session_store.resolve_for_command(
             proxy._client,
-            {"lsid": lsid, "find": "events", "startTransaction": True, "autocommit": False},
+            {
+                "lsid": lsid,
+                "find": "events",
+                "txnNumber": BsonInt64(2),
+                "startTransaction": True,
+                "autocommit": False,
+            },
             capability=resolve_wire_command_capability("find"),
             connection=connection,
         )
         aborted = await proxy._executor.execute_command(
-            {"abortTransaction": 1, "$db": "admin", "lsid": lsid},
+            {
+                "abortTransaction": 1,
+                "$db": "admin",
+                "lsid": lsid,
+                "txnNumber": BsonInt64(2),
+                "autocommit": False,
+            },
             connection=connection,
         )
         self.assertEqual(aborted, {"ok": 1.0})

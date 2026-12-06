@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable  # noqa: TC003 - introspectable annotations
+from dataclasses import replace
 from typing import Any
 
-from mongoeco.api import AsyncMongoClient
+from mongoeco.api import AsyncMongoClient  # noqa: TC001 - introspected
 from mongoeco.core.expression_context import execution_now_scope
 from mongoeco.errors import OperationFailure
 from mongoeco.wire._executor_handlers import WireSpecialCommandHandlers
@@ -56,8 +57,15 @@ class WireCommandExecutor:
 
     async def execute_prepared(self, context: WireRequestContext) -> dict[str, Any]:
         """Execute the context already normalized for this request."""
-        with execution_now_scope(context.execution_context.now):
-            return await self._handlers.dispatch(context)
+        async with self._session_store.checkout(context):
+            session = self._session_store.resolve_for_command(
+                self._client, context.raw_body, capability=context.capability,
+                connection=context.connection,
+            )
+            if session is not None:
+                context = replace(context, session=session)
+            with execution_now_scope(context.execution_context.now):
+                return await self._handlers.dispatch(context)
 
     async def execute_legacy_query(
         self,
@@ -90,7 +98,6 @@ class WireCommandExecutor:
             db_name=db_name,
             client=self._client,
             surface=self._surface,
-            session_store=self._session_store,
             auth=self._auth,
             on_normalized=on_normalized,
         )

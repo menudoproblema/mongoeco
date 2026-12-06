@@ -325,6 +325,15 @@ class ClientSession:
             context={"errorLabels": [_TRANSIENT_TRANSACTION_ERROR]},
         )
 
+    def _start_numbered_transaction(self, number: int) -> None:
+        previous = self.transaction_number
+        self._state.transaction.number = number - 1
+        try:
+            self.start_transaction()
+        except BaseException:
+            self._state.transaction.number = previous
+            raise
+
     def start_transaction(
         self,
         *,

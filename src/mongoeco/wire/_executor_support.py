@@ -41,7 +41,6 @@ def build_request_context(
     db_name: str | None,
     client: AsyncMongoClient,
     surface: WireSurface,
-    session_store,
     auth: WireAuthenticationService,
     on_normalized: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> WireRequestContext:
@@ -91,12 +90,6 @@ def build_request_context(
         and command_name != "connectionStatus"
     ):
         auth.require_authenticated(connection, command_name)
-    session = session_store.resolve_for_command(
-        client,
-        body,
-        capability=capability,
-        connection=connection,
-    )
     now = client._resolve_now()
     return WireRequestContext(
         db_name=db_name,
@@ -105,7 +98,6 @@ def build_request_context(
         raw_body=body,
         capability=capability,
         connection=connection,
-        session=session,
         execution_context=ExpressionExecutionContext(now=now),
     )
 
