@@ -103,7 +103,8 @@ def sort_requires_python(
                 OR (
                     json_type(document, {path_literal}) = 'object'
                     AND {type_expression_sql(field)} IN (
-                        '', 'int64', 'decimal', 'decimal128', 'decimal128_public'
+                        '', 'int32', 'int64', 'double', 'decimal',
+                        'decimal128', 'decimal128_public'
                     )
                 )
               )

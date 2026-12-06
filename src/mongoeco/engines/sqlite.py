@@ -626,6 +626,11 @@ class SQLiteEngine(AsyncStorageEngine):
     def _collection_features_cache(
         self,
     ) -> dict[tuple[str, str, str], bool | str]:
+        connection = getattr(self._thread_local, "connection", None)
+        if connection is None:
+            connection = self._connection
+        if isinstance(connection, SQLiteConnection):
+            return connection.collection_features
         return self._cache_state.collection_features_cache
 
     @property
@@ -2907,15 +2912,12 @@ class SQLiteEngine(AsyncStorageEngine):
                     db_name,
                     coll_name,
                     field,
-                    value_type,
+                    (
+                        "int32", "int64", "double", "decimal",
+                        "decimal128", "decimal128_public",
+                    ),
                 )
                 for field in self._plan_fields(plan)
-                for value_type in (
-                    "int64",
-                    "decimal",
-                    "decimal128",
-                    "decimal128_public",
-                )
             )
         except RuntimeError:
             # Pure planner tests may compile against an unconnected empty engine.
@@ -3388,6 +3390,14 @@ class SQLiteEngine(AsyncStorageEngine):
         select_clause: str = "document",
         hint: str | IndexKeySpec | None = None,
     ) -> SQLiteReadExecutionPlan:
+        # Exact JSON1 pushdown depends on the BSON types observed on disk.
+        # Refresh the connection that will execute this plan, including readers
+        # on an older WAL snapshot and plans prepared without an index lookup.
+        conn = getattr(self._thread_local, "connection", None)
+        if conn is None:
+            conn = self._connection
+        if isinstance(conn, SQLiteConnection) and conn.collection_features:
+            conn.refresh_catalog_validity()
         return _sqlite_runtime_compile_read_execution_plan(
             self,
             db_name,

@@ -24,6 +24,7 @@ class SQLiteConnection(sqlite3.Connection):
         self.index_catalogs: dict[
             tuple[str, str], tuple[int, list[EngineIndexRecord]]
         ] = {}
+        self.collection_features: dict[tuple[str, str, str], bool | str] = {}
         self.vector_backends: dict[tuple[str, str], SQLiteVectorBackendState] = {}
         self._vector_data_version: int | None = None
         self.transaction_cache: SQLiteCacheState | None = None
@@ -39,6 +40,7 @@ class SQLiteConnection(sqlite3.Connection):
         version = self.execute("PRAGMA main.data_version").fetchone()[0]
         if version != self._catalog_data_version:
             self.index_catalogs.clear()
+            self.collection_features.clear()
             self._catalog_data_version = version
 
     def refresh_vector_validity(self) -> None:
@@ -53,6 +55,7 @@ class SQLiteConnection(sqlite3.Connection):
             super().close()
         finally:
             self.index_catalogs.clear()
+            self.collection_features.clear()
             self._catalog_data_version = None
             self.vector_backends.clear()
             self.transaction_cache = None
@@ -82,6 +85,7 @@ def sqlite_read_scope(conn: sqlite3.Connection | None) -> Iterator[None]:
             error.add_note(f"SQLite read scope cleanup failed: {cleanup_error}")
         if isinstance(conn, SQLiteConnection):
             conn.index_catalogs.clear()
+            conn.collection_features.clear()
         raise
     else:
         conn.execute("RELEASE SAVEPOINT mongoeco_catalog_read")
