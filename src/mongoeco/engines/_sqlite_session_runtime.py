@@ -162,6 +162,7 @@ class SQLiteSessionRuntime:
         if context.get_engine_context(self._engine._engine_key()) is None:
             msg = "This session was not created by this SQLiteEngine"
             raise InvalidOperation(msg)
+        context._ensure_transaction_available()
 
     def _ensure_transaction_session_can_use_engine(
         self, context: ClientSession | None

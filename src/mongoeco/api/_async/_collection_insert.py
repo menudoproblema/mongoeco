@@ -79,6 +79,8 @@ async def execute_insert_many(  # noqa: PLR0913, PLR0915 - one public batch owns
     inserted = []
 
     def failed(index, error):
+        if session is not None and isinstance(error, DuplicateKeyError):
+            session._abort_on_duplicate()
         errors.append(
             WriteErrorEntry(
                 index=index,
@@ -171,7 +173,7 @@ async def execute_insert_many(  # noqa: PLR0913, PLR0915 - one public batch owns
                         )
                     else:
                         failed(index, duplicate_key_error(outcome, "Duplicate key"))
-                if ordered and errors:
+                if errors and (ordered or (session and session._transaction_aborted)):
                     break
             return
         if len(outcomes) > len(batch) or (
@@ -218,6 +220,8 @@ async def execute_insert_many(  # noqa: PLR0913, PLR0915 - one public batch owns
             while pending and (not ordered or not errors):
                 batch, offset = pending.pop()
                 await insert_batch(batch, offset)
+                if session is not None and session._transaction_aborted:
+                    break
         collection._record_operation_metadata(
             operation="insert_many", comment=comment, session=session
         )

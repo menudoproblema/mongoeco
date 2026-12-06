@@ -179,7 +179,7 @@ class DatabaseAdminWriteCommandService:
                 command_failure = record_write_failure(
                     write_errors, exc, index=index, first_failure=command_failure
                 )
-                if ordered:
+                if ordered or (session is not None and session._transaction_aborted):
                     break
         if command_failure is not None:
             raise command_failure
@@ -265,7 +265,7 @@ class DatabaseAdminWriteCommandService:
                 command_failure = record_write_failure(
                     write_errors, exc, index=index, first_failure=command_failure
                 )
-                if ordered:
+                if ordered or (session is not None and session._transaction_aborted):
                     break
         if command_failure is not None:
             raise command_failure
@@ -334,7 +334,7 @@ class DatabaseAdminWriteCommandService:
                 command_failure = record_write_failure(
                     write_errors, exc, index=index, first_failure=command_failure
                 )
-                if ordered:
+                if ordered or (session is not None and session._transaction_aborted):
                     break
         if command_failure is not None:
             raise command_failure

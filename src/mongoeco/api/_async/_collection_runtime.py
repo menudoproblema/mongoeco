@@ -28,7 +28,7 @@ from mongoeco.core.identity import (
 )
 from mongoeco.core.operation_context import OperationContext, resolve_operation_session
 from mongoeco.engines.adapter import EngineSpiAdapter
-from mongoeco.errors import OperationFailure, WriteError
+from mongoeco.errors import DuplicateKeyError, OperationFailure, WriteError
 from mongoeco.session import ClientSession, EngineTransactionContext
 from mongoeco.types import (
     CollationDocument,
@@ -115,7 +115,12 @@ class CollectionRuntimeCoordinator:
         with change_delivery_scope(
             self._engine_spi, self._collection._change_hub, session=session
         ):
-            yield
+            try:
+                yield
+            except DuplicateKeyError:
+                if session is not None:
+                    session._abort_on_duplicate()
+                raise
 
     def _dispatch_engine_changes(
         self,

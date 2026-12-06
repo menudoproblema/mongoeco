@@ -6,7 +6,8 @@ import inspect
 import time
 import uuid
 
-from mongoeco.errors import InvalidOperation
+from mongoeco.core.server_errors import ErrorScope, server_error
+from mongoeco.errors import InvalidOperation, OperationFailure
 from mongoeco.types import (
     ReadConcern,
     ReadPreference,
@@ -37,6 +38,7 @@ class TransactionState:
     active: bool = False
     number: int = 0
     options: TransactionOptions | None = None
+    _server_aborted: bool = field(default=False, init=False, repr=False)
 
 
 @dataclass
@@ -291,6 +293,29 @@ class ClientSession:
             return
         self.abort_transaction()
 
+    @property
+    def _transaction_aborted(self) -> bool:
+        return self.transaction_active and self._state.transaction._server_aborted
+
+    def _abort_on_duplicate(self) -> None:
+        if self.transaction_active and not self._transaction_aborted:
+            self._run_transaction_phase("abort")
+            self._state.transaction._server_aborted = True
+
+    def _ensure_transaction_available(self) -> None:
+        if self._transaction_aborted:
+            raise self._aborted_transaction_error()
+
+    def _aborted_transaction_error(self) -> OperationFailure:
+        message = (
+            f"Transaction with {{ txnNumber: {self.transaction_number} }} "
+            "has been aborted."
+        )
+        return server_error(
+            message, code=251, scope=ErrorScope.COMMAND,
+            context={"errorLabels": [_TRANSIENT_TRANSACTION_ERROR]},
+        )
+
     def start_transaction(
         self,
         *,
@@ -324,6 +349,7 @@ class ClientSession:
         )
         self._state.transaction.number += 1
         self._state.transaction.active = True
+        self._state.transaction._server_aborted = False
         self._state.transaction.options = TransactionOptions(
             read_concern=resolved_read_concern,
             write_concern=resolved_write_concern,
@@ -351,6 +377,10 @@ class ClientSession:
         self.ensure_active()
         if not self.transaction_active:
             raise InvalidOperation("No hay una transaccion activa en esta sesion")
+        if self._transaction_aborted:
+            self._state.transaction.active = False
+            self._state.transaction.options = None
+            raise self._aborted_transaction_error()
         self._run_transaction_phase("commit")
         self._state.transaction.active = False
         self._state.transaction.options = None
@@ -359,7 +389,8 @@ class ClientSession:
         self.ensure_active()
         if not self.transaction_active:
             raise InvalidOperation("No hay una transaccion activa en esta sesion")
-        self._run_transaction_phase("abort")
+        if not self._transaction_aborted:
+            self._run_transaction_phase("abort")
         self._state.transaction.active = False
         self._state.transaction.options = None
 
@@ -489,7 +520,8 @@ class ClientSession:
         if not self.active:
             return
         if self.transaction_active:
-            self._run_transaction_hooks("abort")
+            if not self._transaction_aborted:
+                self._run_transaction_hooks("abort")
             self._state.transaction.active = False
             self._state.transaction.options = None
         self._transaction_hooks.clear()

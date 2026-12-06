@@ -122,6 +122,7 @@ SERVER_CODE_NAMES = {
     85: "IndexOptionsConflict",
     86: "IndexKeySpecsConflict",
     241: "ConversionFailure",
+    251: "NoSuchTransaction",
     260: "InvalidResumeToken",
     280: "ChangeStreamFatalError",
     286: "ChangeStreamHistoryLost",

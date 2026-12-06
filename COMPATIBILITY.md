@@ -222,6 +222,13 @@ actualización, reemplazo, upsert o `$merge` antes de modificar índices o emiti
 eventos para esa escritura. El límite se aplica también con
 `bypass_document_validation=True`.
 
+Un duplicado de `_id` o de un índice único dentro de una transacción devuelve
+11000 y revierte también sus escrituras anteriores. Sus claves quedan libres y
+los observadores no reciben eventos de esa transacción. Si la aplicación captura
+el duplicado, tanto la siguiente operación dentro de la transacción como el
+intento de confirmarla reciben 251 (`NoSuchTransaction`) con la etiqueta
+`TransientTransactionError`. La sesión puede iniciar otra transacción.
+
 Las entradas de coleccion atraviesan una frontera BSON comun antes de llegar al
 motor. Esto convierte tipos oficiales de `bson`, normaliza recursivamente los
 `datetime` a UTC naive y trunca microsegundos a milisegundos. La misma regla se

@@ -599,6 +599,9 @@ async def execute_bulk_write(
                     operation=prepared.error_operation,
                     first_failure=command_failure,
                 )
+                if session is not None and session._transaction_aborted:
+                    stop = True
+                    break
                 if frame_ordered:
                     # Driver grouping and the server's null default are distinct:
                     # ordered=None groups unordered, but each command is ordered.

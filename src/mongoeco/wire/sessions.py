@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from mongoeco.core.bson_scalars import BsonInt64
 from mongoeco.errors import OperationFailure
 from mongoeco.wire._session_identity import wire_principal_key, wire_session_key
 
@@ -92,8 +93,25 @@ class WireSessionStore:
     def _apply_transaction_metadata(session: ClientSession, body: dict[str, Any]) -> None:
         start_transaction = body.get("startTransaction")
         autocommit = body.get("autocommit")
+        number = body.get("txnNumber")
+        if isinstance(number, BsonInt64):
+            number = number.value
+        if (
+            autocommit is False
+            and session._state.transaction._server_aborted
+            and number == session.transaction_number
+        ):
+            if session.transaction_active and (
+                "commitTransaction" in body or "abortTransaction" in body
+            ):
+                session.abort_transaction()
+            raise session._aborted_transaction_error()
         if start_transaction is True:
             if autocommit not in (None, False):
                 raise OperationFailure("startTransaction requires autocommit=false")
+            if session._transaction_aborted:
+                session.abort_transaction()
             if not session.transaction_active:
                 session.start_transaction()
+                if isinstance(number, int) and not isinstance(number, bool):
+                    session._state.transaction.number = number

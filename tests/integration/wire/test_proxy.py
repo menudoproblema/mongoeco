@@ -24,6 +24,47 @@ from tests.integration.api.admin_command_cases import (
 
 @unittest.skipIf(PyMongoClient is None, "pymongo is required for wire proxy tests")
 class WireProxyIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_sdk_duplicate_aborts_the_transaction_and_releases_unique_keys(self):
+        for factory in (MemoryEngine, SQLiteEngine):
+            with self.subTest(engine=factory.__name__):
+                async with AsyncMongoEcoProxyServer(engine=factory()) as proxy:
+
+                    def exercise():
+                        with PyMongoClient(proxy.address.uri) as client:
+                            coll = client.txn.docs
+                            coll.create_index("v", unique=True)
+                            coll.insert_one({"_id": 0, "v": 0})
+                            with client.start_session() as session:
+                                session.start_transaction()
+                                coll.insert_one({"_id": 1, "v": 1}, session=session)
+                                with self.assertRaises(PyMongoOperationFailure) as dup:
+                                    coll.insert_one({"_id": 2, "v": 0}, session=session)
+                                self.assertEqual(dup.exception.code, 11000)
+                                for operation in (
+                                    lambda: coll.insert_one(
+                                        {"_id": 3}, session=session
+                                    ),
+                                    session.commit_transaction,
+                                ):
+                                    with self.assertRaises(
+                                        PyMongoOperationFailure
+                                    ) as error:
+                                        operation()
+                                    self.assertEqual(error.exception.code, 251)
+                                    self.assertEqual(
+                                        error.exception.details["codeName"],
+                                        "NoSuchTransaction",
+                                    )
+                                    self.assertTrue(
+                                        error.exception.has_error_label(
+                                            "TransientTransactionError"
+                                        )
+                                    )
+                            self.assertEqual(list(coll.find()), [{"_id": 0, "v": 0}])
+                            coll.insert_one({"_id": 1, "v": 1})
+
+                    await asyncio.to_thread(exercise)
+
     async def test_sdk_authenticates_negotiated_and_explicit_password_mechanisms(self):
         username = "reader,=."
         password = "sa\u00adlt"  # noqa: S105 - RFC 4013 test input

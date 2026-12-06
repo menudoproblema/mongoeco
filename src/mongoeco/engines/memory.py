@@ -1535,6 +1535,7 @@ class MemoryEngine(AsyncStorageEngine):
             raise InvalidOperation(
                 "This session was not created by this MemoryEngine",
             )
+        context._ensure_transaction_available()
 
     def _active_mvcc_state(
         self,
