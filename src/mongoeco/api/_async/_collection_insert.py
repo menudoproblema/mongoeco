@@ -83,10 +83,11 @@ async def execute_insert_many(  # noqa: PLR0913 - collection options
     originals = collection._prepare_insert_documents(documents)
     acknowledged = insert_acknowledged(collection, session)
     if not acknowledged and bypass_document_validation:
-        message = (
-            "Cannot set bypass_document_validation with unacknowledged write concern"
+        # PyMongo raises this locally, before sending a bulk command.
+        raise OperationFailure(
+            "Cannot set bypass_document_validation with unacknowledged write concern",  # noqa: EM101
+            code=None,
         )
-        raise OperationFailure(message)
     header = {"insert": collection.name, "ordered": ordered}
     if comment is not None:
         header["comment"] = comment

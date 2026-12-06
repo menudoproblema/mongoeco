@@ -6,8 +6,9 @@ import pymongo
 import pytest
 
 from benchmarks.insert_admission import CountedMemory, CountedSQLite, measure
+from pymongo.write_concern import WriteConcern as DriverWriteConcern
 
-from mongoeco import MongoClient
+from mongoeco import MongoClient, WriteConcern
 from mongoeco.wire import AsyncMongoEcoProxyServer
 
 
@@ -46,3 +47,24 @@ async def test_sdk_oversized_sequence_fails_command_before_a_valid_prefix(dialec
                 assert coll.count_documents({}) == 0
 
         await asyncio.to_thread(verify)
+
+
+@pytest.mark.asyncio
+async def test_bulk_validation_bypass_and_w0_fail_before_any_insert():
+    async with AsyncMongoEcoProxyServer() as proxy:
+
+        def verify(client, concern):
+            with client:
+                coll = client.test.docs.with_options(write_concern=concern)
+                with pytest.raises(pymongo.errors.OperationFailure) as caught:
+                    coll.insert_many([{"_id": 1}], bypass_document_validation=True)
+                assert caught.value.code is None
+                assert caught.value.details is None
+                assert client.test.docs.count_documents({}) == 0
+                return str(caught.value)
+
+        driver_error = await asyncio.to_thread(
+            verify, pymongo.MongoClient(proxy.address.uri), DriverWriteConcern(w=0)
+        )
+        local_error = await asyncio.to_thread(verify, MongoClient(), WriteConcern(w=0))
+        assert driver_error == local_error
