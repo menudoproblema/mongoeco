@@ -7,6 +7,7 @@ import json
 import math
 import random
 import re
+import sys
 import uuid
 
 from collections.abc import Callable, Mapping
@@ -32,6 +33,7 @@ from mongoeco.core.bson_scalars import (
     bson_datetime_milliseconds,
     bson_numeric_alias,
     is_bson_numeric,
+    truncate_bson_int64,
     unwrap_bson_numeric,
     validate_bson_value,
     wrap_bson_numeric,
@@ -560,8 +562,6 @@ def _convert_extended_scalar(
         value = _convert_base_value(value, target, base)
     if target == "string":
         return _extended_string(value, stringify_value=stringify_value)
-    if isinstance(value, decimal.Decimal) and target in {"int", "long", "double"}:
-        value = float(value) if target == "double" else int(value)
     return _convert_aggregation_scalar(
         "$convert", value, target, stringify_value=stringify_value
     )
@@ -597,6 +597,28 @@ def _convert_aggregation_scalar(
     )
     source_value = value
     value = unwrap_bson_numeric(value)
+
+    if isinstance(value, Decimal128):
+        value = value.to_decimal()
+    if isinstance(value, decimal.Decimal) and target in {"int", "long", "date"}:
+        integer = truncate_bson_int64(value)
+        if integer is None:
+            message = f"{operator} cannot convert decimal to {target}"
+            raise server_error(message, code=241)
+        if target == "date":
+            return bson_datetime_from_milliseconds(integer)
+        value = integer
+    if isinstance(value, decimal.Decimal) and target == "double":
+        if value.is_snan():
+            message = f"{operator} cannot convert signaling NaN to double"
+            raise server_error(message, code=241)
+        result = float(value)
+        if value.is_finite() and value and (
+            math.isinf(result) or abs(result) < sys.float_info.min
+        ):
+            message = f"{operator} decimal is outside the double range"
+            raise server_error(message, code=241)
+        return BsonDouble(result) if preserve_numeric_wrappers else result
 
     if target == "bool":
         if isinstance(value, bool):
