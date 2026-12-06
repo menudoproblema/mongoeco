@@ -1,13 +1,15 @@
 """Last-client resource ownership with SQLite outbox maintenance."""
 
+import asyncio
 import sqlite3
 
 from contextlib import closing
 
 import pytest
 
-from mongoeco import MongoClient
+from mongoeco import AsyncMongoClient, MongoClient
 from mongoeco.engines import SQLiteEngine, sqlite as sqlite_engine
+from mongoeco.errors import InvalidOperation
 
 
 def test_last_options_client_closes_under_foreign_writer(tmp_path):
@@ -62,3 +64,55 @@ def test_maintenance_failure_releases_handles_and_owned_executor(tmp_path, monke
             connection.execute("SELECT 1")
     with MongoClient(engine) as reopened:
         assert reopened.test.items.find_one(0) == {"_id": 0}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("overlap", ["enter", "cancel", "close"])
+async def test_concurrent_async_ownership_of_one_physical_connection(tmp_path, overlap):
+    acquired, resume = asyncio.Event(), asyncio.Event()
+
+    class HeldConnect(SQLiteEngine):
+        async def connect(self):
+            await super().connect()
+            acquired.set()
+            await resume.wait()
+
+    engine = HeldConnect(str(tmp_path / "concurrent.db"))
+    client = AsyncMongoClient(engine)
+    async with asyncio.timeout(5):
+        first = asyncio.create_task(client.__aenter__())
+        try:
+            await acquired.wait()
+            original = engine._connection
+            if overlap == "close":
+                closing_client = asyncio.create_task(client.close())
+                await asyncio.sleep(0)
+                resume.set()
+                with pytest.raises(InvalidOperation):
+                    await first
+                await closing_client
+            elif overlap == "cancel":
+                first.cancel()
+                await asyncio.sleep(0)
+                first.cancel()
+                resume.set()
+                with pytest.raises(asyncio.CancelledError):
+                    await first
+                assert engine._connection_count == 0
+                assert engine._connection is None
+                async with client:
+                    assert engine._connection_count == 1
+                    await client.test.docs.insert_one({"_id": 1})
+            else:
+                second = asyncio.create_task(client.__aenter__())
+                await asyncio.sleep(0)
+                resume.set()
+                assert await first is client
+                assert await second is client
+                assert engine._connection_count == 1
+        finally:
+            resume.set()
+            await client.close()
+        assert engine._connection_count == 0
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            original.execute("SELECT 1")

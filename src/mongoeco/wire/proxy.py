@@ -14,7 +14,7 @@ from mongoeco.errors import OperationFailure
 from mongoeco.wire._diagnostics import WireDiagnostics
 from mongoeco.wire._executor_support import normalize_legacy_query_body
 from mongoeco.wire._framing import WireProtocolError, op_msg_flags, valid_message_length
-from mongoeco.wire._lifecycle import finish_cleanup
+from mongoeco._async_lifecycle import finish_cleanup
 from mongoeco.wire._request_state import WireRequestState
 from mongoeco.wire.auth import WireAuthenticationService, WireAuthUser
 from mongoeco.wire.connections import WireConnectionRegistry

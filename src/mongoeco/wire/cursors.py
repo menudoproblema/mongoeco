@@ -9,7 +9,7 @@ from mongoeco.api._command_bson import legacy_command_int64
 from mongoeco.core._public_materialization import cursor_response_document
 from mongoeco.core.server_errors import server_error
 from mongoeco.errors import OperationFailure
-from mongoeco.wire._lifecycle import finish_cleanup
+from mongoeco._async_lifecycle import finish_cleanup
 from mongoeco.wire._session_identity import wire_principal_key, wire_session_key
 
 

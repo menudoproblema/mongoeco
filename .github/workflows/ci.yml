@@ -227,7 +227,7 @@ jobs:
             -m mongoeco.pytest_anyio -m mongoeco._pytest_runtime \
             -m mongoeco._pytest_diagnostics -m mongoeco.wire._diagnostics \
             -m mongoeco.wire._framing -m mongoeco.wire._request_state \
-            -m mongoeco.wire._lifecycle
+            -m mongoeco._async_lifecycle -m mongoeco.wire._lifecycle
           python -m mypy --follow-imports=silent --ignore-missing-imports \
             -m mongoeco.engines.adapter -m mongoeco.api._async._collection_runtime
 

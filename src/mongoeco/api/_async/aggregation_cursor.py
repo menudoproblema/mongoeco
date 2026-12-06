@@ -109,7 +109,7 @@ from mongoeco.types import (
     ObjectId,
     QueryPlanExplanation,
 )
-from mongoeco.wire._lifecycle import finish_cleanup
+from mongoeco._async_lifecycle import finish_cleanup
 
 
 @dataclass(frozen=True, slots=True)

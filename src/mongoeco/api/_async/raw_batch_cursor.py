@@ -8,7 +8,7 @@ except Exception:  # pragma: no cover - bson is optional
 
 from mongoeco.errors import OperationFailure
 from mongoeco.types import Document
-from mongoeco.wire._lifecycle import finish_cleanup
+from mongoeco._async_lifecycle import finish_cleanup
 from mongoeco.wire.bson_bridge import encode_wire_value
 
 

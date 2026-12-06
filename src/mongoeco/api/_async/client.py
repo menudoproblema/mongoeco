@@ -7,6 +7,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from mongoeco._async_lifecycle import finish_cleanup
 from mongoeco.api._change_delivery import change_delivery_scope
 from mongoeco.api._async._collection_watch import lookup_change_document
 from mongoeco.api._async.collection import AsyncCollection
@@ -544,6 +545,7 @@ class AsyncMongoClient:
             journal_max_log_bytes=change_stream_journal_max_bytes,
         )
         self._sessions: dict[str, ClientSession] = {}
+        self._connection_lock = asyncio.Lock()
         self._connected = False
         self._closing = False
         self._closed = False
@@ -555,14 +557,36 @@ class AsyncMongoClient:
 
         return MemoryEngine()
 
-    async def __aenter__(self):
+    def _ensure_open(self) -> None:
         if self._closed or self._closing:
             message = "El cliente asincrono ya esta cerrado"
             raise InvalidOperation(message)
-        if not self._connected:
-            await self._engine.connect()
-            self._change_hub._client_connected()
-            self._connected = True
+
+    async def _acquire_engine(self) -> None:
+        await self._engine.connect()
+        self._change_hub._client_connected()
+        self._connected = True
+
+    async def _release_engine(self) -> None:
+        if self._connected:
+            try:
+                await self._engine.disconnect()
+            finally:
+                self._change_hub._client_disconnected()
+                self._connected = False
+
+    async def __aenter__(self):
+        async with self._connection_lock:
+            self._ensure_open()
+            if not self._connected:
+                try:
+                    # A submitted SQLite connect can acquire a physical lease
+                    # after cancellation. Wait for its outcome before releasing it.
+                    await finish_cleanup(self._acquire_engine())
+                except asyncio.CancelledError:
+                    await finish_cleanup(self._release_engine())
+                    raise
+                self._ensure_open()
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
@@ -592,14 +616,11 @@ class AsyncMongoClient:
                 await self._driver_runtime.clear_connections_async()
             except Exception as error:
                 errors.append(error)
-            if self._connected:
+            async with self._connection_lock:
                 try:
-                    await self._engine.disconnect()
+                    await self._release_engine()
                 except Exception as error:
                     errors.append(error)
-                finally:
-                    self._change_hub._client_disconnected()
-                    self._connected = False
         finally:
             self._closing = False
             self._closed = True
@@ -745,9 +766,7 @@ class AsyncMongoClient:
         default_transaction_options: TransactionOptions | None = None,
         causal_consistency: bool = True,
     ) -> ClientSession:
-        if self._closed or self._closing:
-            message = "El cliente asincrono ya esta cerrado"
-            raise InvalidOperation(message)
+        self._ensure_open()
         self._sessions = {
             session_id: active
             for session_id, active in self._sessions.items()

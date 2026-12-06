@@ -52,7 +52,7 @@ from mongoeco.types import (
     QueryPlanExplanation,
     SortSpec,
 )
-from mongoeco.wire._lifecycle import finish_cleanup
+from mongoeco._async_lifecycle import finish_cleanup
 
 
 if TYPE_CHECKING:
