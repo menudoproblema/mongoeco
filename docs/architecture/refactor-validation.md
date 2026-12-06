@@ -987,3 +987,75 @@ En las seis combinaciones locales fallaba al desempaquetar coordenadas con Z.
 El cambio `92dff2fe` conserva X e Y para el cálculo y compara identificadores
 BSON en los empates. La prueba comprueba distancias locales de 1, 1, 2 y 3
 para identificadores enteros y de texto.
+
+## Fronteras, dependencias y coste de uso
+
+### Qué se construye en una consulta vectorial
+
+Los dos motores recibieron el mismo corpus y diez consultas, con componentes
+uniformes en [−1, 1], semilla 741, similitud coseno, ocho candidatos y ocho
+resultados. La referencia ordena exhaustivamente todos los productos escalares
+normalizados en doble precisión. Cada combinación arrancó en un proceso nuevo
+de CPython 3.14.5 en macOS arm64. La construcción física es diferida. Se cronometró
+el constructor dentro de la primera consulta, por separado del alta del índice
+y de una segunda consulta idéntica. El RSS máximo incluye el intérprete, el
+corpus y las extensiones nativas. La columna inicial es una ejecución de
+`9f70d140`. La final es la mediana de tres procesos con `0a5003bc`.
+
+| Motor y corpus | Construcción física (ms) | Primera consulta (ms) | Segunda consulta (ms) | RSS máximo del proceso (MiB) |
+|---|---:|---:|---:|---:|
+| Memory, 256 × 32 | 28,50 → 5,49 | 56,11 → 13,77 | 1,35 → 1,13 | 93,0 → 78,6 |
+| SQLite, 256 × 32 | 23,94 → 7,37 | 27,57 → 10,83 | 1,72 → 1,56 | 87,5 → 79,2 |
+| Memory, 200 × 1.536 | 1.459,91 → 161,12 | 1.719,53 → 384,37 | 1.683,34 → 19,01 | 705,0 → 141,0 |
+| SQLite, 200 × 1.536 | 847,08 → 184,26 | 923,62 → 255,65 | 28,47 → 28,12 | 274,3 → 126,9 |
+
+El alta lógica tardó entre 0,17 y 0,42 ms en las mediciones iniciales. Ambos
+motores ahora conservan entradas del prefiltro para valores escalares de nivel
+superior que este puede utilizar. Las 307.200 coordenadas distintas del caso
+grande generaban 307.200 entradas escalares inútiles. Ahora generan cero.
+Los filtros por coordenada, arrays mezclados con escalares y campos anidados
+siguen evaluándose sobre el documento antes de seleccionar resultados.
+
+En el caso grande, dos consultas en Memory producían dos fallos de caché y
+dos rechazos. Ahora producen un fallo y un acierto. La entrada ocupa
+11.386.515 bytes según el propio estimador y se conserva el límite de 32 MiB.
+La entrada pequeña pasó de 7.824.503 a 601.903 bytes. USearch informó de
+16.782.952 bytes para su índice nativo en esta configuración. Se recuperaron
+80 de 80 vecinos en cada combinación de esta sonda. Una ejecución histórica
+de SQLite había obtenido 77 de 80. La estabilidad puntual del resultado no
+establece un mínimo de recall para el índice aproximado.
+
+### Importación, explain y BSON de respuesta
+
+En cinco procesos por variante con SDK, importar la raíz tardó 1,42 ms tanto
+antes como después, y cargar el cliente y Memory pasó de 251,72 a 218,51 ms.
+Tras abrir el cliente, insertar y leer por identidad pasó de 0,65 a 0,63 ms.
+El explain frío pasó de 216,30 a 173,51 ms. El siguiente explain pasó de 69,26
+a 0,33 ms. Antes del primer explain, el cliente ya utiliza NumPy, Shapely y el
+SDK instalado. CXP y jsonschema se cargan al solicitar el informe. La referencia
+del catálogo, los veredictos y los metadatos devueltos en cada respuesta se
+pueden modificar sin contaminar las siguientes.
+
+Se midieron siete codificaciones de una respuesta de 320 filas. Con tres
+subdocumentos por fila, int32, int64, double, Decimal128, binarios, UUID,
+referencias, código con scope y undefined, la mediana pasó de 9,48 a 8,84 ms.
+El pico de asignaciones Python bajó de 1.011.683 a 912.661 bytes. Los
+131.124 bytes BSON dieron el mismo SHA-256 en las dos implementaciones. En el
+juego escalar de 16.866 bytes también coincidió el hash y la mediana bajó de
+1,02 a 0,22 ms. Las pruebas de comparación independiente con el SDK cubren
+orden, anchos, subtipos, clases de documento, callbacks y mutación posterior.
+
+### Trabajo residual que condiciona próximos cambios
+
+| Área y fase | Resultado y decisión |
+|---|---|
+| Planificación SQLite · 4 y 6 | Se cruzaron 200 y 800 filas, los tres dialectos y tres configuraciones (sin índice secundario, con índices y con fallback forzado). Las seis consultas devolvieron los mismos resultados en las tres configuraciones de cada dialecto. Con 800 filas en 7.0, las medianas en ese orden fueron 3,50 / 4,02 / 3,37 ms para rango, sort, skip y limit, y 3,87 / 4,56 / 4,70 ms para filtro compuesto y sort. El plan indexado del primer caso consumió unas 114.200 instrucciones SQLite. El fallback consumió unas 17.700 y además ejecutó el filtro en Python. Ampliar el pushdown o migrar a claves binarias ordenables necesita evidencia por forma de consulta. |
+| Planificación residual · 4 | En las mismas condiciones, `$mod` dio 6,08 / 6,21 / 5,87 ms, regex 5,98 / 6,20 / 5,91 ms, multikey textual 1,88 / 1,85 / 6,73 ms y `$lookup` 4,33 / 4,61 / 5,65 ms. El join restringía a 30 filas externas y tenía ocho claves foráneas. Queda por caracterizar el crecimiento simultáneo de ambas colecciones antes de cambiar el join. En 9.0 se conserva el fallback de los planes sin equivalencia demostrada. |
+| Índices, TTL y mutación · 3–5 | Con 800 filas, un insert pasó de 26 a 43 sentencias al añadir los índices de la sonda. Se observaron dos inserciones en las entradas escalares y tres en las multikey. El fichero y el WAL reutilizaron espacio en ese único insert. Para dimensionar almacenamiento se usan las medidas de construcción y reapertura de las fases 3 y 4. TTL parcial, identidad, revalidación y backfill tienen controles de trabajo y de resultados. |
+| Lectura puntual y CRUD múltiple · 3, 5 y 6 | En SQLite, `find_one` sobre una identidad numérica presente decodificó una fila. Una identidad ausente activó también el fallback y decodificó 200 y 800 filas en sendas colecciones. La consulta de cinco IDs existentes decodificó cinco en ambos tamaños. Eliminar el fallback general requiere distinguir ausencia demostrada de un selector que aún puede coincidir, incluidos regex, filas históricas y motores externos. Para cinco IDs, update y delete hicieron cinco unidades físicas cada uno, seis compilaciones y diez decodificaciones por operación. Se mantienen los límites de atomicidad por documento y el prefijo confirmado. |
+| Agregación, memoria y CPU · 6 | Se corrigió el coste cuadrático medido en las tres ventanas y se separó el drenaje streaming de la ordenación externa. Sort, group y spill genérico tienen cifras de primera fila, disco y asignaciones arriba. El límite configurable de documentos y la relectura completa del spill genérico siguen siendo límites operativos. Su sustitución necesita un contrato de memoria y algoritmos específicos por etapa. |
+| Search textual · 7 | Con 16 documentos, una hoja textual, ocho coincidencias, highlight y profundidades 1 / 2 / 4 / 6 en una cadena de `compound.should`, Memory llamó al matcher 32 / 56 / 128 / 232 veces. El ranking de compuestos se llamó 8 / 16 / 32 / 48 veces. Hubo dos compilaciones superiores por operación. La observación confirma recorridos repetidos. Esa cadena no demuestra coste exponencial. Se mantienen los analizadores, regex, scoring y validación de las peticiones del SPI hasta medir un árbol ramificado con sus resultados y highlights. |
+| Change streams y recursos · 5 | La secuencia compartida, la recuperación durable y el cierre bajo bloqueo tienen pruebas. Se midieron reescritura del journal, sentencias del outbox y retención de hilos con y sin observadores. Se conserva el registro que permite reanudación. SQLite en fichero mantiene un solo escritor físico. |
+| Memory, copias y cachés · 3, 5 y 7 | Los índices de identidad y la retención vectorial tienen medidas de memoria, además de pruebas de snapshot, invalidación y expulsión. Los cambios de respuesta BSON eliminan un recorrido de los contenedores comunes. Una sustitución global de HAMT, treaps u orden de inserción se aplaza hasta medir modificaciones aisladas con snapshots simultáneos. |
+| Sync, driver y wire · 1, 5 y 7 | Se conserva el driver y se verifica el SDK por wire. `explain` transaccional devuelve 263 en los tres replica sets. Si era la primera operación, el commit da 251. Si había una operación previa, la transacción puede confirmar. El checksum CRC32C local sobre 4 KiB, 64 KiB y 1 MiB tardó 0,26 / 4,22 / 66,66 ms (cinco repeticiones). Es CPU del checksum. Medir percentiles del loop con conexiones simultáneas y descarte del pool sigue siendo necesario antes de moverlo a un ejecutor o añadir otra dependencia. |
+| Distribución y controles · 7 | Se conserva SPI v2, la instalación sin SDK y los extras vigentes. Se ejecutaron dos veces los seis ejemplos en un directorio temporal. El de CXP usa declaraciones de exchange y el de Search usa UUID estándar y datetime BSON. La carga de dependencias del CRUD y el coste de los recursos de distribución se evalúan por separado. |
