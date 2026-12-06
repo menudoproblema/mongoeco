@@ -16,6 +16,7 @@ from mongoeco.engines._memory_collection import (
     _merge_membership,
     _remove_membership,
 )
+from mongoeco.engines._memory_documents import MemoryDocuments, StoredDocument
 from mongoeco.engines.mvcc import MemoryMvccState
 
 
@@ -407,3 +408,26 @@ def test_mutation_histories_match_dict_and_preserve_snapshots(seed):
         for snapshot, old in snapshots:
             assert list(snapshot.items()) == list(old.items())
             assert_order(snapshot)
+
+
+@pytest.mark.parametrize("legacy", ["raw", "simple-only"])
+def test_clearing_collated_identity_index_preserves_snapshot_and_restores_lookup(
+    legacy,
+):
+    collation = {"locale": "en", "strength": 1}
+    records = MemoryDocuments(collation)
+    row = {"_id": "É"}
+    records["key"] = StoredDocument(row, row, collation)
+    records.replace_key("key", "key")
+    assert records.lookup("e", collation) == ("key",)
+    old = {"_id": "legacy"}
+    records["old"] = old if legacy == "raw" else StoredDocument(old, old)
+    assert not records.identity_complete
+    snapshot = records.copy()
+    records.clear()
+    assert records.identity_complete
+    assert records.lookup("e", collation) == ()
+    assert list(snapshot) == ["key", "old"]
+    assert snapshot.lookup("e", collation) is None
+    del snapshot["old"]
+    assert snapshot.lookup("e", collation) == ("key",)

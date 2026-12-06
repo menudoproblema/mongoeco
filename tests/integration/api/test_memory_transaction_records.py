@@ -97,3 +97,29 @@ def test_merge_borrows_only_the_changed_record_images(size, monkeypatch):
         assert type(changed["_id"]) is float
         assert coll.find_one({"v": size + 1}, hint="v_1")["_id"] == 1
         assert [doc["_id"] for doc in coll.find().limit(2)] == [0.0, 1]
+
+
+@pytest.mark.parametrize("overlap", [True, False])
+def test_delete_commit_rechecks_concurrent_record_and_merges_other_namespace(overlap):
+    with MongoClient(MemoryEngine()) as client, client.start_session() as session:
+        coll, other = client.txn.records, client.txn.other
+        coll.create_index("tags", unique=True)
+        coll.insert_many([{"_id": 1, "tags": ["a"]}, {"_id": 2, "tags": ["b"]}])
+        other.insert_one({"_id": 0})
+        session.start_transaction()
+        coll.delete_one({"_id": 1}, session=session)
+        other.insert_one({"_id": 1}, session=session)
+        changed = 1 if overlap else 2
+        coll.update_one({"_id": changed}, {"$set": {"tags": ["new"]}})
+        if overlap:
+            with pytest.raises(OperationFailure) as conflict:
+                session.commit_transaction()
+            assert conflict.value.code == _CONFLICT
+            assert conflict.value.has_error_label("TransientTransactionError")
+            assert other.find_one(1) is None
+        else:
+            session.commit_transaction()
+            assert coll.find_one(1) is None
+            coll.insert_one({"_id": 1, "tags": ["a"]})
+            assert other.find_one(1) == {"_id": 1}
+        assert coll.find_one({"tags": "new"}, hint="tags_1")["_id"] == changed

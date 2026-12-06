@@ -172,3 +172,21 @@ def test_multi_write_rechecks_each_selected_bson_identity(backend, comparison):
         }
         assert coll.delete_many(query, **options).deleted_count == len({"a", "A"})
         assert list(coll.find({})) == [{"_id": "B", "n": 0}]
+
+
+def test_unindexed_memory_records_reject_duplicate_aliases_before_batch_publish():
+    engine = MemoryEngine()
+    with MongoClient(engine) as client:
+        coll = client.db.legacy
+        coll.insert_one({"_id": 42})
+        # Older raw rows have no precomputed identity. Their physical locator
+        # can also differ from the current canonical locator for the payload.
+        records = engine._storage["db"]["legacy"]
+        old_key = engine._storage_key(42)
+        records["historical"] = records.pop(old_key)
+        engine._storage["db"]["legacy"] = dict(records)
+        with pytest.raises(DuplicateKeyError):
+            coll.insert_one({"_id": 42.0})
+        assert list(coll.find({})) == [{"_id": 42}]
+        coll.insert_many([{"_id": 43}, {"_id": 44}])
+        assert [row["_id"] for row in coll.find({}).sort("_id", 1)] == [42, 43, 44]

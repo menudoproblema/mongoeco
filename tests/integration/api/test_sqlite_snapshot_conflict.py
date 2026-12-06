@@ -1,6 +1,7 @@
 """Write attempts against an obsolete WAL snapshot abort the transaction."""
 
 import asyncio
+import sqlite3
 import threading
 
 import pytest
@@ -266,4 +267,40 @@ def test_writer_wait_honors_the_connection_timeout_without_aborting_owner(tmp_pa
         assert waiting.value.code == _WRITE_CONFLICT
         assert not waiting.value.has_error_label("TransientTransactionError")
         session.commit_transaction()
+        assert list(coll.find().sort("_id", 1)) == [{"_id": 0}, {"_id": 1}]
+
+
+def test_failed_begin_closes_dedicated_connection_and_allows_next_transaction(
+    tmp_path, monkeypatch
+):
+    engine = SQLiteEngine(str(tmp_path / "begin.db"))
+    with MongoClient(engine) as client:
+        coll = client.txn.docs
+        coll.insert_one({"_id": 0})
+        opened = []
+        create = engine._create_sqlite_connection
+
+        def reject_begin():
+            connection = create()
+            opened.append(connection)
+
+            def authorize(action, name, *_args):
+                if action == sqlite3.SQLITE_TRANSACTION and name == "BEGIN":
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+
+            connection.set_authorizer(authorize)
+            return connection
+
+        with client.start_session() as session, monkeypatch.context() as patch:
+            patch.setattr(engine, "_create_sqlite_connection", reject_begin)
+            with pytest.raises(sqlite3.DatabaseError, match="authorized"):
+                session.start_transaction()
+        (failed,) = opened
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            failed.execute("SELECT 1")
+        with client.start_session() as retry:
+            retry.start_transaction()
+            coll.insert_one({"_id": 1}, session=retry)
+            retry.commit_transaction()
         assert list(coll.find().sort("_id", 1)) == [{"_id": 0}, {"_id": 1}]

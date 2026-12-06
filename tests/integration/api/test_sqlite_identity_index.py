@@ -11,7 +11,7 @@ import pytest
 from mongoeco import MongoClient
 from mongoeco.core import codec
 from mongoeco.engines import SQLiteEngine, _sqlite_identity
-from mongoeco.errors import DuplicateKeyError
+from mongoeco.errors import DuplicateKeyError, OperationFailure
 
 
 @pytest.mark.parametrize("size", [200, 400, 800])
@@ -202,3 +202,49 @@ def test_raw_delete_reserves_writer_before_selecting_numeric_alias(
             await engine.disconnect()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("component", ["document_identities", "ttl_index_entries"])
+def test_future_index_versions_refuse_reopen_without_changing_rows(tmp_path, component):
+    path = tmp_path / "future.sqlite"
+    with MongoClient(SQLiteEngine(str(path))) as client:
+        client.db.tags.insert_one({"_id": 1, "tags": ["historic"]})
+    before = _physical_rows(path)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute(
+            "UPDATE mongoeco_schema_migrations SET version=99 WHERE component=?",
+            (component,),
+        )
+    with (
+        pytest.raises(OperationFailure, match="schema version 99"),
+        MongoClient(SQLiteEngine(str(path))),
+    ):
+        pass
+    assert _physical_rows(path) == before
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute(
+            "SELECT version FROM mongoeco_schema_migrations WHERE component=?",
+            (component,),
+        ).fetchone() == (99,)
+
+
+def test_historical_root_son_keeps_field_order_and_identity_on_reopen(tmp_path):
+    path = tmp_path / "root-son.db"
+    _legacy_file(path)
+    raw = json.dumps(
+        codec.DocumentCodec._tagged_value("son", [["v", "first"], ["_id", 98]])
+    )
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute(
+            "INSERT INTO documents VALUES ('db','ordered','old-key',?)", (raw,)
+        )
+    before = _physical_rows(path)
+    with MongoClient(SQLiteEngine(str(path))) as client:
+        (found,) = client.db.ordered.find({"_id": {"$in": [98.0]}})
+        assert list(found.items()) == [("v", "first"), ("_id", 98)]
+    assert _physical_rows(path) == before
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute(
+            "SELECT simple_key IS NOT NULL FROM document_identities "
+            "WHERE storage_key='old-key'"
+        ).fetchone() == (1,)
