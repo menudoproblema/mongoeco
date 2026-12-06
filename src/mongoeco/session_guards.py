@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from mongoeco.core.server_errors import ErrorScope, server_error
 from mongoeco.errors import InvalidOperation
-from mongoeco.session import ClientSession
+from mongoeco.session import ClientSession  # noqa: TC001 - introspected annotation
 
 
 def ensure_session_can_use_engine(engine: object, session: ClientSession | None) -> None:
@@ -22,3 +23,9 @@ def ensure_session_can_use_engine(engine: object, session: ClientSession | None)
                 f"This session was not created by this {type(engine).__name__}"
             )
 
+
+
+def check_transaction_command(command: str, *, in_transaction: bool) -> None:
+    if in_transaction and command == "explain":
+        message = "Cannot run 'explain' in a multi-document transaction."
+        raise server_error(message, code=263, scope=ErrorScope.COMMAND)

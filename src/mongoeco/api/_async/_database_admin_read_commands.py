@@ -20,6 +20,7 @@ from mongoeco.core.filtering import QueryEngine
 from mongoeco.core.json_compat import json_dumps_compact
 from mongoeco.core.server_errors import ErrorScope, server_error
 from mongoeco.errors import OperationFailure
+from mongoeco.session_guards import check_transaction_command
 from mongoeco.types import (
     CommandCursorResult,
     CountCommandResult,
@@ -378,6 +379,9 @@ class DatabaseAdminReadCommandService:
         *,
         session: ClientSession | None = None,
     ) -> object:
+        check_transaction_command(
+            "explain", in_transaction=session is not None and session.in_transaction
+        )
         explain_spec = spec.get("explain")
         require_command_type(explain_spec, "explain.explain", "object", required=True)
         verbosity = spec.get("verbosity")

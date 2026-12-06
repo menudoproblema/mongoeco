@@ -114,3 +114,19 @@ def test_exhausted_unknown_result_never_replays_callback_with_sdk_error():
         assert calls == [1]
         assert commits == [1, 1, 1]
         assert list(coll.find()) == [{"_id": 1}]
+
+
+@pytest.mark.parametrize("engine", [MemoryEngine, SQLiteEngine])
+def test_database_explain_reports_command_error_without_aborting_writes(engine):
+    with MongoClient(engine()) as client, client.start_session() as session:
+        coll = client.db.docs
+        session.start_transaction()
+        coll.insert_one({"_id": 1}, session=session)
+        error = coll.database.command(
+            {"explain": {"find": "docs"}}, check=False, session=session
+        )
+        assert (error["ok"], error["code"], error["codeName"]) == (
+            0, 263, "OperationNotSupportedInTransaction",
+        )
+        session.commit_transaction()
+        assert coll.find_one(1) == {"_id": 1}

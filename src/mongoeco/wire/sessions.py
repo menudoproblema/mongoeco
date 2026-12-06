@@ -9,6 +9,7 @@ from weakref import WeakValueDictionary
 
 from mongoeco.core.bson_scalars import BsonInt64
 from mongoeco.core.server_errors import ErrorScope, server_error
+from mongoeco.session_guards import check_transaction_command
 from mongoeco.wire._session_identity import wire_principal_key, wire_session_key
 
 if TYPE_CHECKING:
@@ -96,6 +97,7 @@ def _transaction_number(body: dict[str, Any], command: str) -> int | None:
             _reject("Transaction number cannot be negative", 72)
         if auto is None and command not in _RETRYABLE:
             _reject("Command does not support retryable writes", 50768)
+    check_transaction_command(command, in_transaction=auto is False)
     if command in _CONTROL:
         if start:
             _reject(f"Cannot start a transaction with {command}", 263)

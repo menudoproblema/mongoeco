@@ -264,3 +264,35 @@ async def test_sdk_getmore_uses_cursor_transaction_and_reports_lost_cursors(engi
                     send({**more, "getMore": Int64(999999)})
 
         await asyncio.to_thread(exercise)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", [MemoryEngine, SQLiteEngine])
+async def test_explain_rejection_leaves_transaction_participation_intact(engine):
+    async with AsyncMongoEcoProxyServer(engine=engine()) as proxy:
+
+        def exercise():
+            with pymongo.MongoClient(proxy.address.uri) as client:
+                coll = client.db.docs
+                coll.insert_one({"_id": 0})
+                for already_active in (False, True):
+                    with client.start_session() as session:
+                        session.start_transaction()
+                        if already_active:
+                            coll.insert_one({"_id": 1}, session=session)
+                        _check_error(
+                            lambda: coll.database.command(
+                                {"explain": {"find": "docs"}}, session=session
+                            ),
+                            263, "OperationNotSupportedInTransaction",
+                        )
+                        if already_active:
+                            session.commit_transaction()
+                        else:
+                            _check_error(
+                                session.commit_transaction,
+                                251, "NoSuchTransaction", transient=True,
+                            )
+                assert [doc["_id"] for doc in coll.find().sort("_id")] == [0, 1]
+
+        await asyncio.to_thread(exercise)
