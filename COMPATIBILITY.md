@@ -1167,7 +1167,7 @@ python3 scripts/run_pymongo_profile_matrix.py
 ```
 
 El script crea entornos aislados para `PyMongo 4.9.2`, `4.11.3`, `4.13.2`,
-`4.17.0`, `4.18.2`, `4.19.0` y `4.20.0`, ejecuta
+`4.17.0`, `4.18.2`, `4.19.0` y `4.20.2`, ejecuta
 una sonda de aceptación de parámetros reales y devuelve un JSON con los
 resultados.
 
