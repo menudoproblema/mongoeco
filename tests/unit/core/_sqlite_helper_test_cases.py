@@ -2608,7 +2608,6 @@ class SQLiteInternalHelperTests(unittest.TestCase):
                 engine._replace_scalar_entries_for_index_for_document(
                     conn, "db", "coll", "1", {"name": "Ada"}, plain_index
                 )
-                engine._backfill_scalar_indexes_sync(conn)
 
             with patch.object(engine, "_lookup_collection_id", return_value=1):
                 engine._replace_multikey_entries_for_index_for_document(

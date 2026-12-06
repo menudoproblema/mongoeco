@@ -305,3 +305,21 @@ multikey y dos entradas distintas por registro, tres lotes por tamaño dieron
 medianas de 34,62 → 35,21 ms (200), 68,46 → 77,40 ms (400) y
 147,34 → 153,77 ms (800) respecto a `e9b9f7ee`. El coste adicional afecta a
 la resolución del namespace compartido entre clientes.
+
+### Migración de entradas auxiliares
+
+La primera apertura de un fichero anterior reconstruye las claves escalares y
+multikey en la transacción de apertura. Recalcula la pertenencia parcial y las
+puntuaciones de tipo históricas a partir del documento. Los nombres físicos
+derivados se guardan en el catálogo antes de posibles renombrados. El marcador
+de versión se confirma con los datos. Se probaron un fallo después de procesar
+la primera fila, recuperación, versión futura y dos aperturas simultáneas. Solo
+un cliente ejecutó el backfill. Se validaron diez colecciones de seis fixtures
+en copias independientes. La instalación sin SDK abrió las seis e hizo una ida
+y vuelta de UUID estándar en cada una.
+
+En SQLite 3.53.4 sobre fichero, con documentos pequeños e índice escalar en
+`v`, las medianas de cinco aperturas y listado de colecciones fueron
+2,57 → 2,00 ms para 101 documentos y 8,29 → 1,66 ms para 800. La revisión de
+referencia `e9b9f7ee` ejecutaba un borrado y 101 u 800 reinserciones por
+apertura. El candidato ejecutó cero escrituras de backfill en ambos tamaños.

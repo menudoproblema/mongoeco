@@ -4,7 +4,7 @@ import sqlite3
 import unittest
 
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import pytest
 
@@ -408,41 +408,12 @@ class SQLiteIndexHelperCoverageTests(unittest.TestCase):
 
         conn.execute.assert_called_once()
 
-    def test_backfill_scalar_indexes_sync_skips_namespaces_without_collection_id(self):
+    def test_backfill_skips_namespaces_without_collection_id(self):
         conn = Mock()
-        first_cursor = Mock()
-        first_cursor.fetchall.return_value = [
-            (
-                "db",
-                "coll",
-                "kind_1",
-                "idx_kind",
-                '["kind"]',
-                '[["kind", 1]]',
-                0,
-                0,
-                0,
-                None,
-                None,
-                0,
-                None,
-                None,
-                "idx_kind_scalar",
-            )
-        ]
-        conn.execute.side_effect = [first_cursor]
-        engine = SimpleNamespace(
-            _physical_scalar_index_name=lambda *_args: "generated_scalar",
-            _physical_index_name=lambda *_args: "generated_idx",
-            _physical_multikey_index_name=lambda *_args: "generated_multi",
-            _lookup_collection_id=lambda *_args: None,
-            _load_documents=lambda *_args: [("1", {"_id": "1"})],
-        )
-
-        with patch("mongoeco.engines._sqlite_index_runtime.ensure_scalar_physical_indexes_sync"):
-            index_runtime.backfill_scalar_indexes_sync(engine, conn)
-
-        self.assertEqual(conn.execute.call_count, 1)
+        conn.execute.return_value.fetchall.return_value = [("db", "coll")]
+        engine = SimpleNamespace(_lookup_collection_id=lambda *_: None)
+        index_runtime.backfill_secondary_indexes(engine, conn)
+        conn.execute.assert_called_once()
 
     def test_update_with_operation_converts_fast_path_integrity_errors_to_duplicate_key(self):
         conn = Mock()

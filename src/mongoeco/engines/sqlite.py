@@ -154,7 +154,7 @@ from mongoeco.engines._sqlite_index_catalog import (
     unpack_index_row,
 )
 from mongoeco.engines._sqlite_index_runtime import (
-    backfill_scalar_indexes_sync as _sqlite_runtime_backfill_scalar_indexes_sync,
+    backfill_secondary_indexes,
     ensure_multikey_physical_indexes_sync as _sqlite_runtime_ensure_multikey_physical_indexes_sync,
     ensure_scalar_physical_indexes_sync as _sqlite_runtime_ensure_scalar_physical_indexes_sync,
     rebuild_multikey_entries_for_document as _sqlite_runtime_rebuild_multikey_entries_for_document,
@@ -4006,8 +4006,22 @@ class SQLiteEngine(AsyncStorageEngine):
         )
         self._mark_search_backend_changed(db_name, coll_name)
 
-    def _backfill_scalar_indexes_sync(self, conn: sqlite3.Connection) -> None:
-        _sqlite_runtime_backfill_scalar_indexes_sync(self, conn)
+    def _ensure_secondary_indexes(self, conn: sqlite3.Connection) -> None:
+        component = "secondary_index_entries"
+        row = conn.execute(
+            "SELECT version FROM mongoeco_schema_migrations WHERE component=?",
+            (component,),
+        ).fetchone()
+        if row is not None:
+            if row[0] != 1:
+                message = f"unsupported secondary index schema version {row[0]}"
+                raise OperationFailure(message)
+            return
+        backfill_secondary_indexes(self, conn)
+        conn.execute(
+            "INSERT INTO mongoeco_schema_migrations(component, version) VALUES (?, 1)",
+            (component,),
+        )
 
     def _ensure_ttl_index_entries_sync(self, conn: sqlite3.Connection) -> None:
         component = "ttl_index_entries"
@@ -4089,6 +4103,7 @@ class SQLiteEngine(AsyncStorageEngine):
             if self._connection_count == 0:
                 connection = self._create_sqlite_connection()
                 self._pending_connection = connection
+                connection.execute("BEGIN IMMEDIATE")
                 connection.execute(
                     """
                     CREATE TABLE IF NOT EXISTS collections (
@@ -4510,7 +4525,7 @@ class SQLiteEngine(AsyncStorageEngine):
                     ensure_identity_schema(
                         connection, self._collection_options_or_empty_sync
                     )
-                    self._backfill_scalar_indexes_sync(connection)
+                    self._ensure_secondary_indexes(connection)
                     self._ensure_ttl_index_entries_sync(connection)
                 connection.commit()
                 if self._path != ":memory:":
