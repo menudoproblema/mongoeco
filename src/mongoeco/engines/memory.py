@@ -144,7 +144,7 @@ from mongoeco.engines.capabilities import (
     EngineCapabilities,
     SearchEngineCapabilities,
 )
-from mongoeco.engines.mvcc import MemoryMvccState
+from mongoeco.engines.mvcc import MemoryMvccState, MemoryRecordWrite
 from mongoeco.engines.profiling import EngineProfiler
 from mongoeco.engines.results import (
     CommittedChange,
@@ -289,6 +289,7 @@ def _estimate_retained_python_bytes(*roots: object) -> int:
 
 
 _MISSING = object()
+_WRITE_CONFLICT = 112
 
 
 @dataclass(slots=True)
@@ -337,6 +338,9 @@ class _MemoryPublication:
     changes: list[Document | None] = dataclass_field(default_factory=list)
     touched_namespaces: set[tuple[str, str]] = dataclass_field(default_factory=set)
     touched_databases: set[str] = dataclass_field(default_factory=set)
+    catalog_namespaces: set[tuple[str, str]] = dataclass_field(default_factory=set)
+    record_keys: set[tuple[tuple[str, str], Any]] = dataclass_field(default_factory=set)
+    record_writes: list[MemoryRecordWrite] = dataclass_field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -942,6 +946,7 @@ class MemoryEngine(AsyncStorageEngine):
         with self._document_state_rollback_locked(
             db_name,
             coll_name,
+            context=context,
             storage=storage_source,
             indexes=indexes_source,
             index_data=index_data_source,
@@ -1177,6 +1182,15 @@ class MemoryEngine(AsyncStorageEngine):
             snapshot_version=snapshot.snapshot_version,
         )
 
+    @staticmethod
+    def _write_conflict():
+        return server_error(
+            "Write conflict during transaction",
+            code=_WRITE_CONFLICT,
+            scope=ErrorScope.COMMAND,
+            context={"errorLabels": ["TransientTransactionError"]},
+        )
+
     def _commit_session_transaction(self, session: ClientSession) -> None:
         with self._meta_lock:
             self._ensure_publication_boundary()
@@ -1191,12 +1205,7 @@ class MemoryEngine(AsyncStorageEngine):
                     )
                     return
                 if snapshot.has_write_conflict():
-                    raise server_error(
-                        "Write conflict during transaction commit",
-                        code=112,
-                        scope=ErrorScope.COMMAND,
-                        context={"errorLabels": ["TransientTransactionError"]},
-                    )
+                    raise self._write_conflict()
                 sequence, changes, pruned_through = (
                     self._prepare_committed_changes_locked(
                         snapshot.pending_changes,
@@ -1216,7 +1225,12 @@ class MemoryEngine(AsyncStorageEngine):
                 self._committed_changes = changes
                 self._change_pruned_through = pruned_through
                 self._publish_write_scopes(
-                    snapshot.touched_namespaces, snapshot.touched_databases
+                    snapshot.touched_namespaces, snapshot.touched_databases,
+                    snapshot.catalog_namespaces,
+                    {
+                        (write.namespace, key) for write in snapshot.record_writes
+                        for key in (write.source, write.target)
+                    } if self._mvcc_states else (),
                 )
                 self._invalidate_transaction_search_runtime_cache(snapshot)
         self._sync_session_state(
@@ -1306,7 +1320,7 @@ class MemoryEngine(AsyncStorageEngine):
             "touched_namespaces": snapshot.touched_namespaces,
             "touched_databases": snapshot.touched_databases,
         }
-        return (
+        roots = (
             self._prepare_transaction_nested_root(
                 self._storage,
                 snapshot.storage,
@@ -1338,6 +1352,81 @@ class MemoryEngine(AsyncStorageEngine):
                 **scope,
             ),
         )
+
+        overlapping = snapshot.touched_namespaces & snapshot.concurrent_namespaces
+        if overlapping:
+            self._merge_transaction_records(snapshot, overlapping, roots[0], roots[2])
+        return roots
+
+    def _merge_transaction_records(self, snapshot, namespaces, storage, index_data):
+        # Both roots belong to the candidate commit. Clone live per-collection
+        # structures before replay so a conflict cannot expose half a transaction.
+        for db, coll in namespaces:
+            live = self._storage.get(db, {}).get(coll)
+            if live is None:
+                live = MemoryDocuments(
+                    self._collection_options.get(db, {}).get(coll, {}).get("collation")
+                )
+            storage.setdefault(db, {})[coll] = live.copy()
+            indexes = self._index_data.get(db, {}).get(coll, {})
+            index_data.setdefault(db, {})[coll] = {
+                name: entries.copy()
+                if isinstance(entries, MemoryIndexMap)
+                else deepcopy(entries)
+                for name, entries in indexes.items()
+            }
+
+        for write in snapshot.record_writes:
+            if write.namespace not in namespaces:
+                continue
+            db, coll = write.namespace
+            records = storage[db][coll]
+            if (
+                (write.namespace, write.source) in snapshot.concurrent_records
+                or (write.namespace, write.target) in snapshot.concurrent_records
+                or records.get(write.source, _MISSING) is not write.before
+                or (write.source != write.target and write.target in records)
+            ):
+                raise self._write_conflict()
+            index_views = {
+                "index_data_view": index_data,
+                "publication_collection": records,
+            }
+            if write.before is not _MISSING:
+                self._update_indexes_locked(
+                    db,
+                    coll,
+                    write.source,
+                    self._borrow_storage_document(write.before),
+                    action="delete",
+                    **index_views,
+                )
+            if write.after is _MISSING:
+                del records[write.source]
+                continue
+            document = self._borrow_storage_document(write.after)
+            try:
+                self._ensure_unique_indexes(
+                    db,
+                    coll,
+                    document,
+                    storage_view=storage,
+                    index_data_view=index_data,
+                    exclude_storage_key=write.source
+                    if write.before is not _MISSING
+                    else None,
+                    check_id_storage=True,
+                    scan_payload_id=True,
+                )
+            except DuplicateKeyError as exc:
+                raise self._write_conflict() from exc
+            if write.source != write.target:
+                if isinstance(records, MemoryCollection):
+                    records.replace_key(write.source, write.target)
+                else:
+                    del records[write.source]
+            records[write.target] = write.after
+            self._update_indexes_locked(db, coll, write.target, document, **index_views)
 
     def _invalidate_transaction_search_runtime_cache(
         self,
@@ -1650,6 +1739,7 @@ class MemoryEngine(AsyncStorageEngine):
         action: str = "insert",
         index_data_view: dict | None = None,
         indexes_view: dict | None = None,
+        publication_collection: dict | None = None,
     ) -> None:
         if indexes_view is None:
             indexes_view = self._indexes
@@ -1662,15 +1752,16 @@ class MemoryEngine(AsyncStorageEngine):
 
         db_data = index_data_view.setdefault(db_name, {})
         coll_data = db_data.setdefault(coll_name, {})
-        publication_storage = (
-            self._publication_stack[-1].storage
-            if self._publication_stack
-            else self._storage
-        )
-        publication_collection = publication_storage.get(db_name, {}).get(
-            coll_name,
-            {},
-        )
+        if publication_collection is None:
+            publication_storage = (
+                self._publication_stack[-1].storage
+                if self._publication_stack
+                else self._storage
+            )
+            publication_collection = publication_storage.get(db_name, {}).get(
+                coll_name,
+                {},
+            )
         natural_ordinal = (
             publication_collection.ordinal_for(storage_key)
             if (
@@ -2124,9 +2215,13 @@ class MemoryEngine(AsyncStorageEngine):
             message = "Write conflict: publication is in progress"
             raise OperationFailure(message)
 
-    def _publish_write_scopes(self, namespaces, databases) -> None:
+    def _publish_write_scopes(
+        self, namespaces, databases, catalog, record_keys
+    ) -> None:
         self._mvcc_version += 1
         for snapshot in self._mvcc_states.values():
+            snapshot.concurrent_records.update(record_keys)
+            snapshot.concurrent_catalog.update(catalog)
             snapshot.concurrent_namespaces.update(namespaces)
             snapshot.concurrent_databases.update(databases)
 
@@ -2138,6 +2233,7 @@ class MemoryEngine(AsyncStorageEngine):
         views: tuple[object, ...] | None = None,
         touched_namespaces: set[tuple[str, str]] | None = None,
         touched_databases: set[str] | None = None,
+        document_write: bool = False,
     ) -> Iterator[None]:
         """Publish a state mutation in the same critical section as its version.
 
@@ -2203,12 +2299,17 @@ class MemoryEngine(AsyncStorageEngine):
                     set() if touched_databases is None else touched_databases.copy()
                 ),
             )
+            if not document_write:
+                publication.catalog_namespaces.update(publication.touched_namespaces)
             self._publication_stack.append(publication)
             try:
                 yield
                 if len(self._publication_stack) > 1:
                     parent = self._publication_stack[-2]
                     parent.changes.extend(publication.changes)
+                    parent.record_writes.extend(publication.record_writes)
+                    parent.record_keys.update(publication.record_keys)
+                    parent.catalog_namespaces.update(publication.catalog_namespaces)
                     parent.touched_namespaces.update(publication.touched_namespaces)
                     parent.touched_databases.update(publication.touched_databases)
                 elif state is None:
@@ -2222,10 +2323,13 @@ class MemoryEngine(AsyncStorageEngine):
                         self._committed_changes = changes
                         self._change_pruned_through = floor
                     self._publish_write_scopes(
-                        publication.touched_namespaces, publication.touched_databases
+                        publication.touched_namespaces, publication.touched_databases,
+                        publication.catalog_namespaces, publication.record_keys,
                     )
                 else:
-                    state.pending_changes = state.pending_changes + publication.changes
+                    state.record_writes.extend(publication.record_writes)
+                    state.catalog_namespaces.update(publication.catalog_namespaces)
+                    state.pending_changes.extend(publication.changes)
                     state.touched_namespaces.update(publication.touched_namespaces)
                     state.touched_databases.update(publication.touched_databases)
                     state.has_writes = True
@@ -2321,12 +2425,45 @@ class MemoryEngine(AsyncStorageEngine):
             previous = collection.get(storage_key, _MISSING)
             journal.storage_changes[storage_key] = (previous, _MISSING)
 
+    def _record_transaction_row(self, collection, source, target, after) -> None:
+        if not self._mvcc_states or not self._publication_stack:
+            return
+        publication = self._publication_stack[-1]
+        journal = self._document_undo_stack[-1]
+        namespace = (journal.db_name, journal.coll_name)
+        keys = (namespace, source), (namespace, target)
+        state = publication.state
+        if state is None:
+            publication.record_keys.update(keys)
+            return
+        if (
+            journal.db_name in state.concurrent_databases
+            or namespace in state.concurrent_catalog
+            or not state.concurrent_records.isdisjoint(keys)
+        ):
+            raise self._write_conflict()
+        publication.record_writes.append(
+            MemoryRecordWrite(
+                namespace, source, target, collection.get(source, _MISSING), after
+            )
+        )
+
     def _set_storage_document_locked(
         self,
         collection: dict[Any, Any],
         storage_key: Any,
         document: Any,
+        *,
+        previous_key: Any = _MISSING,
     ) -> None:
+        source = storage_key if previous_key is _MISSING else previous_key
+        self._record_transaction_row(collection, source, storage_key, document)
+        if source != storage_key:
+            self._record_storage_undo_locked(collection, source)
+            if isinstance(collection, MemoryCollection):
+                collection.replace_key(source, storage_key)
+            else:
+                del collection[source]
         self._record_storage_undo_locked(collection, storage_key)
         collection[storage_key] = document
 
@@ -2335,6 +2472,7 @@ class MemoryEngine(AsyncStorageEngine):
         collection: dict[Any, Any],
         storage_key: Any,
     ) -> None:
+        self._record_transaction_row(collection, storage_key, storage_key, _MISSING)
         self._record_storage_undo_locked(collection, storage_key)
         del collection[storage_key]
 
@@ -2532,6 +2670,7 @@ class MemoryEngine(AsyncStorageEngine):
         db_name: str,
         coll_name: str,
         *,
+        context: ClientSession | None = None,
         storage: dict[str, dict[str, dict[Any, Any]]],
         indexes: dict[str, dict[str, list[EngineIndexRecord]]],
         index_data: dict[
@@ -2574,12 +2713,19 @@ class MemoryEngine(AsyncStorageEngine):
                     storage,
                     views=(indexes, index_data, search_indexes, collections, options),
                     touched_namespaces={(db_name, coll_name)},
+                    document_write=journal.collection_registered,
                 ):
                     yield journal
-            except BaseException:
+            except BaseException as exc:
                 self._rollback_document_indexes_locked(journal)
                 self._rollback_document_storage_locked(journal)
                 self._rollback_document_metadata_locked(journal)
+                if (
+                    context is not None
+                    and isinstance(exc, OperationFailure)
+                    and exc.code == _WRITE_CONFLICT
+                ):
+                    context._abort_server_transaction()
                 raise
             finally:
                 self._document_undo_stack.remove(journal)
@@ -3144,6 +3290,7 @@ class MemoryEngine(AsyncStorageEngine):
             with self._document_state_rollback_locked(
                 db_name,
                 coll_name,
+                context=context,
                 storage=storage,
                 indexes=indexes_view,
                 index_data=index_data_view,
@@ -3515,6 +3662,7 @@ class MemoryEngine(AsyncStorageEngine):
             with self._document_state_rollback_locked(
                 db_name,
                 coll_name,
+                context=context,
                 storage=storage,
                 indexes=indexes_view,
                 index_data=index_data_view,
@@ -3542,14 +3690,13 @@ class MemoryEngine(AsyncStorageEngine):
                         index_data_view=index_data_view,
                         indexes_view=indexes_view,
                     )
-                if updated_storage_key != storage_key:
-                    coll.replace_key(storage_key, updated_storage_key)
                 self._set_storage_document_locked(
                     coll,
                     updated_storage_key,
                     self._encode_storage_document(
                         next_document, collection_options.get("collation")
                     ),
+                    previous_key=storage_key,
                 )
                 self._update_indexes_locked(
                     db_name,
@@ -3743,6 +3890,7 @@ class MemoryEngine(AsyncStorageEngine):
                 with self._document_state_rollback_locked(
                     db_name,
                     coll_name,
+                    context=context,
                     storage=storage_view,
                     indexes=indexes_view,
                     index_data=index_data_view,
@@ -4145,6 +4293,7 @@ class MemoryEngine(AsyncStorageEngine):
                 with self._document_state_rollback_locked(
                     db_name,
                     coll_name,
+                    context=context,
                     storage=storage_view,
                     indexes=indexes_view,
                     index_data=index_data_view,
@@ -4162,17 +4311,13 @@ class MemoryEngine(AsyncStorageEngine):
                         index_data_view=index_data_view,
                         indexes_view=indexes_view,
                     )
-                    if updated_storage_key != storage_key:
-                        if isinstance(coll, MemoryCollection):
-                            coll.replace_key(storage_key, updated_storage_key)
-                        else:
-                            self._delete_storage_document_locked(coll, storage_key)
                     self._set_storage_document_locked(
                         coll,
                         updated_storage_key,
                         self._encode_storage_document(
                             document, collection_options.get("collation")
                         ),
+                        previous_key=storage_key,
                     )
                     self._update_indexes_locked(
                         db_name,
@@ -4277,6 +4422,7 @@ class MemoryEngine(AsyncStorageEngine):
             with self._document_state_rollback_locked(
                 db_name,
                 coll_name,
+                context=context,
                 storage=storage_view,
                 indexes=indexes_view,
                 index_data=index_data_view,
@@ -4497,6 +4643,7 @@ class MemoryEngine(AsyncStorageEngine):
                 with self._document_state_rollback_locked(
                     db_name,
                     coll_name,
+                    context=context,
                     storage=storage_view,
                     indexes=indexes_view,
                     index_data=index_data_view,

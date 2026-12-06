@@ -24,6 +24,32 @@ from tests.integration.api.admin_command_cases import (
 
 @unittest.skipIf(PyMongoClient is None, "pymongo is required for wire proxy tests")
 class WireProxyIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_sdk_retries_snapshot_conflict_and_commits_disjoint_records(self):
+        async with AsyncMongoEcoProxyServer(engine=MemoryEngine()) as proxy:
+
+            def exercise():
+                with PyMongoClient(proxy.address.uri) as client:
+                    coll = client.txn.docs
+                    coll.insert_one({"_id": 0, "v": 0})
+                    observed = []
+
+                    def write(session):
+                        observed.append(coll.find_one(0, session=session)["v"])
+                        if len(observed) == 1:
+                            coll.update_one({"_id": 0}, {"$inc": {"v": 1}})
+                        else:
+                            coll.insert_one({"_id": 2})
+                        coll.update_one({"_id": 0}, {"$inc": {"v": 1}}, session=session)
+
+                    with client.start_session() as session:
+                        session.with_transaction(write)
+                    self.assertEqual(observed, [0, 1])
+                    self.assertEqual(list(coll.find().sort("_id")), [
+                        {"_id": 0, "v": 2}, {"_id": 2}
+                    ])
+
+            await asyncio.to_thread(exercise)
+
     async def test_sdk_duplicate_aborts_the_transaction_and_releases_unique_keys(self):
         for factory in (MemoryEngine, SQLiteEngine):
             with self.subTest(engine=factory.__name__):

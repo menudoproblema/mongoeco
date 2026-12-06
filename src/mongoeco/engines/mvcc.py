@@ -10,6 +10,15 @@ if TYPE_CHECKING:
     from mongoeco.types import Document, EngineIndexRecord, SearchIndexDefinition
 
 
+@dataclass(frozen=True, slots=True)
+class MemoryRecordWrite:
+    namespace: tuple[str, str]
+    source: Any
+    target: Any
+    before: object
+    after: object
+
+
 @dataclass(slots=True)
 class MemoryMvccState:
     snapshot_version: int
@@ -24,11 +33,16 @@ class MemoryMvccState:
     touched_databases: set[str] = field(default_factory=set)
     concurrent_namespaces: set[tuple[str, str]] = field(default_factory=set)
     concurrent_databases: set[str] = field(default_factory=set)
+    catalog_namespaces: set[tuple[str, str]] = field(default_factory=set)
+    concurrent_catalog: set[tuple[str, str]] = field(default_factory=set)
+    concurrent_records: set[tuple[tuple[str, str], Any]] = field(default_factory=set)
+    record_writes: list[MemoryRecordWrite] = field(default_factory=list)
     has_writes: bool = False
 
     def has_write_conflict(self) -> bool:
         return (
-            not self.touched_namespaces.isdisjoint(self.concurrent_namespaces)
+            not self.catalog_namespaces.isdisjoint(self.concurrent_namespaces)
+            or not self.touched_namespaces.isdisjoint(self.concurrent_catalog)
             or not self.touched_databases.isdisjoint(self.concurrent_databases)
             or any(db in self.concurrent_databases for db, _ in self.touched_namespaces)
             or any(db in self.touched_databases for db, _ in self.concurrent_namespaces)

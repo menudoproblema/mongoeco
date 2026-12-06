@@ -947,7 +947,7 @@ class AsyncCollection:
                 )
             if not outcome:
                 if session is not None:
-                    session._abort_on_duplicate()
+                    session._abort_server_transaction()
                 raise duplicate_key_error(outcome, f"Duplicate key: _id={doc['_id']}")
         except Exception as exc:
             await self._profile_operation(

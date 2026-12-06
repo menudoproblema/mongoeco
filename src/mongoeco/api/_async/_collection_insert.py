@@ -183,7 +183,7 @@ async def execute_insert_batch(  # noqa: PLR0913, PLR0915 - one admitted command
 
     def failed(index, error):
         if session is not None and isinstance(error, DuplicateKeyError):
-            session._abort_on_duplicate()
+            session._abort_server_transaction()
         errors.append(
             WriteErrorEntry(
                 index=index,

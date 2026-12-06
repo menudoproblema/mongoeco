@@ -71,12 +71,11 @@ def test_acknowledged_write_survives_transaction_finish(
                 assert await external.find_one({"_id": key}) == expected
                 if finish == "abort":
                     session.abort_transaction()
-                elif transaction_writes and namespace == "same":
-                    with pytest.raises(OperationFailure, match="Write conflict"):
-                        session.commit_transaction()
-                    assert not session.in_transaction
                 else:
                     session.commit_transaction()
+                local_row = await local.find_one({"_id": "local"})
+                committed = transaction_writes and finish == "commit"
+                assert local_row["value"] == int(committed)
                 assert await external.find_one({"_id": key}) == expected
             finally:
                 session.close()

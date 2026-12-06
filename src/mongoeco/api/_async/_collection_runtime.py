@@ -119,7 +119,7 @@ class CollectionRuntimeCoordinator:
                 yield
             except DuplicateKeyError:
                 if session is not None:
-                    session._abort_on_duplicate()
+                    session._abort_server_transaction()
                 raise
 
     def _dispatch_engine_changes(

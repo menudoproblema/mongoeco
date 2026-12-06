@@ -306,7 +306,7 @@ class ClientSession:
     def _transaction_aborted(self) -> bool:
         return self.transaction_active and self._state.transaction._server_aborted
 
-    def _abort_on_duplicate(self) -> None:
+    def _abort_server_transaction(self) -> None:
         if self.transaction_active and not self._transaction_aborted:
             self._run_transaction_phase("abort")
             self._state.transaction._server_aborted = True

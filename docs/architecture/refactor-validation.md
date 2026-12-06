@@ -433,3 +433,27 @@ Un conflicto al confirmar termina la transacción y devuelve 112, WriteConflict
 y TransientTransactionError. Se comprobaron datos, catálogo, TTL y las dos
 políticas de publicación de eventos. Las unidades físicas siguen siendo
 distintas en Memory y SQLite.
+
+### Escrituras concurrentes dentro de la misma colección de Memory
+
+La publicación documental conserva los localizadores escritos durante el
+snapshot, aunque la entrega de eventos esté desactivada. Un update sobre una
+fila que cambió desde su lectura devuelve 112 en la escritura y la siguiente
+confirmación devuelve 251. En el proxy, PyMongo 4.20.2 repitió el callback,
+leyó la nueva versión y conservó la inserción externa en otro registro.
+
+Si hay escrituras documentales independientes en la misma colección, el commit
+aplica las mutaciones privadas a una copia de las raíces persistentes actuales
+y revalida identidad y unicidad antes de instalarlas. El focal de dos sesiones
+comprueba un índice multikey único, cambios parciales descartados al colisionar
+en la última fila, orden de eventos y búsqueda por índice tras confirmar. Otro
+focal comprueba tipo BSON y posición natural tras sustituir un entero por su
+equivalente float. Los cambios de catálogo conservan su alcance por namespace.
+
+Con CPython 3.14.5, dialecto 7.0 e índice único escalar, un update transaccional
+y otro externo sobre registros distintos daban conflicto antes del cambio. En
+cinco repeticiones por tamaño el candidato leyó dos imágenes durante el commit
+en todas las ejecuciones (200, 800 y 3.200 filas). Las medianas de confirmación
+instrumentada fueron 0,147 / 0,145 / 0,143 ms. El coste adicional de seguimiento
+depende de los registros modificados mientras hay snapshots activos. Este
+ensayo no caracteriza transacciones largas con muchas versiones intermedias.
