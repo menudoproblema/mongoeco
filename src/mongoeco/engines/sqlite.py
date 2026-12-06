@@ -4856,7 +4856,7 @@ class SQLiteEngine(AsyncStorageEngine):
     ) -> None:
         with self._change_delivery_storage() as conn:
             checkpoint = _sqlite_consumer_checkpoint(conn, consumer_id)
-            through_sequence = _sqlite_outbox_info(conn)["newestSequence"]
+            through_sequence = _sqlite_newest_change_sequence(conn)
 
         while checkpoint < through_sequence:
             with self._change_delivery_storage() as conn:
@@ -5684,7 +5684,7 @@ class SQLiteEngine(AsyncStorageEngine):
                                 },
                                 full_document=deepcopy(document),
                                 serialize_document=self._serialize_document,
-                                max_entries=self._change_outbox_max_entries,
+                                max_entries=None,
                             )
                         outcomes.append(
                             InsertOutcome(
@@ -5700,6 +5700,10 @@ class SQLiteEngine(AsyncStorageEngine):
                                     "Duplicate key", f"{db_name}.{coll_name}", document
                                 )._duplicate_key_context,
                             ),
+                        )
+                    if any(outcome.commit_sequence is not None for outcome in outcomes):
+                        _sqlite_compact_change_outbox(
+                            conn, max_entries=self._change_outbox_max_entries
                         )
                 return tuple(outcomes)
 

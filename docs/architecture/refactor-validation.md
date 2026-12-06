@@ -498,3 +498,27 @@ motor y el cierre de los hilos de su ejecutor dedicado tras fallo inyectado.
 Con y sin observador hubo un hilo de heartbeat por motor conectado. Tras cerrar
 el último cliente quedó cero. El pool compartido de proceso retuvo un worker
 reutilizable entre clientes. El número de watchers no cambió ese resultado.
+
+### Sentencias del outbox por lote físico en SQLite
+
+El lote mantiene los efectos y las identidades de replay en la misma transacción
+que los documentos. Calcula la retención antes del commit una vez por lote. El
+despacho consulta la secuencia más nueva sin calcular el informe diagnóstico
+completo. La compactación comprueba juntos el checkpoint mínimo, la secuencia
+más alta y el suelo ya publicado. Omite las escrituras cuando esos límites
+siguen vigentes y conserva la ventana independiente de identidades.
+
+SQLite 3.53.4 sobre fichero, índice escalar en v y un documento previo. Se
+capturaron ambas conexiones durante un insert_many de 1 y otro de 200 filas,
+una ejecución con observador y otra sin él. Referencia 98501c9f. En ambos
+casos se obtuvieron los mismos conteos.
+
+| Filas | Sentencias totales | Sentencias con tablas del outbox | DELETE del outbox |
+|---:|---:|---:|---:|
+| 1 | 79 → 66 | 35 → 22 | 4 → 1 |
+| 200 | 6.049 → 4.643 | 2.224 → 818 | 402 → 1 |
+
+La prueba del comando con 16 y 64 filas cuenta las comprobaciones físicas de
+retención del escritor. También lee todos los eventos en orden y contrasta
+las secuencias de la tabla de identidades después de la entrega. Los checkpoints
+de los callbacks siguen avanzando por evento.

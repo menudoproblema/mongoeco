@@ -270,14 +270,13 @@ def _migrate_change_outbox_v4(conn: sqlite3.Connection) -> None:
 
 def _max_sequence(conn: sqlite3.Connection) -> int:
     row = conn.execute(
-        "SELECT COALESCE(MAX(sequence), 0) FROM change_outbox",
+        """
+        SELECT MAX(COALESCE((SELECT MAX(sequence) FROM change_outbox), 0),
+                   COALESCE((SELECT pruned_through FROM change_outbox_state
+                             WHERE singleton = 1), 0))
+        """
     ).fetchone()
-    persisted = 0 if row is None else int(row[0])
-    state_row = conn.execute(
-        "SELECT pruned_through FROM change_outbox_state WHERE singleton = 1",
-    ).fetchone()
-    pruned = 0 if state_row is None else int(state_row[0])
-    return max(persisted, pruned)
+    return int(row[0])
 
 
 def _change_fingerprint(kind: str, effect: str | None) -> str:
@@ -649,32 +648,42 @@ def compact_change_outbox(
     *,
     max_entries: int,
 ) -> int:
-    max_sequence = _max_sequence(conn)
-    row = conn.execute(
-        "SELECT MIN(checkpoint) FROM change_outbox_consumers",
-    ).fetchone()
-    acknowledged_floor = max_sequence if row is None or row[0] is None else int(row[0])
-    capacity_floor = max(0, max_sequence - max_entries)
-    target = max(_pruned_through(conn), acknowledged_floor, capacity_floor)
-    if target <= 0:
+    def bounds():
+        row = conn.execute(
+            """
+            SELECT (SELECT MAX(sequence) FROM change_outbox),
+                   (SELECT MIN(checkpoint) FROM change_outbox_consumers),
+                   (SELECT pruned_through FROM change_outbox_state WHERE singleton = 1)
+            """
+        ).fetchone()
+        pruned = row[2] or 0
+        high = max(row[0] or 0, pruned)
+        capacity = max(0, high - max_entries)
+        acknowledged = high if row[1] is None else row[1]
+        return pruned, max(acknowledged, capacity), capacity
+
+    pruned, target, capacity = bounds()
+    if target <= pruned and not capacity:
         return 0
-    cursor = conn.execute(
-        "DELETE FROM change_outbox WHERE sequence <= ?",
-        (target,),
-    )
-    conn.execute(
-        "DELETE FROM change_outbox_identities WHERE sequence <= ?",
-        (capacity_floor,),
-    )
-    conn.execute(
-        """
-        UPDATE change_outbox_state
-        SET pruned_through = MAX(pruned_through, ?)
-        WHERE singleton = 1
-        """,
-        (target,),
-    )
-    return max(0, cursor.rowcount)
+    if not conn.in_transaction:
+        # A newly registered consumer may have changed the minimum since our
+        # read. Recheck under the same writer lock used for both deletions.
+        conn.execute("BEGIN IMMEDIATE")
+        pruned, target, capacity = bounds()
+    removed = 0
+    if target > pruned:
+        removed = conn.execute(
+            "DELETE FROM change_outbox WHERE sequence <= ?", (target,)
+        ).rowcount
+        conn.execute(
+            "UPDATE change_outbox_state SET pruned_through = ? WHERE singleton = 1",
+            (target,),
+        )
+    if capacity:
+        conn.execute(
+            "DELETE FROM change_outbox_identities WHERE sequence <= ?", (capacity,)
+        )
+    return max(0, removed)
 
 
 def outbox_info(conn: sqlite3.Connection) -> dict[str, int]:
@@ -722,7 +731,7 @@ def append_change(  # noqa: PLR0913 - transactional outbox boundary
     post_image_available: bool = False,
     to_namespace: Document | None = None,
     serialize_document: Callable[[Document], str],
-    max_entries: int = 10_000,
+    max_entries: int | None = 10_000,
     maintenance_operation_id: str | None = None,
 ) -> int | None:
     if context is not None and maintenance_operation_id is not None:
@@ -806,7 +815,9 @@ def append_change(  # noqa: PLR0913 - transactional outbox boundary
             _change_fingerprint(kind, effect),
         ),
     )
-    compact_change_outbox(conn, max_entries=max_entries)
+    # A physical batch handles retention once, before its enclosing commit.
+    if max_entries is not None:
+        compact_change_outbox(conn, max_entries=max_entries)
     return int(cursor.lastrowid)
 
 
