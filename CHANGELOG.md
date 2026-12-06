@@ -8,6 +8,31 @@ usa Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- Local `$where` predicates now run in a bounded interpreter. Applications
+  using this operator should check the [supported predicate syntax](COMPATIBILITY.md#predicados-locales-con-where).
+- File-backed SQLite transactions use separate WAL connections. Readers can
+  retain their snapshot while a writer commits. Ordinary writes on the same
+  engine wait for the active writer, including writes to a different record.
+  See [SQLite write concurrency](docs/architecture/storage-engines.md#concurrencia-de-escritura-en-un-fichero-sqlite).
+- Collection, command and wire inserts share batch admission. SQLite migrates
+  auxiliary index entries once when opening an older database. Text multikey
+  lookups, window functions, distinct reads and vector index builds do less
+  repeated work. [Measurements and workloads](docs/architecture/refactor-validation.md)
+
+### Fixed
+
+- Authenticate wire requests before admitting session or transaction state.
+  Enforce the BSON size limit on the stored document and roll back staged
+  writes after a duplicate key aborts a transaction.
+- Preserve BSON identity in indexed reads and writes. Keep partial and
+  multikey index membership consistent after updates and collection renames.
+  Distinct reads honor custom dialect equality.
+- Correct missing group keys, nested aggregation field updates, numeric and
+  date interpolation, and Decimal128 conversions. Planar geometry queries
+  accept stored coordinates with altitude.
+
 ## [5.2.0] - 2026-12-06
 
 The UUID API change in this release is a deliberate exception to the project's
