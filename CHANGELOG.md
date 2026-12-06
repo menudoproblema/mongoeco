@@ -8,6 +8,11 @@ usa Semantic Versioning.
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-06
+
+The UUID API change in this release is a deliberate exception to the project's
+Semantic Versioning policy.
+
 ### Changed
 
 - **Breaking change.** `UuidRepresentation` is now an `IntEnum` whose
@@ -16,6 +21,8 @@ usa Semantic Versioning.
   constants and the existing configuration strings. Applications that rely
   on textual values or truthiness should follow the
   [UUID migration guide](docs/migrating-to-5.2.md#representaciones-uuid).
+- Validate the PyMongo 4.20 profile with PyMongo 4.20.2 in CI. The compatibility
+  probes also passed with 4.20.1.
 
 ## [5.1.0]
 

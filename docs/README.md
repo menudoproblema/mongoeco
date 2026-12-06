@@ -1,10 +1,12 @@
 # Mongoeco documentation
 
 Start with application tests, then choose local persistence or search as needed.
+The [5.2.0 release notes](release-5.2.0.md) describe UUID compatibility and
+validation with PyMongo 4.20.2. See the [5.2 migration guide](migrating-to-5.2.md)
+if your code uses UUID representation values directly.
 Mongoeco 5.0.0 was published on November 3, 2026. See the
 [release record](release-5.0.0.md) and [migration guide](migrating-to-5.0.md).
-The [Unreleased changelog](../CHANGELOG.md#unreleased) tracks subsequent
-changes on `main`, including the PyMongo 4.20 profile.
+The [changelog](../CHANGELOG.md) tracks releases and upcoming changes.
 The [4.11.0 release notes](release-4.11.0.md) describe optional wire diagnostics,
 protocol fixes and engine simplification, with migration and delivery evidence.
 The [4.10.1 release notes](release-4.10.1.md) cover error and BSON fixes; the
