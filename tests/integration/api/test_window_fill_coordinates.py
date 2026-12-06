@@ -103,3 +103,40 @@ def test_moving_average_retains_decimal_precision_and_ignores_nonnumeric_inputs(
             "1.688888888888888888888888888888889",
             "2.629629629629629629629629629629630",
         ]
+
+
+_VALUE_OUTPUT = {"output": {"x": {"value": 1}}}
+_FILL_ERRORS = [
+    ({"extra": 1}, 40415),
+    ({}, 40414),
+    ({"output": {"x": 1}}, 6050200),
+    ({"output": {"x": {"unknown": 1}}}, 40415),
+    ({"output": {"x": {"method": "locf", "value": 1}}}, 6050201),
+    ({"output": {"x": {"method": 0}}}, 14),
+    ({"output": {"x": {"method": "other"}}}, 6050202),
+    ({"partitionBy": 1, **_VALUE_OUTPUT}, 14),
+    ({"partitionByFields": "abc", **_VALUE_OUTPUT}, 14),
+    ({"partitionByFields": [""], **_VALUE_OUTPUT}, 40352),
+    ({"partitionByFields": [False], **_VALUE_OUTPUT}, 14),
+    ({"partitionBy": "$x", "partitionByFields": ["x"], **_VALUE_OUTPUT}, 6050204),
+    ({"sortBy": 1, "output": {"y": {"method": "locf"}}}, 14),
+    ({"sortBy": {"x": 0}, "output": {"y": {"method": "locf"}}}, 15975),
+]
+
+
+@pytest.mark.parametrize("dialect", ["7.0", "8.0", "9.0"])
+def test_fill_grammar_preserves_native_error_codes(dialect):
+    with MongoClient(MemoryEngine(), mongodb_dialect=dialect) as client:
+        coll = client.db.docs
+        coll.insert_one({"_id": 1, "x": 1})
+        for spec, code in _FILL_ERRORS:
+            with pytest.raises(OperationFailure) as error:
+                list(coll.aggregate([{"$fill": spec}]))
+            assert error.value.code == code, spec
+        stage = {"$fill": {"partitionByFields": None, **_VALUE_OUTPUT}}
+        if dialect == "7.0":
+            with pytest.raises(OperationFailure) as error:
+                list(coll.aggregate([stage]))
+            assert error.value.code == 10065  # noqa: PLR2004 - server error code
+        else:
+            assert list(coll.aggregate([stage])) == [{"_id": 1, "x": 1}]

@@ -693,7 +693,7 @@ def _fill_window_spec(spec, window_outputs, dialect):
             paths = []
         if not isinstance(paths, list):
             message = "$fill partitionByFields must be a list"
-            raise server_error(message, code=10065 if dialect.key == "7.0" else 14)
+            raise server_error(message, code=10065 if paths is None else 14)
         if "partitionBy" in window:
             message = "$fill accepts just one partition specification"
             raise server_error(message, code=6050204)
