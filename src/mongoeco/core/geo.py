@@ -144,9 +144,9 @@ def geometry_intersects_geometry(left: GeoShape, right: GeoShape) -> bool:
 
 
 def _validate_geometry_coordinates(geometry: GeoShape, *, label: str) -> None:
-    for x, y in _iter_geometry_coordinates(geometry):
-        _require_numeric_coordinate(x, label=label)
-        _require_numeric_coordinate(y, label=label)
+    for coordinates in _iter_geometry_coordinates(geometry):
+        _require_numeric_coordinate(coordinates[0], label=label)
+        _require_numeric_coordinate(coordinates[1], label=label)
 
 
 def _iter_geometry_coordinates(geometry: GeoShape):
@@ -154,8 +154,7 @@ def _iter_geometry_coordinates(geometry: GeoShape):
         yield geometry.x, geometry.y
         return
     if isinstance(geometry, LineString):
-        for x, y in geometry.coords:
-            yield x, y
+        yield from geometry.coords
         return
     if isinstance(geometry, MultiPoint):
         for item in geometry.geoms:

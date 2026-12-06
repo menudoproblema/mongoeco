@@ -1252,6 +1252,22 @@ class AggregationPipelineCoreTests(unittest.TestCase):
         )
         self.assertEqual(distance_filtered, [])
 
+    def test_geo_near_accepts_altitude_and_heterogeneous_ids_at_the_same_distance(self):
+        geometries = [
+            ("s", "Point", [1, 0, 9]),
+            (3, "Point", [-1, 0, -9]),
+            ("line", "LineString", [[2, 0, 1], [2, 1, -1]]),
+            ("ring", "Polygon", [[[3, 0, 0], [4, 0, 3], [4, 1, 1], [3, 0, 0]]]),
+        ]
+        rows = apply_pipeline(
+            [{"_id": key, "v": {"type": kind, "coordinates": coords}}
+             for key, kind, coords in geometries],
+            [{"$geoNear": {"near": [0, 0], "key": "v", "distanceField": "d"}}],
+        )
+        self.assertEqual([(r["_id"], r["d"]) for r in rows], [
+            (3, 1), ("s", 1), ("line", 2), ("ring", 3),
+        ])
+
     def test_pipeline_supports_geo_near_for_non_point_planar_geometries(self):
         documents = [
             {

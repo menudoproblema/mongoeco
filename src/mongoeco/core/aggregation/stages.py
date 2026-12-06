@@ -5,6 +5,7 @@ import datetime
 from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import cmp_to_key
 from typing import TYPE_CHECKING, Any
 
 from mongoeco.compat import MONGODB_DIALECT_70, MongoDialect
@@ -790,9 +791,11 @@ def _stage_geo_near(
             set_document_value(enriched, include_locs, deepcopy(location))
         matches.append((distance, enriched))
 
+    id_order = cmp_to_key(context.dialect.compare_values)
+
     def _geo_sort_key(item: tuple[float, Document]) -> tuple[float, object]:
         checkpoint()
-        return item[0], item[1].get("_id")
+        return item[0], id_order(item[1].get("_id"))
 
     matches.sort(key=_geo_sort_key)
     return [
