@@ -1300,25 +1300,14 @@ class AsyncCollectionWriteTests(AsyncCollectionHelperBase):
         collection = AsyncCollection(engine, 'db', 'coll')
         session = ClientSession()
 
-        class CursorStub:
-            async def to_list(self):
-                return [{'_id': str(i)} for i in range(7)]
-
-        with patch.object(
-            collection, 'find', return_value=CursorStub()
-        ) as mock_find:
+        with patch.object(engine, 'count_find_semantics', return_value=7) as count_rows:
             count = asyncio.run(collection.estimated_document_count())
         asyncio.run(collection.drop(session=session))
 
         self.assertEqual(count, 7)
+        count_rows.assert_awaited_once()
+        self.assertEqual(count_rows.await_args.args[:2], ('db', 'coll'))
         self.assertEqual(engine.drop_calls, [('db', 'coll', session)])
-        mock_find.assert_called_once_with(
-            {},
-            {'_id': 1},
-            comment=None,
-            max_time_ms=None,
-            session=None,
-        )
 
     def test_metadata_and_change_notifications_delegate_to_engine_and_hub(
         self,

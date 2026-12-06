@@ -15,6 +15,7 @@ from mongoeco.api.public_api import (
     COLLECTION_FIND_ONE_SPEC,
     normalize_public_operation_arguments,
 )
+from mongoeco.compat.base import uses_builtin_comparison
 from mongoeco.core._filtering_support import query_array_members
 from mongoeco.core._public_materialization import materialize_public_value
 from mongoeco.core.aggregation.expression_values import MISSING
@@ -356,10 +357,12 @@ async def collect_distinct_values(cursor, key, *, dialect, collation):
     """Select semantic values before any public response decoding."""
     distinct_values = []
     buckets = {}
+    use_bson_keys = uses_builtin_comparison(dialect)
     async for document in cursor:
         candidates = resolve_distinct_candidates(document, key)
         for candidate in candidates:
-            identity = index_value_equality_key(candidate, collation)
+            # A custom dialect may consider values in different BSON buckets equal.
+            identity = index_value_equality_key(candidate, collation) if use_bson_keys else None
             representatives = buckets.setdefault(identity, [])
             if not any(
                 QueryEngine._values_equal(
