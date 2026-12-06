@@ -127,19 +127,22 @@ def test_same_client_write_after_read_preserves_snapshot_and_reports_conflict(tm
         assert coll.find_one(0)["n"] == 1
 
 
-def test_competing_file_transaction_aborts_without_leaking_its_write_or_lock(tmp_path):
+@pytest.mark.parametrize("second_id", [0, 1], ids=["same-row", "different-row"])
+def test_competing_file_transaction_aborts_without_leaking_its_write_or_lock(
+    tmp_path, second_id
+):
     with (
         MongoClient(SQLiteEngine(str(tmp_path / "writers.db"))) as client,
         client.start_session() as first,
         client.start_session() as second,
     ):
         coll = client.txn.docs
-        coll.insert_one({"_id": 0, "n": 0})
+        coll.insert_many([{"_id": 0, "n": 0}, {"_id": 1, "n": 0}])
         first.start_transaction()
         second.start_transaction()
         coll.update_one({"_id": 0}, {"$inc": {"n": 1}}, session=first)
         with pytest.raises(OperationFailure) as conflict:
-            coll.update_one({"_id": 0}, {"$inc": {"n": 4}}, session=second)
+            coll.update_one({"_id": second_id}, {"$inc": {"n": 4}}, session=second)
         assert conflict.value.code == _WRITE_CONFLICT
         assert conflict.value.has_error_label("TransientTransactionError")
         with pytest.raises(OperationFailure) as aborted:
@@ -147,9 +150,11 @@ def test_competing_file_transaction_aborts_without_leaking_its_write_or_lock(tmp
         assert aborted.value.code == _NO_SUCH_TRANSACTION
         first.commit_transaction()
         second.start_transaction()
-        coll.update_one({"_id": 0}, {"$inc": {"n": 2}}, session=second)
+        coll.update_one({"_id": second_id}, {"$inc": {"n": 2}}, session=second)
         second.commit_transaction()
-        assert coll.find_one(0) == {"_id": 0, "n": 3}
+        assert [doc["n"] for doc in coll.find().sort("_id", 1)] == (
+            [3, 0] if second_id == 0 else [1, 2]
+        )
 
 
 @pytest.mark.asyncio

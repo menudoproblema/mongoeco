@@ -657,6 +657,27 @@ No se pretende reproducir una infraestructura distribuida de transacciones. Se
 modela una semantica local suficientemente consistente para testing y uso
 embebido.
 
+### Concurrencia de escritura en un fichero SQLite
+
+Cada transacción explícita usa una conexión WAL propia. Un lector que ya ha
+fijado su vista puede seguir leyendo mientras otro cliente escribe. Las
+lecturas ordinarias ven los cambios confirmados y el lector conserva su vista
+hasta terminar su transacción.
+
+El fichero admite un único escritor físico. Si A ha escrito en una
+transacción abierta, otra escritura ordinaria sobre el mismo motor espera a
+que A confirme o aborte, aunque afecte a otra fila o colección. La espera
+libera el worker. Si vence el `busy_timeout`, la operación ordinaria recibe
+112 (`WriteConflict`) y A puede terminar normalmente. Conviene terminar A
+antes de esperar el resultado de B si ambos dependen del mismo flujo de
+ejecución.
+
+Si B ya está en una transacción explícita y encuentra el escritor ocupado
+o intenta escribir desde una vista WAL obsoleta, recibe 112 con
+`TransientTransactionError`. Debe reintentar la transacción completa. Este
+límite se aplica al fichero incluso cuando las filas son independientes.
+SQLite en memoria conserva una conexión compartida.
+
 ## Commit sequence y outbox
 
 `MemoryEngine` asigna una secuencia monotona bajo su lock de metadata. Las

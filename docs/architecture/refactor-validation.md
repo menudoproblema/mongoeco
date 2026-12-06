@@ -866,7 +866,9 @@ el timeout devuelve 112 sin etiqueta transaccional a la operación ordinaria.
 El focal comprueba el estado final de ambas filas. La prueba ampliada de
 unidad e integración SQLite pasó con 755 pruebas y 36 subpruebas.
 
-La garantía anterior serializa escrituras efectivas. Si el primer usuario
-espera a que el segundo escritor confirme antes de terminar su propia
-transacción, ambas confirmaciones independientes siguen pendientes de una
-decisión sobre el contrato de concurrencia del almacenamiento SQLite.
+Se acordó conservar un único escritor físico por fichero. En MongoDB dos
+transacciones sobre filas independientes pueden confirmar en cualquier orden.
+En SQLite la segunda escritura efectiva depende de que la primera libere
+el fichero. Para una transacción explícita que encuentra contención procede
+el reintento completo. El comportamiento de una escritura ordinaria en espera
+y el de los lectores se describen en el [contrato del motor](storage-engines.md#concurrencia-de-escritura-en-un-fichero-sqlite).
