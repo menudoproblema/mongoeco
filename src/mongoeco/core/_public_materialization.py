@@ -63,14 +63,31 @@ def _encode_response_fallback(value):
     raise TypeError(message)
 
 
-def _encode_response_document(document):
-    encode_options = _BsonCodecOptions(
+def _response_bson_value(value):
+    """Build ordinary BSON containers once, retaining specialized leaf conversions."""
+    kind = type(value)
+    if kind is dict:
+        return {key: _response_bson_value(item) for key, item in value.items()}
+    if kind is list:
+        return [_response_bson_value(item) for item in value]
+    if kind in (str, int, float, bool, bytes, type(None)):
+        return value
+    return DocumentCodec.to_pymongo(DocumentCodec.to_public(value))
+
+
+_RESPONSE_ENCODING = (
+    _BsonCodecOptions(
         uuid_representation=UuidRepresentation.STANDARD.value,
         type_registry=_TypeRegistry(fallback_encoder=_encode_response_fallback),
     )
+    if _BSON is not None
+    else None
+)
+
+
+def _encode_response_document(document):
     return _BSON.encode(
-        DocumentCodec.to_pymongo(DocumentCodec.to_public(document)),
-        codec_options=encode_options,
+        _response_bson_value(document), codec_options=_RESPONSE_ENCODING
     )
 
 

@@ -515,3 +515,13 @@ def test_decoded_sdk_reference_children_do_not_mutate_the_input_object():
     assert value["v"].id["nested"] is child
     assert bson.BSON.encode(value) == before
     assert isinstance(actual["v"].id["nested"], bson.DBRef)
+
+
+def test_response_bson_preserves_nested_widths_subtypes_and_field_order():
+    bson = pytest.importorskip("bson")
+    source = {"z": [{"b": BsonInt64(2), "a": BsonInt32(2)}], "v": Binary(b"v", 128)}
+    expected = {"z": [{"b": bson.Int64(2), "a": 2}], "v": bson.Binary(b"v", 128)}
+    encoded = materializer._encode_response_document(source)
+    assert encoded == bson.BSON.encode(expected)
+    source["z"][0]["b"] = BsonDouble(3.0)
+    assert encoded == bson.BSON.encode(expected)
