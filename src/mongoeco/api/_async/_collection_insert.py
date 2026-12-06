@@ -349,14 +349,6 @@ async def execute_insert_batch(  # noqa: PLR0913, PLR0915 - one admitted command
             pending.append((batch[middle:], offset + middle))
             pending.append((batch[:middle], offset))
             return
-        if len(outcomes) > len(batch) or (
-            len(outcomes) != len(batch) and (not outcomes or outcomes[-1])
-        ):
-            message = (
-                "bulk insert engine returned a result count "
-                "different from the number of documents"
-            )
-            raise RuntimeError(message)
         for position, outcome in enumerate(outcomes):
             if not outcome:
                 failed(offset + position, duplicate_key_error(outcome, "Duplicate key"))

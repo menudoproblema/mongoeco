@@ -8,7 +8,13 @@ import pytest
 
 from mongoeco import AsyncMongoClient, MongoClient, WriteConcern
 from mongoeco.engines.memory import MemoryEngine
-from mongoeco.errors import BulkWriteError, DocumentValidationFailure, DuplicateKeyError
+from mongoeco.errors import (
+    BulkWriteError,
+    ConfigurationError,
+    DocumentValidationFailure,
+    DuplicateKeyError,
+    WriteError,
+)
 
 from tests.support import ENGINE_FACTORIES
 
@@ -163,7 +169,10 @@ def test_unacknowledged_direct_batch_retains_ids_and_ordered_effects(factory, or
 
 
 @pytest.mark.parametrize("route", ["collection", "command"])
-@pytest.mark.parametrize("failure", [NotImplementedError, DocumentValidationFailure])
+@pytest.mark.parametrize(
+    "failure",
+    [NotImplementedError, DocumentValidationFailure, DuplicateKeyError, WriteError],
+)
 def test_failed_engine_batch_is_never_replayed_after_a_committed_prefix(route, failure):
     class InterruptedBatch(MemoryEngine):
         async def insert_documents(self, db_name, coll_name, documents, **options):
@@ -174,6 +183,7 @@ def test_failed_engine_batch_is_never_replayed_after_a_committed_prefix(route, f
     with MongoClient(InterruptedBatch()) as client:
         coll = client.batch.items
         docs = [{"_id": 0}, {"_id": 1}]
+
         def insert():
             if route == "command":
                 return coll.database.command({"insert": coll.name, "documents": docs})
@@ -182,3 +192,36 @@ def test_failed_engine_batch_is_never_replayed_after_a_committed_prefix(route, f
         with pytest.raises(failure, match="interrupted after first commit"):
             insert()
         assert list(coll.find()) == [docs[0]]
+
+
+def test_batch_option_errors_leave_collection_and_session_usable():
+    with MongoClient(MemoryEngine()) as client, client.start_session() as session:
+        coll = client.batch.items
+        unacked = coll.with_options(write_concern=WriteConcern(w=0))
+        with pytest.raises(ConfigurationError, match=r"WriteConcern\(w=0\)"):
+            unacked.insert_many([{"_id": 0}], session=session)
+        with pytest.raises(TypeError, match="ordered must be a bool"):
+            coll.insert_many([{"_id": 0}], ordered=1)
+        assert list(coll.find({})) == []
+        coll.insert_one({"_id": 0}, session=session)
+        assert coll.find_one(0, session=session) == {"_id": 0}
+
+
+@pytest.mark.parametrize("reply", ["short", "long"])
+def test_invalid_engine_outcome_count_preserves_applied_prefix(reply):
+    calls = []
+
+    class WrongCount(MemoryEngine):
+        async def insert_documents(self, db_name, coll_name, documents, **options):
+            calls.append([row["_id"] for row in documents])
+            outcomes = await super().insert_documents(
+                db_name, coll_name, documents[:1], **options
+            )
+            return outcomes if reply == "short" else outcomes * 3
+
+    with MongoClient(WrongCount()) as client:
+        coll = client.batch.items
+        with pytest.raises(RuntimeError, match="outcome cardinality"):
+            coll.insert_many([{"_id": 0}, {"_id": 1}])
+        assert calls == [[0, 1]]
+        assert list(coll.find()) == [{"_id": 0}]
