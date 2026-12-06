@@ -1163,6 +1163,7 @@ def _apply_set_window_fields(  # noqa: PLR0913
             collation=collation,
             deadline=deadline,
         )
+        partition_outputs: dict[str, list[Any]] = {}
         removable_sums: dict[str, tuple[RemovableNumericSum, list[Document]]] = {}
         last_index = len(ordered) - 1
         for current_index, document in enumerate(
@@ -1225,49 +1226,35 @@ def _apply_set_window_fields(  # noqa: PLR0913
                         shifted_value = deepcopy(expression.get("default"))
                     set_document_value(enriched, field, null_if_missing(shifted_value))
                     continue
-                if operator in {"$locf", "$linearFill"}:
-                    if sort_spec is None:
-                        raise OperationFailure(f"{operator} requires sortBy")
-                    if window is not None:
-                        raise OperationFailure(
-                            f"{operator} does not support an explicit window"
-                        )
-                    partition_values = [
-                        null_if_missing(
-                            evaluate_expression(
-                                candidate_document,
-                                expression,
-                                variables,
-                                dialect=dialect,
+                if operator in {"$locf", "$linearFill", "$expMovingAvg"}:
+                    if field not in partition_outputs:
+                        if sort_spec is None:
+                            message = f"{operator} requires sortBy"
+                            raise OperationFailure(message)
+                        if window is not None:
+                            message = f"{operator} does not support an explicit window"
+                            raise OperationFailure(message)
+                        if operator == "$expMovingAvg":
+                            values = _apply_exp_moving_avg(
+                                ordered, expression, variables, dialect=dialect,
+                                deadline=deadline,
                             )
-                        )
-                        for candidate_document in iter_with_deadline(
-                            ordered,
-                            deadline,
-                        )
-                    ]
-                    filled_values = (
-                        _apply_locf_fill(partition_values, deadline=deadline)
-                        if operator == "$locf"
-                        else _apply_linear_fill(partition_values, deadline=deadline)
+                        else:
+                            partition_values = [
+                                null_if_missing(evaluate_expression(
+                                    candidate, expression, variables, dialect=dialect
+                                ))
+                                for candidate in iter_with_deadline(ordered, deadline)
+                            ]
+                            fill = (
+                                _apply_locf_fill if operator == "$locf"
+                                else _apply_linear_fill
+                            )
+                            values = fill(partition_values, deadline=deadline)
+                        partition_outputs[field] = values
+                    set_document_value(
+                        enriched, field, partition_outputs[field][current_index]
                     )
-                    set_document_value(enriched, field, filled_values[current_index])
-                    continue
-                if operator == "$expMovingAvg":
-                    if sort_spec is None:
-                        raise OperationFailure("$expMovingAvg requires sortBy")
-                    if window is not None:
-                        raise OperationFailure(
-                            "$expMovingAvg does not support an explicit window"
-                        )
-                    values = _apply_exp_moving_avg(
-                        ordered,
-                        expression,
-                        variables,
-                        dialect=dialect,
-                        deadline=deadline,
-                    )
-                    set_document_value(enriched, field, values[current_index])
                     continue
                 window_documents = _resolve_set_window_documents(
                     ordered,
