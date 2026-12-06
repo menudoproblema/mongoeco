@@ -150,3 +150,15 @@ def test_local_transaction_delivers_namespace_effects_only_after_commit(
                 stream.close()
 
     asyncio.run(exercise())
+
+
+def test_get_more_with_out_of_bson_range_wait_closes_only_its_observer():
+    with MongoClient(MemoryEngine()) as client:
+        coll = client.db.events
+        with coll.watch(max_await_time_ms=1) as healthy:
+            stream = coll.watch(max_await_time_ms=2**63)
+            with pytest.raises(OverflowError, match="8-byte ints"):
+                stream.try_next()
+            assert not stream.alive
+            coll.insert_one({"_id": 0})
+            assert healthy.try_next()["documentKey"] == {"_id": 0}

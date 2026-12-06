@@ -193,3 +193,62 @@ def test_sqlite_outbox_writers_in_two_processes_survive_compaction(tmp_path):
         assert [i for i in ids if i % 2] == list(range(1, 21, 2))
         assert [i for i in ids if not i % 2] == list(range(2, 21, 2))
         assert client.db.c.count_documents({}) == len(ids) + 1
+
+
+@pytest.mark.parametrize("damage", ["duplicate", "next_token_behind"])
+def test_restart_rejects_nonmonotonic_snapshot(tmp_path, damage):
+    path = tmp_path / "journal"
+    hub = ChangeStreamHub(journal_path=str(path), journal_max_log_bytes=1)
+    _emit(hub, 1)
+    _emit(hub, 2)
+    snapshot = json.loads(path.read_bytes())
+    if damage == "duplicate":
+        snapshot["events"][1]["token"] = snapshot["events"][0]["token"]
+    else:
+        snapshot["next_token"] = snapshot["events"][-1]["token"]
+    path.write_text(json.dumps(snapshot))
+    with pytest.raises(OperationFailure) as error:
+        ChangeStreamHub(journal_path=str(path))
+    assert error.value.code == 9  # noqa: PLR2004 - persisted journal format
+
+
+@pytest.mark.parametrize("floor", [-1, 2])
+def test_restart_rejects_invalid_retention_in_checksummed_event(tmp_path, floor):
+    from mongoeco._change_streams.journal import journal_event_entry  # noqa: PLC0415
+
+    path = tmp_path / "journal"
+    hub = ChangeStreamHub(journal_path=str(path))
+    _emit(hub, 1)
+    _, event = hub.retained_event(0)
+    encoded = journal_event_entry(event, retained_base_offset=floor)
+    path.with_suffix(".events").write_text(encoded + "\n")
+    with pytest.raises(OperationFailure) as error:
+        ChangeStreamHub(journal_path=str(path))
+    assert error.value.code == 301  # noqa: PLR2004 - invalid journal entry
+
+
+@pytest.mark.parametrize("marker", [{"version": 2}, {"version": 1, "error": ""}])
+def test_fsynced_failure_marker_survives_reopen_and_rejects_damage(tmp_path, marker):
+    path = tmp_path / "journal"
+    hub = ChangeStreamHub(journal_path=str(path), journal_fsync=True)
+    hub.mark_publish_failure(OSError("disk unavailable"))
+    reopened = ChangeStreamHub(journal_path=str(path))
+    with pytest.raises(OperationFailure, match="publication failure"):
+        reopened.wait_for_event(0, timeout_seconds=0)
+    path.with_suffix(".degraded").write_text(json.dumps(marker))
+    with pytest.raises(OperationFailure, match="degraded marker"):
+        ChangeStreamHub(journal_path=str(path))
+
+
+def test_external_append_visible_to_timed_reader_and_expired_offset_fails(tmp_path):
+    path = str(tmp_path / "journal")
+    reader = ChangeStreamHub(journal_path=path, max_retained_events=1)
+    writer = ChangeStreamHub(journal_path=path, max_retained_events=1)
+    assert reader.wait_for_event(0, timeout_seconds=0.01) == (0, None)
+    _emit(writer, 1)
+    offset, event = asyncio.run(reader.wait_for_event_async(0, timeout_seconds=1))
+    assert offset == 1
+    assert event.document_key == {"_id": 1}
+    _emit(writer, 2)
+    with pytest.raises(OperationFailure, match="no longer available"):
+        asyncio.run(reader.wait_for_event_async(0, timeout_seconds=1))

@@ -116,3 +116,45 @@ async def test_concurrent_async_ownership_of_one_physical_connection(tmp_path, o
         assert engine._connection_count == 0
         with pytest.raises(sqlite3.ProgrammingError, match="closed"):
             original.execute("SELECT 1")
+
+
+@pytest.mark.asyncio
+async def test_failed_registration_heartbeat_releases_file_for_reopen(
+    tmp_path, monkeypatch
+):
+    engine = SQLiteEngine(str(tmp_path / "registration.db"))
+    await engine.connect()
+    data = engine._connection
+    control = engine._change_delivery_connection
+
+    def reject_renewal(*args, **kwargs):
+        message = "registration renewal failed"
+        raise sqlite3.OperationalError(message)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            sqlite_engine, "_sqlite_renew_ephemeral_consumers", reject_renewal
+        )
+        patch.setattr(
+            sqlite_engine, "_EPHEMERAL_CHANGE_CONSUMER_HEARTBEAT_SECONDS", 0.001
+        )
+        engine.register_change_consumer("first")
+        thread = engine._registration_heartbeat_thread
+        await asyncio.to_thread(thread.join, 5)
+        assert not thread.is_alive()
+        with pytest.raises(
+            sqlite3.OperationalError, match="registration renewal failed"
+        ):
+            engine.register_change_consumer("second")
+        with pytest.raises(
+            sqlite3.OperationalError, match="registration renewal failed"
+        ):
+            await engine.disconnect()
+    for connection in (data, control):
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            connection.execute("SELECT 1")
+    await engine.connect()
+    try:
+        assert engine.register_change_consumer("second") == 0
+    finally:
+        await engine.disconnect()
