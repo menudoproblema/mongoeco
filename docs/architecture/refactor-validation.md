@@ -963,3 +963,27 @@ la propiedad de la ejecución y conserva el perfil de coste observado. El spill
 genérico sigue requiriendo materializar el resultado. Estas cifras excluyen
 asignaciones nativas de SQLite y RSS. El focal de cursor, spill, plazos y UUID
 con el SDK real pasó con 316 pruebas y 46 subpruebas.
+
+### Distancia plana y geodesia
+
+Se conserva el contrato plano de MongoEco. Con PyMongo 4.20.2 y MongoDB
+7.0.26, 8.0.16 y 9.0.2, un índice 2dsphere y cinco puntos en el ecuador,
+la búsqueda GeoJSON desde cero con radio 500 devolvió el origen y los puntos
+a ±0,001 grados. En Memory y SQLite, para los tres dialectos, devolvió también
+los situados a 9 y −179,999 grados. Desde +179,999 grados la búsqueda nativa
+devolvió únicamente el punto al otro lado del antimeridiano. El resultado
+local conservó los cinco. En la sonda local sin sort, find recorrió los puntos
+en orden de inserción. Ese orden físico queda fuera de las garantías públicas.
+
+El agregado nativo con GeoJSON y multiplicador 2 devolvió 222,63769 metros
+para el punto a 0,001 grados. Con origen legacy y búsqueda esférica devolvió
+0,000034906585 radianes una vez aplicado el multiplicador. El agregado local
+ordenó por distancia plana, en unidades de la entrada. El contrato de opciones
+está en la sección geoespacial de COMPATIBILITY.md.
+
+Una segunda sonda con un punto a cada lado del origen, un LineString y un
+Polygon, todos con altitud, devolvió cuatro resultados en los tres servidores.
+En las seis combinaciones locales fallaba al desempaquetar coordenadas con Z.
+El cambio `92dff2fe` conserva X e Y para el cálculo y compara identificadores
+BSON en los empates. La prueba comprueba distancias locales de 1, 1, 2 y 3
+para identificadores enteros y de texto.

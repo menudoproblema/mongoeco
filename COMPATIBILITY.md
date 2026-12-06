@@ -812,6 +812,22 @@ Límites conscientes:
 * la presencia de índices `2d`/`2dsphere` no implica todavía un planner
   geoespacial especializado.
 
+**Unidades y orden.** Memory y SQLite miden la distancia euclídea en las
+unidades de las coordenadas. Con origen GeoJSON `[0, 0]`, los puntos
+`[0.001, 0]` y `[9, 0]` están a 0,001 y 9 unidades locales.
+`$nearSphere` con `$maxDistance: 500` incluye ambos. En MongoDB con índice
+`2dsphere`, el mismo límite GeoJSON son 500 metros. Solo entra el primero,
+a unos 111,32 metros. El plano local tampoco conecta las longitudes a ambos
+lados del antimeridiano.
+
+En MongoEco, `find` con `$near` o `$nearSphere` filtra por distancia y carece
+de garantía de orden de proximidad. Para devolver primero los más cercanos en
+el plano local, se puede usar `$geoNear` con `key` y `distanceField`.
+`spherical` y `distanceMultiplier` quedan fuera de las opciones locales
+admitidas. En MongoDB, `$geoNear` con coordenadas legacy y búsqueda esférica
+puede expresar las distancias en radianes. Una aplicación que dependa de
+metros, radianes u orden geodésico debe contrastar esa consulta en MongoDB.
+
 ## 7.3 Subset local actual de `$text` clasico
 
 El runtime local soporta ya un subset explícito y limitado de `$text`:
