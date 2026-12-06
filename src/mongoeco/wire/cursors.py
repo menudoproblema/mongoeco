@@ -25,6 +25,7 @@ class WireCursorState:
     principal_key: tuple[tuple[str, str], ...] = ()
     source: Any = None
     lock: Any = field(default_factory=asyncio.Lock)
+    transaction_number: int | None = None
 
 
 class WireCursorStore:
@@ -64,8 +65,9 @@ class WireCursorStore:
     def _source_alive(source):
         return not (source._closed or getattr(source, "_exhausted", False))
 
-    async def open_stream(
-        self, source, namespace, *, command_document, lsid=None, connection=None
+    async def open_stream(  # noqa: PLR0913 - explicit command and owner metadata
+        self, source, namespace, *, command_document, lsid=None, connection=None,
+        transaction_number=None,
     ):
         try:
             session_key = wire_session_key(lsid) if lsid is not None else None
@@ -89,6 +91,7 @@ class WireCursorStore:
                     source=source,
                     session_key=session_key,
                     principal_key=principal,
+                    transaction_number=transaction_number,
                 )
             else:
                 await finish_cleanup(source.close())
@@ -113,23 +116,19 @@ class WireCursorStore:
         return await source.to_list(length=maximum)
 
     async def get_more_async(
-        self, command_document, *, db_name, lsid=None, connection=None
+        self, command_document, *, db_name, lsid=None, connection=None,
+        transaction_number=None,
     ):
         cursor_id, batch_size, state = self._resolve_get_more(
-            command_document, db_name=db_name, lsid=lsid, connection=connection
+            command_document, db_name=db_name, lsid=lsid, connection=connection,
+            transaction_number=transaction_number,
         )
-        if state is None or state.source is None:
-            return self.get_more(
-                command_document, db_name=db_name, lsid=lsid, connection=connection
-            )
+        if state.source is None:
+            return self._materialized_batch(cursor_id, batch_size, state)
         async with state.lock:
             if self._state.get(cursor_id) is not state:
-                return {
-                    "cursor": cursor_response_document(
-                        [], cursor_id=0, namespace=state.namespace, initial=False
-                    ),
-                    "ok": 1.0,
-                }
+                message = f"cursor id {cursor_id} not found"
+                raise server_error(message, code=43)
             try:
                 batch = await self._read_source(state.source, batch_size or None)
                 next_cursor_id = cursor_id
@@ -182,6 +181,7 @@ class WireCursorStore:
         result: dict[str, Any],
         *,
         lsid: object | None = None,
+        transaction_number: int | None = None,
         connection: WireConnectionContext | None = None,
     ) -> dict[str, Any]:
         cursor = result.get("cursor")
@@ -205,13 +205,15 @@ class WireCursorStore:
             remaining_batch=list(first_batch[batch_size:]),
             session_key=wire_session_key(lsid) if lsid is not None else None,
             principal_key=wire_principal_key(connection),
+            transaction_number=transaction_number,
         )
         cursor["id"] = cursor_id
         cursor["firstBatch"] = list(first_batch[:batch_size])
         return result
 
     def _resolve_get_more(
-        self, command_document, *, db_name, lsid=None, connection=None
+        self, command_document, *, db_name, lsid=None, connection=None,
+        transaction_number=None,
     ):
         cursor_id = command_document.get("getMore")
         if not isinstance(cursor_id, int) or isinstance(cursor_id, bool):
@@ -234,7 +236,8 @@ class WireCursorStore:
             batch_size = None
         state = self._state.get(cursor_id)
         if state is None:
-            return cursor_id, batch_size, state
+            message = f"cursor id {cursor_id} not found"
+            raise server_error(message, code=43)
         if state.principal_key != wire_principal_key(connection):
             message = "getMore cursor user does not match the creating command"
             raise OperationFailure(message, code=13)
@@ -253,6 +256,25 @@ class WireCursorStore:
                 else 50738
             )
             raise OperationFailure(message, code=code)
+        if state.transaction_number != transaction_number:
+            if transaction_number is None:
+                message = (
+                    f"Cannot run getMore on cursor {cursor_id}, which was created in "
+                    f"transaction {state.transaction_number}, without a txnNumber"
+                )
+                raise server_error(message, code=50740)
+            if state.transaction_number is None:
+                message = (
+                    f"Cannot run getMore on cursor {cursor_id}, which was not "
+                    f"created in a transaction, in transaction {transaction_number}"
+                )
+                raise server_error(message, code=50739)
+            message = (
+                f"Cannot run getMore on cursor {cursor_id}, which was created in "
+                f"transaction {state.transaction_number}, in transaction "
+                f"{transaction_number}"
+            )
+            raise server_error(message, code=50741)
         return cursor_id, batch_size, state
 
     def get_more(
@@ -261,23 +283,18 @@ class WireCursorStore:
         *,
         db_name: str,
         lsid: object | None = None,
+        transaction_number: int | None = None,
         connection: WireConnectionContext | None = None,
     ) -> dict[str, Any]:
         cursor_id, batch_size, state = self._resolve_get_more(
-            command_document, db_name=db_name, lsid=lsid, connection=connection
+            command_document, db_name=db_name, lsid=lsid, connection=connection,
+            transaction_number=transaction_number,
         )
-        if state is None:
-            return {
-                "cursor": cursor_response_document(
-                    [],
-                    cursor_id=0,
-                    namespace=f"{db_name}.{command_document.get('collection', '')}",
-                    initial=False,
-                ),
-                "ok": 1.0,
-            }
+        return self._materialized_batch(cursor_id, batch_size, state)
+
+    def _materialized_batch(self, cursor_id, batch_size, state):
         effective_batch_size = (
-            len(state.remaining_batch) if not batch_size else batch_size
+            batch_size or len(state.remaining_batch)
         )
         next_batch = list(state.remaining_batch[:effective_batch_size])
         state.remaining_batch = state.remaining_batch[effective_batch_size:]

@@ -299,22 +299,13 @@ class WireProxyUnitTests(unittest.TestCase):
         self.assertEqual(document["codeName"], "MaxTimeMSExpired")
         self.assertNotIn("errorLabels", document)
 
-    def test_get_more_with_unknown_cursor_returns_empty_batch(self):
+    def test_get_more_with_unknown_cursor_reports_cursor_not_found(self):
         proxy = AsyncMongoEcoProxyServer()
-
-        response = proxy._cursor_store.get_more({"getMore": 99, "collection": "events"}, db_name="alpha")
-
-        self.assertEqual(
-            response,
-            {
-                "cursor": {
-                    "id": 0,
-                    "ns": "alpha.events",
-                    "nextBatch": [],
-                },
-                "ok": 1.0,
-            },
-        )
+        with self.assertRaises(OperationFailure) as failure:
+            proxy._cursor_store.get_more(
+                {"getMore": 99, "collection": "events"}, db_name="alpha"
+            )
+        self.assertEqual(failure.exception.code, 43)
 
     def test_cursor_store_splits_first_batch_and_serves_get_more(self):
         proxy = AsyncMongoEcoProxyServer()
@@ -397,16 +388,11 @@ class WireProxyUnitTests(unittest.TestCase):
                 "ok": 1.0,
             },
         )
-        self.assertEqual(
+        with self.assertRaises(OperationFailure) as killed_cursor:
             store.get_more(
-                {"getMore": cursor_id, "collection": "events"},
-                db_name="alpha",
-            ),
-            {
-                "cursor": {"id": 0, "ns": "alpha.events", "nextBatch": []},
-                "ok": 1.0,
-            },
-        )
+                {"getMore": cursor_id, "collection": "events"}, db_name="alpha"
+            )
+        self.assertEqual(killed_cursor.exception.code, 43)
         unpaged = store.materialize_command_result(
             {"find": "events", "batchSize": 2},
             {

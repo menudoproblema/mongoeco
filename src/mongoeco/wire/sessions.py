@@ -152,7 +152,10 @@ class WireSessionStore:
         capability: WireCommandCapability,
         connection: WireConnectionContext | None = None,
     ) -> ClientSession | None:
-        if not capability.binds_session:
+        cursor_transaction = capability.name == "getMore" and any(
+            key in body for key in ("txnNumber", "autocommit", "startTransaction")
+        )
+        if not capability.binds_session and not cursor_transaction:
             return None
         lsid = body.get("lsid")
         if lsid is None:

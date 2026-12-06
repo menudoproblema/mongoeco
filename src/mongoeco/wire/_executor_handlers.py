@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from mongoeco.errors import OperationFailure
 from mongoeco.wire._executor_passthrough import execute_passthrough_command
 from mongoeco.wire.handshake import WireHandshakeService
 
@@ -73,12 +74,18 @@ class WireSpecialCommandHandlers:
 
     async def _handle_get_more(self, context: WireRequestContext) -> dict[str, object]:
         self._auth.require_authenticated(context.connection, context.command_name)
-        return await self._cursor_store.get_more_async(
-            context.command_document,
-            db_name=context.db_name,
-            lsid=context.raw_body.get("lsid"),
-            connection=context.connection,
-        )
+        try:
+            return await self._cursor_store.get_more_async(
+                context.command_document,
+                db_name=context.db_name,
+                lsid=context.raw_body.get("lsid"),
+                connection=context.connection,
+                transaction_number=context.transaction_number,
+            )
+        except OperationFailure:
+            if context.transaction_number is not None:
+                context.session._abort_server_transaction()
+            raise
 
     async def _handle_kill_cursors(
         self, context: WireRequestContext

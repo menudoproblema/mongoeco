@@ -205,3 +205,62 @@ async def test_new_number_waits_for_previous_command_on_same_session(monkeypatch
         )
         docs = await proxy._client.txn.docs.find().sort("_id").to_list()
         assert [doc["_id"] for doc in docs] == ["independent", "next"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine_cls", [MemoryEngine, SQLiteEngine])
+async def test_sdk_getmore_uses_cursor_transaction_and_reports_lost_cursors(engine_cls):
+    async with AsyncMongoEcoProxyServer(engine=engine_cls()) as proxy:
+        def exercise():
+            with (
+                pymongo.MongoClient(proxy.address.uri) as client,
+                client.start_session() as session,
+            ):
+                coll = client.txn.docs
+                coll.insert_many([{"_id": i} for i in range(5)])
+
+                def send(body):
+                    db = client.admin if "commitTransaction" in body else coll.database
+                    return db.command(body, session=session)
+
+                def meta(n):
+                    return {"txnNumber": Int64(n), "autocommit": False}
+
+                def opened(n=None):
+                    find = {"find": "docs", "sort": {"_id": 1}, "batchSize": 1}
+                    if n is not None:
+                        find |= meta(n) | {"startTransaction": True}
+                    return send(find)["cursor"]["id"]
+
+                first = opened(2)
+                more = {"getMore": first, "collection": "docs", "batchSize": 1}
+                _check_error(lambda: send(more), 50740, "Location50740")
+                _check_error(lambda: send(more | meta(1)), 225, "TransactionTooOld")
+                _check_error(
+                    lambda: send(more | meta(3)), 251, "NoSuchTransaction",
+                    transient=True,
+                )
+                assert send(more | meta(2))["cursor"]["nextBatch"] == [{"_id": 1}]
+                commit = {"commitTransaction": 1}
+                send(commit | meta(2))
+                _check_error(lambda: send(more | meta(2)), 256, "TransactionCommitted")
+
+                for n, cursor_id, code, name in (
+                    (4, first, 50741, "Location50741"),
+                    (5, opened(), 50739, "Location50739"),
+                    (6, Int64(999999), 43, "CursorNotFound"),
+                ):
+                    opened(n)
+                    send({"insert": "docs", "documents": [{"_id": "staged"}]} | meta(n))
+                    request = {**more, "getMore": cursor_id} | meta(n)
+                    _check_error(lambda req=request: send(req), code, name)
+                    _check_error(
+                        lambda num=n: send(commit | meta(num)),
+                        251, "NoSuchTransaction",
+                        transient=True,
+                    )
+                    assert coll.find_one("staged") is None
+                with pytest.raises(pymongo.errors.CursorNotFound):
+                    send({**more, "getMore": Int64(999999)})
+
+        await asyncio.to_thread(exercise)

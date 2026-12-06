@@ -67,6 +67,7 @@ async def _execute_authenticated_passthrough_command(
                 namespace,
                 command_document=context.command_document,
                 lsid=context.raw_body.get("lsid"),
+                transaction_number=context.transaction_number,
                 connection=context.connection,
             )
 
@@ -84,13 +85,7 @@ async def _execute_authenticated_passthrough_command(
             message = "wire command must resolve to a document response"
             raise OperationFailure(message)
         result = {**result, "you": context.connection.peer_address}
-    return _materialize_passthrough_result(
-        context.command_document,
-        result,
-        cursor_store=cursor_store,
-        lsid=context.raw_body.get("lsid"),
-        connection=context.connection,
-    )
+    return _materialize_passthrough_result(context, result, cursor_store=cursor_store)
 
 
 def _wire_list_commands_result(
@@ -139,19 +134,13 @@ async def _execute_database_command(database, context):
         )
 
 
-def _materialize_passthrough_result(
-    command_document: dict[str, Any],
-    result: object,
-    *,
-    cursor_store,
-    lsid: object | None = None,
-    connection=None,
-) -> dict[str, Any]:
+def _materialize_passthrough_result(context, result: object, *, cursor_store):
     if not isinstance(result, dict):
         raise OperationFailure("wire command must resolve to a document response")
     return cursor_store.materialize_command_result(
-        command_document,
+        context.command_document,
         result,
-        lsid=lsid,
-        connection=connection,
+        lsid=context.raw_body.get("lsid"),
+        connection=context.connection,
+        transaction_number=context.transaction_number,
     )
