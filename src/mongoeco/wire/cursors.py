@@ -10,32 +10,11 @@ from mongoeco.core._public_materialization import cursor_response_document
 from mongoeco.core.server_errors import server_error
 from mongoeco.errors import OperationFailure
 from mongoeco.wire._lifecycle import finish_cleanup
-from mongoeco.wire._session_identity import wire_session_key
+from mongoeco.wire._session_identity import wire_principal_key, wire_session_key
 
 
 if TYPE_CHECKING:
     from mongoeco.wire.connections import WireConnectionContext
-
-
-def _principal_key(
-    connection: WireConnectionContext | None,
-) -> tuple[tuple[str, str], ...]:
-    if connection is None:
-        return ()
-    identities: set[tuple[str, str]] = set()
-    for item in connection.authenticated_users:
-        user = item.get("user")
-        database = item.get("db")
-        if (
-            not isinstance(user, str)
-            or not user
-            or not isinstance(database, str)
-            or not database
-        ):
-            message = "wire connection user identity is incomplete"
-            raise OperationFailure(message)
-        identities.add((database, user))
-    return tuple(sorted(identities))
 
 
 @dataclass(slots=True)
@@ -90,7 +69,7 @@ class WireCursorStore:
     ):
         try:
             session_key = wire_session_key(lsid) if lsid is not None else None
-            principal = _principal_key(connection)
+            principal = wire_principal_key(connection)
             single_batch = False
             if "find" in command_document and "singleBatch" in command_document:
                 single_batch = command_document["singleBatch"]
@@ -225,7 +204,7 @@ class WireCursorStore:
             namespace=namespace,
             remaining_batch=list(first_batch[batch_size:]),
             session_key=wire_session_key(lsid) if lsid is not None else None,
-            principal_key=_principal_key(connection),
+            principal_key=wire_principal_key(connection),
         )
         cursor["id"] = cursor_id
         cursor["firstBatch"] = list(first_batch[:batch_size])
@@ -256,7 +235,7 @@ class WireCursorStore:
         state = self._state.get(cursor_id)
         if state is None:
             return cursor_id, batch_size, state
-        if state.principal_key != _principal_key(connection):
+        if state.principal_key != wire_principal_key(connection):
             message = "getMore cursor user does not match the creating command"
             raise OperationFailure(message, code=13)
         expected_namespace = f"{db_name}.{collection_name}"
@@ -339,7 +318,7 @@ class WireCursorStore:
         not_found: list[int] = []
         expected_namespace = f"{db_name}.{collection_name}"
         request_session_key = wire_session_key(lsid) if lsid is not None else None
-        request_principal = _principal_key(connection)
+        request_principal = wire_principal_key(connection)
         for cursor_id in cursors:
             state = self._state.get(cursor_id)
             if (

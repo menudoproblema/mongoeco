@@ -963,17 +963,17 @@ class WireProxyUnitTests(unittest.TestCase):
                 connection=connection,
             )
 
-        response = service.authenticate(
-            {
-                "authenticate": 1,
-                "mechanism": "MONGODB-X509",
-                "user": "client",
-                "db": "$external",
-            },
-            connection=connection,
-        )
-
-        self.assertEqual(response, {"ok": 1.0})
+        with self.assertRaisesRegex(OperationFailure, "verified client certificate"):
+            service.authenticate(
+                {
+                    "authenticate": 1,
+                    "mechanism": "MONGODB-X509",
+                    "user": "client",
+                    "db": "$external",
+                },
+                connection=connection,
+            )
+        self.assertEqual(connection.authenticated_users, [])
 
     def test_authentication_service_accepts_dollar_db_and_default_admin_database(self):
         service = WireAuthenticationService(
@@ -1845,6 +1845,7 @@ class WireProxyAsyncUnitTests(unittest.IsolatedAsyncioTestCase):
             proxy._client,
             {"lsid": lsid, "find": "events", "startTransaction": True, "autocommit": False},
             capability=resolve_wire_command_capability("find"),
+            connection=connection,
         )
         assert session is not None
 
@@ -1865,6 +1866,7 @@ class WireProxyAsyncUnitTests(unittest.IsolatedAsyncioTestCase):
             proxy._client,
             {"lsid": lsid, "find": "events", "startTransaction": True, "autocommit": False},
             capability=resolve_wire_command_capability("find"),
+            connection=connection,
         )
         aborted = await proxy._executor.execute_command(
             {"abortTransaction": 1, "$db": "admin", "lsid": lsid},

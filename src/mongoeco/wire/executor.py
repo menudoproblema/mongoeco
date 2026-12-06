@@ -13,9 +13,9 @@ from mongoeco.wire._executor_support import (
     normalize_legacy_query_body,
 )
 from mongoeco.wire.auth import WireAuthenticationService
-from mongoeco.wire.connections import WireConnectionContext
-from mongoeco.wire.cursors import WireCursorStore
-from mongoeco.wire.requests import WireRequestContext
+from mongoeco.wire.connections import WireConnectionContext  # noqa: TC001 - introspected
+from mongoeco.wire.cursors import WireCursorStore  # noqa: TC001 - introspected
+from mongoeco.wire.requests import WireRequestContext  # noqa: TC001 - introspected
 from mongoeco.wire.sessions import (
     WireSessionStore,  # noqa: TC001 - introspectable annotations
 )
@@ -91,6 +91,7 @@ class WireCommandExecutor:
             client=self._client,
             surface=self._surface,
             session_store=self._session_store,
+            auth=self._auth,
             on_normalized=on_normalized,
         )
 

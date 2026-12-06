@@ -108,6 +108,7 @@ SERVER_CODE_NAMES = {
     146: "ExceededMemoryLimit",
     13: "Unauthorized",
     16: "InvalidLength",
+    18: "AuthenticationFailed",
     115: "CommandNotSupported",
     26: "NamespaceNotFound",
     73: "InvalidNamespace",

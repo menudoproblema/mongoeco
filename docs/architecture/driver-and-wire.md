@@ -101,11 +101,20 @@ La API publica deja claro que el soporte SDAM es parcial:
 La capa `wire` adapta comandos estilo MongoDB a la superficie del cliente local:
 
 - handshake;
-- autenticacion SCRAM;
+- autenticación SCRAM-SHA-256, SCRAM-SHA-1 y SASL PLAIN;
 - sesiones;
 - cursores wire;
 - serializacion/deserializacion de mensajes;
 - proxy local de conexiones.
+
+Al configurar usuarios, el proxy comprueba la autenticación antes de adquirir
+una sesión o iniciar una transacción. El handshake, la autenticación, el logout
+y la consulta del estado de la propia conexión son accesibles desde el inicio.
+Las sesiones y los cursores se identifican por usuario y base de autenticación
+a través de las conexiones del pool. El handshake anuncia los mecanismos SCRAM
+configurados para el usuario solicitado. PLAIN se selecciona explícitamente.
+El transporte local rechaza MONGODB-X509 porque carece de un certificado de
+cliente verificado.
 
 `WireCommandExecutor` es el coordinador principal:
 

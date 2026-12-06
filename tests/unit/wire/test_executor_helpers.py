@@ -1,6 +1,7 @@
 import unittest
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from mongoeco.api import AsyncMongoClient
 from mongoeco.engines.memory import MemoryEngine
@@ -39,6 +40,49 @@ class _FakeClient:
 
 
 class WireExecutorHelperCoverageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_authentication_precedes_session_resolution(self):
+        async with AsyncMongoClient(MemoryEngine()) as client:
+            store = WireSessionStore()
+            auth = WireAuthenticationService((WireAuthUser("reader", "example"),))
+            executor = WireCommandExecutor(client, WireCursorStore(), store, auth=auth)
+            connection = WireConnectionContext(connection_id=1)
+            with patch.object(
+                store, "resolve_for_command", wraps=store.resolve_for_command
+            ) as resolve:
+                with self.assertRaises(OperationFailure) as error:
+                    await executor.execute_command(
+                        {"find": "events", "$db": "db"}, connection=connection
+                    )
+                self.assertEqual(error.exception.code, 13)
+                resolve.assert_not_called()
+            self.assertEqual(len(store), 0)
+
+    async def test_session_identity_follows_database_user_across_connections(self):
+        async with AsyncMongoClient(MemoryEngine()) as client:
+            store = WireSessionStore()
+            connections = [WireConnectionContext(connection_id=i) for i in range(3)]
+            sessions = []
+            for connection, source in zip(
+                connections, ("one", "two", "one"), strict=True
+            ):
+                connection.authenticate(
+                    username="reader", db=source, mechanism="SCRAM-SHA-256"
+                )
+                sessions.append(
+                    store.resolve_for_command(
+                        client,
+                        {"lsid": {"id": "test"}},
+                        connection=connection,
+                        capability=resolve_wire_command_capability("find"),
+                    )
+                )
+            self.assertIs(sessions[0], sessions[2])
+            self.assertIsNot(sessions[0], sessions[1])
+            store.end_sessions([{"id": "test"}], connection=connections[2])
+            self.assertFalse(sessions[0].active)
+            self.assertTrue(sessions[1].active)
+            store.clear()
+
     async def test_cursor_control_ids_normalize_without_changing_bson_documents(self):
         async with AsyncMongoClient(MemoryEngine()) as client:
             executor = WireCommandExecutor(

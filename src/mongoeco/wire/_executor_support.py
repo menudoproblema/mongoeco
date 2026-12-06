@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from mongoeco.api import AsyncMongoClient
 from mongoeco.core.bson_scalars import BsonInt64
 from mongoeco.core.error_documents import error_message
 from mongoeco.core.expression_context import ExpressionExecutionContext
@@ -17,6 +16,8 @@ from mongoeco.wire.surface import WIRE_SUPPORTED_COMMANDS
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from mongoeco.api import AsyncMongoClient
+    from mongoeco.wire.auth import WireAuthenticationService
     from mongoeco.wire.surface import WireSurface
 
 
@@ -41,6 +42,7 @@ def build_request_context(
     client: AsyncMongoClient,
     surface: WireSurface,
     session_store,
+    auth: WireAuthenticationService,
     on_normalized: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> WireRequestContext:
     if db_name is None:
@@ -84,10 +86,16 @@ def build_request_context(
         command_document,
         capability=capability,
     )
+    if (
+        capability.family not in {"handshake", "auth"}
+        and command_name != "connectionStatus"
+    ):
+        auth.require_authenticated(connection, command_name)
     session = session_store.resolve_for_command(
         client,
         body,
         capability=capability,
+        connection=connection,
     )
     now = client._resolve_now()
     return WireRequestContext(

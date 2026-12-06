@@ -50,14 +50,26 @@ class WireSpecialCommandHandlers:
 
     async def _handle_handshake(self, context: WireRequestContext) -> dict[str, object]:
         context.connection.register_hello(context.command_name, context.raw_body)
-        return self._handshake.build_hello_response(
+        response = self._handshake.build_hello_response(
             command_name=context.command_name,
             body=context.raw_body,
             connection=context.connection,
         )
 
-    async def _handle_end_sessions(self, context: WireRequestContext) -> dict[str, object]:
-        return self._session_store.end_sessions(context.command_document.get("endSessions"))
+        principal = context.raw_body.get("saslSupportedMechs")
+        if isinstance(principal, str):
+            return {
+                **response,
+                "saslSupportedMechs": self._auth.scram_mechanisms(principal),
+            }
+        return dict(response)
+
+    async def _handle_end_sessions(
+        self, context: WireRequestContext
+    ) -> dict[str, object]:
+        return self._session_store.end_sessions(
+            context.command_document.get("endSessions"), connection=context.connection
+        )
 
     async def _handle_get_more(self, context: WireRequestContext) -> dict[str, object]:
         self._auth.require_authenticated(context.connection, context.command_name)
@@ -68,7 +80,9 @@ class WireSpecialCommandHandlers:
             connection=context.connection,
         )
 
-    async def _handle_kill_cursors(self, context: WireRequestContext) -> dict[str, object]:
+    async def _handle_kill_cursors(
+        self, context: WireRequestContext
+    ) -> dict[str, object]:
         self._auth.require_authenticated(context.connection, context.command_name)
         return await self._cursor_store.kill_cursors_async(
             context.command_document,
@@ -77,25 +91,49 @@ class WireSpecialCommandHandlers:
             connection=context.connection,
         )
 
-    async def _handle_authenticate(self, context: WireRequestContext) -> dict[str, object]:
-        return self._auth.authenticate(context.command_document, connection=context.connection)
+    async def _handle_authenticate(
+        self, context: WireRequestContext
+    ) -> dict[str, object]:
+        return self._auth.authenticate(
+            {**context.command_document, "$db": context.db_name},
+            connection=context.connection,
+        )
 
-    async def _handle_sasl_start(self, context: WireRequestContext) -> dict[str, object]:
-        return self._auth.sasl_start(context.command_document, connection=context.connection)
+    async def _handle_sasl_start(
+        self, context: WireRequestContext
+    ) -> dict[str, object]:
+        return self._auth.sasl_start(
+            {**context.command_document, "$db": context.db_name},
+            connection=context.connection,
+        )
 
-    async def _handle_sasl_continue(self, context: WireRequestContext) -> dict[str, object]:
-        return self._auth.sasl_continue(context.command_document, connection=context.connection)
+    async def _handle_sasl_continue(
+        self, context: WireRequestContext
+    ) -> dict[str, object]:
+        return self._auth.sasl_continue(
+            context.command_document, connection=context.connection
+        )
 
     async def _handle_logout(self, context: WireRequestContext) -> dict[str, object]:
         return self._auth.logout(context.connection)
 
-    async def _handle_commit_transaction(self, context: WireRequestContext) -> dict[str, object]:
-        return self._session_store.commit_transaction(context.raw_body)
+    async def _handle_commit_transaction(
+        self, context: WireRequestContext
+    ) -> dict[str, object]:
+        return self._session_store.commit_transaction(
+            context.raw_body, connection=context.connection
+        )
 
-    async def _handle_abort_transaction(self, context: WireRequestContext) -> dict[str, object]:
-        return self._session_store.abort_transaction(context.raw_body)
+    async def _handle_abort_transaction(
+        self, context: WireRequestContext
+    ) -> dict[str, object]:
+        return self._session_store.abort_transaction(
+            context.raw_body, connection=context.connection
+        )
 
-    async def _handle_passthrough(self, context: WireRequestContext) -> dict[str, object]:
+    async def _handle_passthrough(
+        self, context: WireRequestContext
+    ) -> dict[str, object]:
         return await execute_passthrough_command(
             context,
             client=self._client,

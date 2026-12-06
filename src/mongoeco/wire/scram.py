@@ -4,12 +4,15 @@ import base64
 import hashlib
 import hmac
 import secrets
+import stringprep
 import unicodedata
 from dataclasses import dataclass
 
+from mongoeco.core.server_errors import server_error
 from mongoeco.errors import OperationFailure
 
 
+_NONCE_MISMATCH = "SCRAM nonce does not match the conversation"
 _SCRAM_DIGESTS = {
     "SCRAM-SHA-1": "sha1",
     "SCRAM-SHA-256": "sha256",
@@ -87,7 +90,7 @@ def parse_scram_server_first(message: str, *, mechanism: str, client_nonce: str)
     nonce = attributes.get("r")
     salt_text = attributes.get("s")
     iterations_text = attributes.get("i")
-    if not nonce or not nonce.startswith(client_nonce):
+    if not nonce or not nonce.startswith(client_nonce) or nonce == client_nonce:
         raise OperationFailure("SCRAM server-first nonce must extend the client nonce")
     if not salt_text:
         raise OperationFailure("SCRAM server-first message requires salt")
@@ -131,18 +134,23 @@ def build_scram_client_final(
         mechanism=mechanism,
         client_nonce=client_nonce,
     )
+    if combined_nonce != server_first.nonce:
+        raise server_error(_NONCE_MISMATCH, code=18)
     salted_password = _salted_password(
-        password,
-        mechanism,
-        server_first.salt,
-        server_first.iterations,
+        password, mechanism, client_first_bare, server_first
     )
     client_key = hmac.digest(salted_password, b"Client Key", digest_name)
     stored_key = hashlib.new(digest_name, client_key).digest()
-    client_signature = hmac.digest(stored_key, auth_message.encode("utf-8"), digest_name)
-    client_proof = bytes(left ^ right for left, right in zip(client_key, client_signature))
+    client_signature = hmac.digest(
+        stored_key, auth_message.encode("utf-8"), digest_name
+    )
+    client_proof = bytes(
+        left ^ right for left, right in zip(client_key, client_signature)
+    )
     server_key = hmac.digest(salted_password, b"Server Key", digest_name)
-    server_signature = hmac.digest(server_key, auth_message.encode("utf-8"), digest_name)
+    server_signature = hmac.digest(
+        server_key, auth_message.encode("utf-8"), digest_name
+    )
     payload = (
         f"{client_final_without_proof},p={base64.b64encode(client_proof).decode('ascii')}"
     ).encode("utf-8")
@@ -185,14 +193,16 @@ def verify_scram_client_final(
         mechanism=mechanism,
         client_nonce=client_nonce,
     )
+    if nonce != server_first.nonce:
+        raise server_error(_NONCE_MISMATCH, code=18)
     auth_message = ",".join((client_first_bare, server_first.message, final_without_proof))
-    salted_password = _salted_password(password, mechanism, server_first.salt, server_first.iterations)
+    salted_password = _salted_password(password, mechanism, client_first_bare, server_first)
     client_key = hmac.digest(salted_password, b"Client Key", digest_name)
     stored_key = hashlib.new(digest_name, client_key).digest()
     client_signature = hmac.digest(stored_key, auth_message.encode("utf-8"), digest_name)
     expected_proof = bytes(left ^ right for left, right in zip(client_key, client_signature))
     if not hmac.compare_digest(proof, expected_proof):
-        raise OperationFailure("Authentication failed")
+        raise server_error("Authentication failed", code=18)
     server_key = hmac.digest(salted_password, b"Server Key", digest_name)
     server_signature = hmac.digest(server_key, auth_message.encode("utf-8"), digest_name)
     return base64.b64encode(server_signature).decode("ascii")
@@ -208,7 +218,9 @@ def verify_scram_server_final(payload: bytes, *, expected_server_signature: str)
     if not server_signature:
         raise OperationFailure("SCRAM server-final message requires verifier")
     if not hmac.compare_digest(server_signature, expected_server_signature):
-        raise OperationFailure("SCRAM server signature did not match the conversation transcript")
+        raise OperationFailure(
+            "SCRAM server signature did not match the conversation transcript"
+        )
 
 
 def _digest_name_for_mechanism(mechanism: str) -> str:
@@ -218,18 +230,66 @@ def _digest_name_for_mechanism(mechanism: str) -> str:
     return digest_name
 
 
-def _salted_password(password: str, mechanism: str, salt: bytes, iterations: int) -> bytes:
-    digest_name = _digest_name_for_mechanism(mechanism)
+def _salted_password(
+    password: str,
+    mechanism: str,
+    client_first_bare: str,
+    server_first: ScramServerFirst,
+) -> bytes:
+    if mechanism == "SCRAM-SHA-1":
+        username = _scram_unescape_username(
+            _parse_scram_attributes(client_first_bare).get("n")
+        )
+        # MongoDB's SHA-1 protocol specifies the hexadecimal password digest.
+        material = (
+            hashlib.md5(f"{username}:mongo:{password}".encode(), usedforsecurity=False)
+            .hexdigest()
+            .encode("ascii")
+        )
+    else:
+        material = _normalize_password(password).encode("utf-8")
     return hashlib.pbkdf2_hmac(
-        digest_name,
-        _normalize_password(password).encode("utf-8"),
-        salt,
-        iterations,
+        _digest_name_for_mechanism(mechanism),
+        material,
+        server_first.salt,
+        server_first.iterations,
     )
 
 
 def _normalize_password(password: str) -> str:
-    return unicodedata.normalize("NFKC", password)
+    """Apply the RFC 4013 stored-string profile using its Unicode 3.2 tables."""
+    mapped = "".join(
+        " " if stringprep.in_table_c12(char) else char
+        for char in password
+        if not stringprep.in_table_b1(char)
+    )
+    normalized = unicodedata.ucd_3_2_0.normalize("NFKC", mapped)
+    if any(
+        check(char)
+        for char in normalized
+        for check in (
+            stringprep.in_table_a1,
+            stringprep.in_table_c12,
+            stringprep.in_table_c21_c22,
+            stringprep.in_table_c3,
+            stringprep.in_table_c4,
+            stringprep.in_table_c5,
+            stringprep.in_table_c6,
+            stringprep.in_table_c7,
+            stringprep.in_table_c8,
+            stringprep.in_table_c9,
+        )
+    ):
+        message = "Invalid SASLprep password"
+        raise server_error(message, code=18)
+    if any(map(stringprep.in_table_d1, normalized)) and (
+        not stringprep.in_table_d1(normalized[0])
+        or not stringprep.in_table_d1(normalized[-1])
+        or any(map(stringprep.in_table_d2, normalized))
+    ):
+        message = "Invalid SASLprep bidirectional password"
+        raise server_error(message, code=18)
+    return normalized
 
 
 def _parse_scram_attributes(message: str) -> dict[str, str]:

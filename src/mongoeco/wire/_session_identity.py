@@ -2,7 +2,35 @@ from __future__ import annotations
 
 import uuid
 
+from typing import TYPE_CHECKING
+
+from mongoeco.errors import OperationFailure
 from mongoeco.types import ObjectId
+
+
+if TYPE_CHECKING:
+    from mongoeco.wire.connections import WireConnectionContext
+
+
+def wire_principal_key(
+    connection: WireConnectionContext | None,
+) -> tuple[tuple[str, str], ...]:
+    if connection is None:
+        return ()
+    identities: set[tuple[str, str]] = set()
+    for item in connection.authenticated_users:
+        user = item.get("user")
+        database = item.get("db")
+        if (
+            not isinstance(user, str)
+            or not user
+            or not isinstance(database, str)
+            or not database
+        ):
+            message = "wire connection user identity is incomplete"
+            raise OperationFailure(message, code=13)
+        identities.add((database, user))
+    return tuple(sorted(identities))
 
 
 def wire_session_key(lsid: object) -> str:

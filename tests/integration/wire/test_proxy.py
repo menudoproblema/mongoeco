@@ -14,7 +14,7 @@ except Exception:  # pragma: no cover
 
 from mongoeco.engines.memory import MemoryEngine
 from mongoeco.engines.sqlite import SQLiteEngine
-from mongoeco.wire import AsyncMongoEcoProxyServer
+from mongoeco.wire import AsyncMongoEcoProxyServer, WireAuthUser
 
 from tests.integration.api.admin_command_cases import (
     _COMMAND_SHAPE_REFERENCE,
@@ -24,6 +24,52 @@ from tests.integration.api.admin_command_cases import (
 
 @unittest.skipIf(PyMongoClient is None, "pymongo is required for wire proxy tests")
 class WireProxyIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_sdk_authenticates_negotiated_and_explicit_password_mechanisms(self):
+        username = "reader,=."
+        password = "sa\u00adlt"  # noqa: S105 - RFC 4013 test input
+        source = "accounts"
+        users = (WireAuthUser(username, password, source),)
+        async with AsyncMongoEcoProxyServer(auth_users=users) as proxy:
+
+            def exercise():
+                for mechanism, expected in (
+                    (None, "SCRAM-SHA-256"),
+                    ("SCRAM-SHA-256", "SCRAM-SHA-256"),
+                    ("SCRAM-SHA-1", "SCRAM-SHA-1"),
+                    ("PLAIN", "PLAIN"),
+                ):
+                    with self.subTest(mechanism=mechanism):
+                        options = {"authMechanism": mechanism} if mechanism else {}
+                        with PyMongoClient(
+                            proxy.address.uri,
+                            username=username,
+                            password=password,
+                            authSource=source,
+                            serverSelectionTimeoutMS=3000,
+                            **options,
+                        ) as client:
+                            mechs = client.admin.command(
+                                "hello", saslSupportedMechs=f"{source}.{username}"
+                            )
+                            self.assertEqual(
+                                mechs["saslSupportedMechs"],
+                                ["SCRAM-SHA-256", "SCRAM-SHA-1"],
+                            )
+                            status = client.admin.command("connectionStatus")
+                            self.assertEqual(
+                                status["authInfo"]["authenticatedUsers"],
+                                [
+                                    {
+                                        "user": username,
+                                        "db": source,
+                                        "mechanism": expected,
+                                    }
+                                ],
+                            )
+                            self.assertEqual(client.admin.command("ping")["ok"], 1.0)
+
+            await asyncio.to_thread(exercise)
+
     async def test_proxy_coll_mod_changes_validation_and_retains_connection(self):
         for factory in (MemoryEngine, SQLiteEngine):
             with self.subTest(engine=factory.__name__):

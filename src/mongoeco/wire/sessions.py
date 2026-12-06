@@ -1,33 +1,29 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from mongoeco.errors import OperationFailure
-from mongoeco.wire._session_identity import wire_session_key
+from mongoeco.wire._session_identity import wire_principal_key, wire_session_key
 
 if TYPE_CHECKING:
     from mongoeco.api import AsyncMongoClient
     from mongoeco.session import ClientSession
     from mongoeco.wire.capabilities import WireCommandCapability
-
-
-@dataclass(slots=True)
-class WireSessionContext:
-    key: str
-    session: ClientSession
+    from mongoeco.wire.connections import WireConnectionContext
 
 
 class WireSessionStore:
     def __init__(self) -> None:
-        self._sessions: dict[str, WireSessionContext] = {}
+        self._sessions: dict[
+            tuple[tuple[tuple[str, str], ...], str], ClientSession
+        ] = {}
 
     def __len__(self) -> int:
         return len(self._sessions)
 
     def clear(self) -> None:
-        for context in self._sessions.values():
-            context.session.close()
+        for session in self._sessions.values():
+            session.close()
         self._sessions.clear()
 
     def resolve_for_command(
@@ -36,52 +32,61 @@ class WireSessionStore:
         body: dict[str, Any],
         *,
         capability: WireCommandCapability,
+        connection: WireConnectionContext | None = None,
     ) -> ClientSession | None:
         if not capability.binds_session:
             return None
         lsid = body.get("lsid")
         if lsid is None:
             return None
-        key = wire_session_key(lsid)
-        context = self._sessions.get(key)
-        if context is None or not context.session.active:
-            context = WireSessionContext(key=key, session=client.start_session())
-            self._sessions[key] = context
-        self._apply_transaction_metadata(context.session, body)
-        return context.session
+        key = wire_principal_key(connection), wire_session_key(lsid)
+        session = self._sessions.get(key)
+        if session is None or not session.active:
+            session = client.start_session()
+            self._sessions[key] = session
+        self._apply_transaction_metadata(session, body)
+        return session
 
-    def end_sessions(self, session_specs: object) -> dict[str, Any]:
+    def end_sessions(
+        self, session_specs: object, *, connection: WireConnectionContext | None = None
+    ) -> dict[str, Any]:
         if not isinstance(session_specs, list):
             raise TypeError("endSessions must be a list")
         for session_spec in session_specs:
-            key = wire_session_key(session_spec)
-            context = self._sessions.get(key)
-            if context is not None:
-                context.session.close()
+            key = wire_principal_key(connection), wire_session_key(session_spec)
+            session = self._sessions.get(key)
+            if session is not None:
+                session.close()
                 self._sessions.pop(key, None)
         return {"ok": 1.0}
 
-    def commit_transaction(self, body: dict[str, Any]) -> dict[str, Any]:
-        session = self._require_session(body)
+    def commit_transaction(
+        self, body: dict[str, Any], *, connection: WireConnectionContext | None = None
+    ) -> dict[str, Any]:
+        session = self._require_session(body, connection)
         if session.transaction_active:
             session.commit_transaction()
         return {"ok": 1.0}
 
-    def abort_transaction(self, body: dict[str, Any]) -> dict[str, Any]:
-        session = self._require_session(body)
+    def abort_transaction(
+        self, body: dict[str, Any], *, connection: WireConnectionContext | None = None
+    ) -> dict[str, Any]:
+        session = self._require_session(body, connection)
         if session.transaction_active:
             session.abort_transaction()
         return {"ok": 1.0}
 
-    def _require_session(self, body: dict[str, Any]) -> ClientSession:
+    def _require_session(
+        self, body: dict[str, Any], connection: WireConnectionContext | None
+    ) -> ClientSession:
         lsid = body.get("lsid")
         if lsid is None:
             raise OperationFailure("wire transaction command requires lsid")
-        key = wire_session_key(lsid)
-        context = self._sessions.get(key)
-        if context is None or not context.session.active:
+        key = wire_principal_key(connection), wire_session_key(lsid)
+        session = self._sessions.get(key)
+        if session is None or not session.active:
             raise OperationFailure("wire transaction command requires an active session")
-        return context.session
+        return session
 
     @staticmethod
     def _apply_transaction_metadata(session: ClientSession, body: dict[str, Any]) -> None:
