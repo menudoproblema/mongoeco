@@ -522,3 +522,82 @@ La prueba del comando con 16 y 64 filas cuenta las comprobaciones físicas de
 retención del escritor. También lee todos los eventos en orden y contrasta
 las secuencias de la tabla de identidades después de la entrega. Los checkpoints
 de los callbacks siguen avanzando por evento.
+
+## Riesgos pendientes en el wheel de `75bce876`
+
+### Persistencia del historial y cierre del cliente
+
+Se abrieron dos clientes independientes en el mismo proceso, cada uno con
+su propio `SQLiteEngine`, sobre el mismo fichero y el mismo journal. Se usó
+retención de 128 eventos y un umbral de compactación de 100 bytes. El primer
+cliente insertó el documento 0 antes de abrir el segundo. Los dos alternaron
+inserciones de los identificadores 1 a 8. La colección devolvió nueve documentos.
+Cada cliente informó cinco eventos retenidos. El snapshot final del journal
+contenía los tokens 1, 3, 5, 7 y 9. La retención configurada tenía capacidad
+para conservarlos todos. Se reprodujo con el wheel instalado y PyMongo 4.20.2.
+
+Dos observaciones independientes delimitan el problema de recuperación y cierre.
+
+- Tras anexar cinco bytes de una entrada JSON incompleta al log de un evento,
+  el hub abrió y vio el evento válido. Después de publicar el segundo, la
+  siguiente apertura terminó con `OperationFailure`. La recuperación debe
+  permitir volver a escribir y volver a abrir. Una entrada con checksum
+  incorrecto y terminador completo requiere un caso distinto.
+- Dos entradas concurrentes al mismo contexto de `AsyncMongoClient` sobre
+  SQLite dejaron dos adquisiciones del motor. Después de cerrar el cliente,
+  quedó una adquisición y la conexión física siguió abierta. La sonda liberó
+  esa adquisición explícitamente al terminar.
+
+La prioridad de la fase 5 es establecer quién puede avanzar y compactar el
+journal. La prueba de salida es reanudar desde un token ya entregado y
+recuperar todos los cambios confirmados en orden, también después de una
+compactación y un relevo de escritor. Hay que cubrir vistas de
+`with_options`, motores independientes y procesos distintos. La observación
+anterior cubre dos motores en un proceso. Para la propiedad del cliente, dos
+aperturas concurrentes seguidas de un cierre deben devolver el contador de
+adquisiciones a su valor inicial.
+
+### Oráculo por dialecto para las lecturas de la fase 6
+
+Se ejecutaron las mismas ocho lecturas en MongoDB 7.0.26, 8.0.16 y 9.0.2
+standalone y en Memory y SQLite con cada dialecto. Las seis configuraciones
+locales usaron el wheel instalado, CPython 3.14.5 y PyMongo 4.20.2. Los tres
+servidores dieron el mismo resultado en este corpus.
+
+| Operación | Resultado de los tres servidores | Resultado local |
+|---|---|---|
+| Agrupar tres registros por un campo ausente | Un grupo con identificador null y cuenta 3 | Ambos motores lanzan `TypeError` en 7.0 y coinciden en 8.0 y 9.0 |
+| Añadir un campo a un subdocumento mediante la etapa `$set` | Conserva el campo previo y añade el nuevo | Ambos motores pierden el campo previo en los tres dialectos |
+| `$fill` lineal con eje 0, 1, 10 y valores 0, null, 10 | El punto intermedio vale 1 | Ambos motores devuelven 5 en los tres dialectos |
+| `$toInt(Decimal128("12"))` | 12 | Error 241 en ambos motores y los tres dialectos |
+| `$floor(Decimal128("1E+50"))` | NaN decimal | Coincide en las seis configuraciones |
+| GeoJSON, `$nearSphere` con límite de 500 m | Origen y punto a 0,001 grados, en ese orden | Los seis incluyen primero el punto a 9 grados |
+| `$gt: 0` sobre NaN, +∞, 1 y −∞ | Selecciona +∞ y 1 | SQLite pierde +∞ en 7.0 y 8.0. Coinciden Memory en los tres dialectos y SQLite en 9.0 |
+| Orden ascendente del mismo corpus | NaN, −∞, 1, +∞ | SQLite 7.0 y 8.0 devuelven 1, +∞, −∞, NaN. El resto coincide |
+
+Estos resultados fijan casos de regresión concretos para separar el tratamiento
+de ausencia, la semántica de cada operador y las rutas SQL de selección y orden.
+El ejemplo decimal de `$floor` sirve como control al corregir la conversión.
+
+### Trabajo por fila
+
+En cada motor se cargaron documentos con `_id = v = i` y dos particiones
+uniformes por paridad. Se usaron las entradas públicas de colección. En la
+ventana se midió la suma de las longitudes recibidas por la función de cálculo
+de cada operador durante una única agregación. En `distinct` se contaron
+comparaciones BSON y, en el conteo estimado, los documentos de la lista
+materializada. Los resultados fueron idénticos en los dos motores.
+
+| Documentos | Comparaciones para `distinct("v")` | Filas suministradas a cada uno de `$locf`, `$linearFill` y `$expMovingAvg` | IDs materializados para el conteo estimado |
+|---:|---:|---:|---:|
+| 80 | 3.160 | 3.200 | 80 |
+| 160 | 12.720 | 12.800 | 160 |
+| 320 | 51.040 | 51.200 | 320 |
+
+En `distinct` conviene indexar candidatos con la igualdad BSON y la collation
+efectiva, conservando el representante devuelto y la resolución de colisiones.
+Cada ventana puede calcular los valores una vez por partición y operador.
+Para el conteo estimado hay que conservar sesión, TTL, plazos y metadatos,
+y comprobar con un consumidor SPI el camino de un motor externo. Estos tres
+contadores permiten detectar regresiones con independencia de la velocidad
+de la máquina.
