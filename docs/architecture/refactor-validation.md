@@ -368,3 +368,39 @@ entradas vencidas de formato anterior y reabre el fichero. La primera purga
 corrige las agendas bajo el bloqueo de escritura y conserva el vencimiento
 futuro de otro índice TTL que sí incluye los documentos. Al alcanzar la segunda
 fecha se eliminan los cien documentos.
+
+## Alcance del conflicto y reintentos de transacción
+
+Se probaron tres intercalaciones con PyMongo 4.20.2 en replica sets temporales
+de un miembro de MongoDB 7.0.26, 8.0.16 y 9.0.2. Las colecciones y el
+documento inicial existían antes de empezar. En cada caso se leyó el estado
+confirmado desde fuera de la sesión.
+
+| Intercalación | Resultado en las tres versiones |
+|---|---|
+| Insertar 1 en A dentro de la transacción, insertar 2 en B fuera, confirmar | A contiene 0 y 1. B contiene 0 y 2. |
+| Insertar 1 dentro e insertar 2 fuera en la misma colección, confirmar | Se conservan 0, 1 y 2. |
+| Leer 0 en el snapshot, incrementarlo fuera y después incrementarlo dentro | El update dentro de la transacción devuelve 112 y `TransientTransactionError`. Solo se conserva el incremento externo. |
+
+En MongoEco, la primera intercalación falla de dos formas. Memory acepta la
+escritura en B y rechaza el commit de A sin código ni etiqueta. SQLite sobre
+fichero con un único cliente rechaza la escritura externa con
+`InvalidOperation` y confirma A. Un detector por colección bastaría para la
+primera intercalación. La segunda exige distinguir registros dentro de ella.
+También se deben proteger claves únicas compartidas y conflictos con cambios
+de catálogo aunque los identificadores de los documentos sean distintos.
+
+En otra sonda, cancelar la tarea de `with_transaction` tras una inserción dejó
+activa la transacción en ambos motores. En SQLite un segundo escritor del mismo
+cliente quedó rechazado hasta el aborto explícito. Se inyectó después un único
+error en el hook de commit. Tanto con `TransientTransactionError` como con
+`UnknownTransactionCommitResult` se ejecutó el callback una vez y el commit
+dos veces con el mismo número de transacción. PyMongo 4.20.2 distingue los
+casos en sus implementaciones sync y async: con la primera etiqueta la unidad
+reintentable incluye el callback y con la segunda se vuelve a intentar el commit.
+
+La prioridad de la fase 5 es fijar estas intercalaciones y la cancelación en
+pruebas con estado final y eventos. Para la pérdida de respuesta después del
+commit, el criterio es un solo efecto persistido y una sola secuencia de evento
+aunque haya dos intentos de confirmación. El límite de un escritor en SQLite
+requiere medir por separado solapamiento lógico y duración de su bloqueo físico.
