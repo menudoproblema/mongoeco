@@ -277,7 +277,7 @@ def document_matches_root_id_lookup(
     dialect: Any,
 ) -> bool:
     if "_id" not in document:
-        return True
+        return document_id is None
     return dialect.values_equal(document["_id"], document_id)
 
 

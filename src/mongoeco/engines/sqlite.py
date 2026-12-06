@@ -200,6 +200,7 @@ from mongoeco.engines._sqlite_read_fast_path_runtime import (
     select_first_document_for_scalar_range as _sqlite_runtime_select_first_document_for_scalar_range,
 )
 from mongoeco.engines._sqlite_read_ops import (
+    find_identity_record,
     get_document as _sqlite_get_document,
     require_sql_execution_plan as _sqlite_require_sql_execution_plan,
 )
@@ -244,7 +245,6 @@ from mongoeco.engines._sqlite_vector_backend import (
     vector_backend_stats_document,
 )
 from mongoeco.engines._sqlite_write_ops import (
-    delete_document as _sqlite_delete_document,
     insert_document_batch as _sqlite_insert_document_batch,
     insert_document_record as _sqlite_insert_document_record,
 )
@@ -5940,20 +5940,21 @@ class SQLiteEngine(AsyncStorageEngine):
                         tzinfo=datetime.UTC,
                     ),
                 )
-                return _sqlite_get_document(
-                    conn,
-                    db_name=db_name,
-                    coll_name=coll_name,
-                    doc_id=doc_id,
-                    projection=projection,
-                    dialect=effective_dialect,
-                    storage_key=self._storage_key(doc_id),
-                    variables=operation_context.expressions,
-                    collation=operation_context.collation,
-                    deserialize_document=lambda payload: DocumentCodec.to_public(
-                        self._deserialize_document(payload),
-                    ),
-                )
+                with sqlite_read_scope(conn):
+                    return _sqlite_get_document(
+                        conn,
+                        db_name=db_name,
+                        coll_name=coll_name,
+                        doc_id=doc_id,
+                        projection=projection,
+                        dialect=effective_dialect,
+                        storage_key=self._storage_key(doc_id),
+                        variables=operation_context.expressions,
+                        collation=operation_context.collation,
+                        deserialize_document=lambda payload: DocumentCodec.to_public(
+                            self._deserialize_document(payload),
+                        ),
+                    )
 
     def _delete_document_sync(
         self,
@@ -5967,45 +5968,43 @@ class SQLiteEngine(AsyncStorageEngine):
             return False
         with self._lock:
             conn = self._require_connection(context)
-            with self._bind_connection(conn):
-                document = _sqlite_get_document(
+            with (
+                self._bind_connection(conn),
+                sqlite_write_scope(
                     conn,
-                    db_name=db_name,
-                    coll_name=coll_name,
-                    doc_id=doc_id,
-                    projection=None,
-                    dialect=MONGODB_DIALECT_70,
-                    storage_key=self._storage_key(doc_id),
-                    deserialize_document=lambda payload: DocumentCodec.to_public(
-                        self._deserialize_document(payload),
-                    ),
-                )
-                if document is None:
-                    return False
-                if "_id" in document:
-                    assert_valid_root_document_id(document["_id"])
-                return _sqlite_delete_document(
-                    conn,
-                    db_name=db_name,
-                    coll_name=coll_name,
-                    storage_key=self._storage_key(document.get("_id")),
-                    begin_write=lambda current: self._begin_write(
-                        current,
-                        context,
-                    ),
-                    commit_write=lambda current: self._commit_write(
-                        current,
-                        context,
-                    ),
+                    begin_write=lambda current: self._begin_write(current, context),
+                    commit_write=lambda current: self._commit_write(current, context),
                     rollback_write=lambda current: self._rollback_write(
-                        current,
-                        context,
+                        current, context
                     ),
-                    delete_multikey_entries_for_storage_key=self._delete_multikey_entries_for_storage_key,
-                    delete_scalar_entries_for_storage_key=self._delete_scalar_entries_for_storage_key,
-                    delete_search_entries_for_storage_key=self._delete_search_entries_for_storage_key,
-                    invalidate_collection_features_cache=self._invalidate_collection_features_cache,
+                ),
+            ):
+                record = find_identity_record(
+                    conn,
+                    (db_name, coll_name),
+                    doc_id,
+                    self._storage_key(doc_id),
+                    self._deserialize_document,
+                    dialect=MONGODB_DIALECT_70,
                 )
+                if record is None:
+                    return False
+                storage_key, document = record
+                assert_document_matches_storage_key(
+                    document,
+                    storage_key,
+                    storage_key_for_id=self._storage_key,
+                )
+                conn.execute(
+                    "DELETE FROM documents "
+                    "WHERE db_name=? AND coll_name=? AND storage_key=?",
+                    (db_name, coll_name, storage_key),
+                )
+                self._delete_document_index_entries(
+                    conn, db_name, coll_name, storage_key
+                )
+                self._invalidate_collection_features_cache(db_name, coll_name)
+                return True
 
     def _iter_documents_for_classic_text_query_sync(
         self,

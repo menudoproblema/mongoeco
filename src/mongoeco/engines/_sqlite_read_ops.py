@@ -43,43 +43,17 @@ def get_document(
     collation=None,
 ) -> Document | None:
     effective_dialect = dialect or MONGODB_DIALECT_70
-    row = conn.execute(
-        """
-        SELECT document
-        FROM documents
-        WHERE db_name = ? AND coll_name = ? AND storage_key = ?
-        """,
-        (db_name, coll_name, storage_key),
-    ).fetchone()
-    if row is None:
-        if not root_id_needs_semantic_lookup(doc_id):
-            return None
-        document = next(
-            (
-                candidate
-                for _, candidate in candidate_documents(
-                    conn,
-                    (db_name, coll_name),
-                    [doc_id],
-                    deserialize_document,
-                    dialect=effective_dialect,
-                )
-                if document_matches_root_id_lookup(
-                    candidate, doc_id, dialect=effective_dialect
-                )
-            ),
-            None,
-        )
-        if document is None:
-            return None
-    else:
-        document = deserialize_document(row[0])
-    if not document_matches_root_id_lookup(
-        document,
+    record = find_identity_record(
+        conn,
+        (db_name, coll_name),
         doc_id,
+        storage_key,
+        deserialize_document,
         dialect=effective_dialect,
-    ):
+    )
+    if record is None:
         return None
+    _, document = record
     return apply_projection(
         document,
         projection,
@@ -87,6 +61,33 @@ def get_document(
         variables=variables,
         collation=collation,
     )
+
+
+def find_identity_record(  # noqa: PLR0913 - physical and logical lookup inputs
+    conn: sqlite3.Connection,
+    namespace: tuple[str, str],
+    doc_id: DocumentId,
+    storage_key: str,
+    deserialize_document: Callable[[str], Document],
+    *,
+    dialect: MongoDialect,
+) -> tuple[str, Document] | None:
+    row = conn.execute(
+        "SELECT document FROM documents "
+        "WHERE db_name=? AND coll_name=? AND storage_key=?",
+        (*namespace, storage_key),
+    ).fetchone()
+    if row is not None:
+        document = deserialize_document(row[0])
+        if document_matches_root_id_lookup(document, doc_id, dialect=dialect):
+            return storage_key, document
+    if root_id_needs_semantic_lookup(doc_id):
+        for locator, candidate in candidate_documents(
+            conn, namespace, [doc_id], deserialize_document, dialect=dialect
+        ):
+            if document_matches_root_id_lookup(candidate, doc_id, dialect=dialect):
+                return locator, candidate
+    return None
 
 
 def search_documents(

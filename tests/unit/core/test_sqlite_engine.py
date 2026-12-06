@@ -834,22 +834,24 @@ class SQLiteEngineTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(found, document)
 
-    def test_delete_document_sync_rolls_back_on_failure(self):
+    async def test_delete_document_commit_failure_restores_row_and_identity(self):
         engine = SQLiteEngine()
-        fake_connection = Mock()
-        selected = Mock()
-        selected.fetchone.return_value = (engine._serialize_document({"_id": "1"}),)
-        fake_connection.execute.side_effect = [
-            selected,
-            None,
-            sqlite3.OperationalError("boom"),
-        ]
-        engine._require_connection = Mock(return_value=fake_connection)
-
-        with self.assertRaises(sqlite3.OperationalError):
-            engine._delete_document_sync("db", "coll", "1", None)
-
-        fake_connection.rollback.assert_called_once()
+        await engine.connect()
+        try:
+            self.assertTrue(await engine.insert_document("db", "coll", {"_id": 1}))
+            with (
+                patch.object(
+                    engine,
+                    "_commit_write",
+                    side_effect=sqlite3.OperationalError("boom"),
+                ),
+                self.assertRaisesRegex(sqlite3.OperationalError, "boom"),
+            ):
+                await engine.delete_document("db", "coll", 1.0)
+            self.assertEqual(await engine.get_document("db", "coll", 1.0), {"_id": 1})
+            self.assertTrue(await engine.delete_document("db", "coll", 1.0))
+        finally:
+            await engine.disconnect()
 
     def test_replace_multikey_entries_for_non_multikey_index_only_clears_existing_rows(
         self,

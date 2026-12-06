@@ -4014,23 +4014,5 @@ class SQLiteInternalHelperTests(unittest.TestCase):
                 )
             rollback.assert_called_once()
 
-            rollback = Mock()
-            with self.assertRaises(RuntimeError):
-                write_ops.delete_document(
-                    conn,
-                    db_name="db",
-                    coll_name="bulk2",
-                    storage_key="2",
-                    begin_write=lambda _conn: None,
-                    commit_write=lambda _conn: (_ for _ in ()).throw(
-                        RuntimeError("boom")
-                    ),
-                    rollback_write=rollback,
-                    delete_multikey_entries_for_storage_key=lambda *_args: None,
-                    delete_scalar_entries_for_storage_key=lambda *_args: None,
-                    delete_search_entries_for_storage_key=lambda *_args: None,
-                    invalidate_collection_features_cache=lambda *_args: None,
-                )
-            rollback.assert_called_once()
         finally:
             conn.close()

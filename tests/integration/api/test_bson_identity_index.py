@@ -1,5 +1,7 @@
 """Public identity lookups and physical work across BSON representations."""
 
+import asyncio
+
 import pytest
 
 from bson import BSON, Binary, Decimal128, Int64
@@ -7,7 +9,7 @@ from bson import BSON, Binary, Decimal128, Int64
 from mongoeco import MongoClient
 from mongoeco.engines import MemoryEngine, SQLiteEngine
 from mongoeco.engines._memory_collection import MemoryCollection
-from mongoeco.errors import DuplicateKeyError
+from mongoeco.errors import DuplicateKeyError, WriteError
 
 
 @pytest.mark.parametrize("size", [200, 400, 800])
@@ -101,3 +103,38 @@ def test_identity_uses_effective_collation_and_preserves_binary_field_names(back
         simple.insert_many([{"_id": "a"}, {"_id": "A"}])
         rows = simple.find({"_id": {"$in": ["a"]}}, collation=folded)
         assert {row["_id"] for row in rows} == {"A", "a"}
+
+
+@pytest.mark.parametrize("backend", [MemoryEngine, SQLiteEngine])
+def test_raw_identity_delete_preserves_neighbouring_legacy_rows(backend):
+    async def exercise():
+        engine = backend()
+        await engine.connect()
+        try:
+            for identifier in [None, 42, 3]:
+                await engine.insert_document("db", "coll", {"_id": identifier})
+            for identifier, document in [(42, {"v": "missing"}), (3, {"_id": 9})]:
+                locator = engine._storage_key(identifier)
+                if isinstance(engine, MemoryEngine):
+                    engine._storage["db"]["coll"][locator] = (
+                        engine._encode_storage_document(document)
+                    )
+                else:
+                    with engine._connection as conn:
+                        conn.execute(
+                            "UPDATE documents SET document=? WHERE storage_key=?",
+                            (engine._serialize_document(document), locator),
+                        )
+            for absent in [616, 42.0, 42, 3]:
+                assert await engine.get_document("db", "coll", absent) is None
+                assert not await engine.delete_document("db", "coll", absent)
+            assert await engine.get_document("db", "coll", 9.0) == {"_id": 9}
+            with pytest.raises(WriteError) as rejected:
+                await engine.delete_document("db", "coll", 9.0)
+            assert rejected.value.code == 66  # noqa: PLR2004 - immutable field
+            assert await engine.get_document("db", "coll", None) == {"_id": None}
+            assert await engine.get_document("db", "coll", 9.0) == {"_id": 9}
+        finally:
+            await engine.disconnect()
+
+    asyncio.run(exercise())

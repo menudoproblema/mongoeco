@@ -165,3 +165,12 @@ sin SDK con trece identificadores, incluidos ObjectId, Decimal128, NaN,
 infinidades, binario con subtipos 3 y 4 y UUID estándar. Los once casos del
 diferencial de identidad coincidieron con las observaciones nativas registradas
 para cada una de las tres versiones de MongoDB.
+
+Una sonda adicional de SPI encontró un borrado incorrecto en una colección
+SQLite con dos filas. Tras perder `_id` la fila situada en el localizador de
+42, `delete_document(42)` borraba la otra fila, con `_id: null`. La búsqueda
+de otro número también podía devolver el documento sin identificador. Los
+focales de ambos motores comprueban los registros conservados y el rechazo con
+código 66 al intentar modificar por un alias una fila desalineada. SQLite
+resuelve y verifica el localizador bajo la misma transacción de escritura que
+lo elimina. Un segundo escritor comprueba ese aislamiento durante la selección.

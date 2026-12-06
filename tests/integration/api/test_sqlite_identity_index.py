@@ -1,5 +1,6 @@
 """Transactional SQLite identity lookup and migration from earlier files."""
 
+import asyncio
 import json
 import sqlite3
 
@@ -170,3 +171,34 @@ def test_external_writer_and_live_clients_see_same_identities(tmp_path):
             old.execute("DELETE FROM documents")
         b.db.items.insert_one({"_id": 2.0})
         assert list(a.db.items.find(query)) == [{"_id": 2.0}]
+
+
+def test_raw_delete_reserves_writer_before_selecting_numeric_alias(
+    tmp_path, monkeypatch
+):
+    async def exercise():
+        path = tmp_path / "concurrent.sqlite"
+        engine = SQLiteEngine(str(path))
+        await engine.connect()
+        try:
+            await engine.insert_document("db", "items", {"_id": 1})
+            decode = engine._deserialize_document
+            attempts = []
+
+            def competing_writer(payload):
+                with closing(sqlite3.connect(path, timeout=0)) as competing:
+                    with pytest.raises(sqlite3.OperationalError) as error:
+                        competing.execute("BEGIN IMMEDIATE")
+                    attempts.append(error.value.sqlite_errorcode)
+                return decode(payload)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(engine, "_deserialize_document", competing_writer)
+                assert await engine.delete_document("db", "items", 1.0)
+            assert attempts == [sqlite3.SQLITE_BUSY]
+            assert await engine.get_document("db", "items", 1) is None
+            assert await engine.insert_document("db", "items", {"_id": 1.0})
+        finally:
+            await engine.disconnect()
+
+    asyncio.run(exercise())

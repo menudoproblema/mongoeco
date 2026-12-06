@@ -3707,14 +3707,15 @@ class MemoryEngine(AsyncStorageEngine):
             if storage_key in coll:
                 document = self._borrow_storage_document(coll[storage_key])
                 public_document = DocumentCodec.to_public(document)
-                if "_id" in public_document:
-                    assert_valid_root_document_id(public_document["_id"])
                 if not document_matches_root_id_lookup(
                     public_document,
                     doc_id,
                     dialect=MONGODB_DIALECT_70,
                 ):
                     return False
+                assert_document_matches_storage_key(
+                    document, storage_key, storage_key_for_id=self._storage_key
+                )
                 with self._document_state_rollback_locked(
                     db_name,
                     coll_name,
