@@ -481,3 +481,20 @@ Referencia 95ecdcee.
 El focal de coste fija cuatro condiciones observables: retención exacta, tres
 compactaciones por 96 eventos con ventana de 32, hueco de secuencia al añadir
 un drop tras el último snapshot y mismo estado de reanudación al reabrir.
+
+### Cierre de SQLite bajo bloqueo
+
+Se mantuvo un `BEGIN IMMEDIATE` en una segunda conexión sobre fichero. Antes,
+el último close agotó el busy timeout de prueba de 30 ms, lanzó ExceptionGroup
+y dejó abiertas las conexiones de datos y control. Ahora la desconexión final
+revierte una escritura propia sin terminar, intenta retirar los consumidores
+efímeros y cierra ambos handles incluso si el mantenimiento falla. Cuando el
+bloqueo es ajeno, vence el lease efímero por la vía existente. Un error de
+mantenimiento de otra clase se propaga tras liberar los recursos.
+
+Se comprobaron dos clientes construidos con `with_options`, una transacción
+externa que siguió abierta, el registro de heartbeat, la reutilización del
+motor y el cierre de los hilos de su ejecutor dedicado tras fallo inyectado.
+Con y sin observador hubo un hilo de heartbeat por motor conectado. Tras cerrar
+el último cliente quedó cero. El pool compartido de proceso retuvo un worker
+reutilizable entre clientes. El número de watchers no cambió ese resultado.

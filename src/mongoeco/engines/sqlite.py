@@ -15,7 +15,7 @@ import uuid
 
 from collections.abc import AsyncIterable, Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager, nullcontext, suppress
+from contextlib import ExitStack, closing, contextmanager, suppress
 from copy import deepcopy
 from dataclasses import replace
 from decimal import Decimal
@@ -5012,10 +5012,46 @@ class SQLiteEngine(AsyncStorageEngine):
                 error = error or close_error
         return error
 
+    def _retire_change_consumers_at_close(self, conn: sqlite3.Connection) -> None:
+        ephemeral = [
+            key for key, durable in self._registered_change_consumers.items()
+            if not durable
+        ]
+        if not ephemeral:
+            return
+        # A foreign writer may outlive this client. Its lock cannot prevent
+        # closing our handles; unretired registrations already have an expiry.
+        conn.execute("PRAGMA busy_timeout = 0")
+        try:
+            for consumer_id in ephemeral:
+                _sqlite_unregister_consumer(conn, consumer_id, include_durable=False)
+            _sqlite_compact_change_outbox(
+                conn, max_entries=self._change_outbox_max_entries
+            )
+            conn.commit()
+        except sqlite3.OperationalError as exc:
+            code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+            if code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
+
+    def _clear_closed_connection_state(self) -> None:
+        self._registered_change_consumers.clear()
+        self._change_outbox_checkpoints.clear()
+        self._connection = None
+        self._change_delivery_connection = None
+        self._transaction_owner_session_id = None
+        self._session_runtime.clear_write_states()
+        self._invalidate_index_cache()
+        self._invalidate_collection_id_cache()
+        self._invalidate_collection_features_cache()
+        self._ensured_search_backends.clear()
+        self._vector_search_backends.clear()
+        self._search_backend_versions.clear()
+        self._materialized_search_entry_cache.clear()
+        self._clear_compound_search_caches()
+        self._fts5_available = None
+
     def _disconnect_sync(self) -> None:
-        connection: sqlite3.Connection | None = None
-        change_delivery_connection: sqlite3.Connection | None = None
-        heartbeat_error: BaseException | None = None
         with self._lifecycle_condition:
             if self._connection_count == 0:
                 return
@@ -5027,60 +5063,23 @@ class SQLiteEngine(AsyncStorageEngine):
         try:
             heartbeat_error = self._stop_ephemeral_registration_heartbeat()
             scan_error = self._close_scan_readers_sync()
-            with self._lock:
+            with self._lock, self._change_delivery_lock, ExitStack() as cleanup:
                 connection = self._connection
-                change_delivery_connection = self._change_delivery_connection
-                # Closing storage rolls back an unfinished write. Control
-                # maintenance must not commit it as a side effect of close.
-                control_connection = change_delivery_connection or (
-                    connection
-                    if connection is None or connection.in_transaction is not True
-                    else None
-                )
-                if control_connection is not None:
-                    control_lock = (
-                        self._change_delivery_lock
-                        if change_delivery_connection is not None
-                        else nullcontext()
-                    )
-                    with control_lock:
-                        for consumer_id, durable in tuple(
-                            self._registered_change_consumers.items(),
-                        ):
-                            if not durable:
-                                _sqlite_unregister_consumer(
-                                    control_connection,
-                                    consumer_id,
-                                    include_durable=False,
-                                )
-                        _sqlite_compact_change_outbox(
-                            control_connection,
-                            max_entries=self._change_outbox_max_entries,
-                        )
-                        control_connection.commit()
-                self._registered_change_consumers.clear()
-                self._change_outbox_checkpoints.clear()
-                self._connection = None
-                self._change_delivery_connection = None
-                self._transaction_owner_session_id = None
-                self._session_runtime.clear_write_states()
-                self._invalidate_index_cache()
-                self._invalidate_collection_id_cache()
-                self._invalidate_collection_features_cache()
-                self._ensured_search_backends.clear()
-                self._vector_search_backends.clear()
-                self._search_backend_versions.clear()
-                self._materialized_search_entry_cache.clear()
-                self._clear_compound_search_caches()
-                self._fts5_available = None
+                control = self._change_delivery_connection
+                if connection is not None:
+                    cleanup.callback(connection.close)
+                if control is not None:
+                    cleanup.callback(control.close)
+                cleanup.callback(self._clear_closed_connection_state)
+                if connection is not None and connection.in_transaction is True:
+                    connection.rollback()
+                retiring = control if control is not None else connection
+                if retiring is not None:
+                    self._retire_change_consumers_at_close(retiring)
         finally:
             with self._lifecycle_condition:
                 self._disconnecting = False
                 self._lifecycle_condition.notify_all()
-        if connection is not None:
-            connection.close()
-        if change_delivery_connection is not None:
-            change_delivery_connection.close()
         if heartbeat_error is not None:
             raise heartbeat_error
         if scan_error is not None:
