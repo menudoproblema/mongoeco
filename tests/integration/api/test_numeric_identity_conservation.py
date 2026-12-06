@@ -87,13 +87,25 @@ def test_legacy_sqlite_numeric_ids_keep_physical_keys_and_indexes(tmp_path, surf
                     collection.insert_one({"_id": equivalent})
                 assert error.value.code == DUPLICATE_KEY_CODE
                 assert collection.count_documents({"value": 1}, hint="value_1") == 1
-    assert snapshot(database) == before
+    migrated = snapshot(database)
+    old_schema, old_keys = before
+    schema, keys = migrated
+    assert keys == old_keys
+    assert set(old_schema) <= set(schema)
+    assert {name for _, name, _ in set(schema) - set(old_schema)} == {
+        "document_identities",
+        "document_identity_insert",
+        "document_identity_update",
+        "document_identity_delete",
+        "document_identity_simple",
+        "document_identity_collated",
+    }
     with MongoClient(SQLiteEngine(str(database))) as reopened:
         for n, equivalent in enumerate(queries):
             assert (
                 reopened.legacy[f"items{n}"].find_one({"_id": equivalent})["value"] == 1
             )
-    assert snapshot(database) == before
+    assert snapshot(database) == migrated
 
 
 @pytest.mark.parametrize("engine", ENGINE_FACTORIES)

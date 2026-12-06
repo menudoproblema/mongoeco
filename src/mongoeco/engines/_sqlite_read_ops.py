@@ -20,6 +20,7 @@ from mongoeco.core.search import (
     search_query_explain_details,
     vector_field_paths,
 )
+from mongoeco.engines._sqlite_identity import candidate_documents
 from mongoeco.errors import OperationFailure
 
 
@@ -53,25 +54,26 @@ def get_document(
     if row is None:
         if not root_id_needs_semantic_lookup(doc_id):
             return None
-        row = next(
+        document = next(
             (
-                (payload,)
-                for (payload,) in conn.execute(
-                    "SELECT document FROM documents "
-                    "WHERE db_name = ? AND coll_name = ?",
+                candidate
+                for _, candidate in candidate_documents(
+                    conn,
                     (db_name, coll_name),
+                    [doc_id],
+                    deserialize_document,
+                    dialect=effective_dialect,
                 )
                 if document_matches_root_id_lookup(
-                    deserialize_document(payload),
-                    doc_id,
-                    dialect=effective_dialect,
+                    candidate, doc_id, dialect=effective_dialect
                 )
             ),
             None,
         )
-        if row is None:
+        if document is None:
             return None
-    document = deserialize_document(row[0])
+    else:
+        document = deserialize_document(row[0])
     if not document_matches_root_id_lookup(
         document,
         doc_id,

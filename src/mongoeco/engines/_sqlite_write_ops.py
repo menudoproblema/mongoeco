@@ -9,6 +9,11 @@ from mongoeco.core.identity import (
     assert_valid_root_document_id,
     root_id_needs_semantic_lookup,
 )
+from mongoeco.engines._sqlite_identity import (
+    candidate_documents,
+    indexed,
+    store_identity,
+)
 from mongoeco.engines._sqlite_write_scope import sqlite_write_scope
 from mongoeco.engines.semantic_core import (
     insert_batch_preflight,
@@ -137,6 +142,9 @@ def insert_document_record(  # noqa: PLR0913 - SQLite write transaction boundary
             message = f"Duplicate key error: {exc}"
             raise DuplicateKeyError(message) from exc
 
+        store_identity(
+            conn, (db_name, coll_name), storage_key, document, collection_options
+        )
         indexes = load_indexes(db_name, coll_name)
         if any(idx.get("multikey") for idx in indexes):
             rebuild_multikey_entries_for_document(
@@ -169,18 +177,25 @@ def _batch_id_equality_keys(
     documents: list[Document],
     deserialize_document: Callable[[str], Document],
 ) -> set[object] | None:
-    if not any(
+    if not indexed(conn) and not any(
         root_id_needs_semantic_lookup(document.get("_id")) for document in documents
     ):
         return None
-    return {
-        bson_equality_key(document["_id"])
-        for (payload,) in conn.execute(
-            "SELECT document FROM documents WHERE db_name = ? AND coll_name = ?",
-            (db_name, coll_name),
+    if not indexed(conn):
+        candidates = candidate_documents(
+            conn, (db_name, coll_name), (), deserialize_document
         )
-        if "_id" in (document := deserialize_document(payload))
-    }
+        return {bson_equality_key(doc["_id"]) for _, doc in candidates if "_id" in doc}
+    existing = set()
+    budget = max(1, conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - 6)
+    for offset in range(0, len(documents), budget):
+        values = [doc.get("_id") for doc in documents[offset : offset + budget]]
+        for _, doc in candidate_documents(
+            conn, (db_name, coll_name), values, deserialize_document
+        ):
+            if "_id" in doc:
+                existing.add(bson_equality_key(doc["_id"]))
+    return existing
 
 
 def insert_document_batch(  # noqa: PLR0912, PLR0913, PLR0915 - SQLite batch transaction boundary
@@ -338,7 +353,14 @@ def insert_document_batch(  # noqa: PLR0912, PLR0913, PLR0915 - SQLite batch tra
                 if cursor.rowcount == 0:
                     results.append(False)
                     break
-                if id_equality_keys is not None:
+                store_identity(
+                    conn,
+                    (db_name, coll_name),
+                    storage_key,
+                    document,
+                    collection_options,
+                )
+                if id_equality_keys is not None and "_id" in document:
                     id_equality_keys.add(bson_equality_key(document["_id"]))
                 delete_multikey_entries_for_storage_key(
                     conn, db_name, coll_name, storage_key

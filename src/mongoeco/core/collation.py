@@ -323,6 +323,18 @@ def unicode_collation_available() -> bool:
     return _icu is not None or _pyuca is not None
 
 
+@lru_cache(maxsize=1)
+def collation_key_version() -> tuple[str, ...]:
+    """Identity of the string comparison keys persisted by an index."""
+    if _icu is not None:
+        return ("icu", _icu.ICU_VERSION, _icu.VERSION)
+    if _pyuca is not None:
+        from importlib.metadata import version  # noqa: PLC0415 - optional backend only
+
+        return ("pyuca", version("pyuca"), unicodedata.unidata_version)
+    return ("python", unicodedata.unidata_version)
+
+
 def collation_backend_info() -> CollationBackendInfo:
     available: list[str] = []
     if _icu is not None:

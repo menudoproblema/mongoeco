@@ -22,6 +22,7 @@ class SQLiteConnection(sqlite3.Connection):
         self.index_catalogs: dict[
             tuple[str, str], tuple[int, list[EngineIndexRecord]]
         ] = {}
+        self.index_bson_identities = False
         self._catalog_data_version: int | None = None
         self.empty_options_observation: tuple[int, str, str] | None = None
 

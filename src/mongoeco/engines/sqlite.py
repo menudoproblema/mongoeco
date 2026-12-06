@@ -15,7 +15,7 @@ import uuid
 
 from collections.abc import AsyncIterable, Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import closing, contextmanager, nullcontext, suppress
 from copy import deepcopy
 from dataclasses import replace
 from decimal import Decimal
@@ -134,6 +134,11 @@ from mongoeco.engines._sqlite_explain_contract import (
 from mongoeco.engines._sqlite_fast_paths import (
     build_scalar_sort_select_sql as _sqlite_build_scalar_sort_select_sql,
     build_select_sql as _sqlite_build_select_sql,
+)
+from mongoeco.engines._sqlite_identity import (
+    candidate_documents as identity_candidates,
+    ensure_identity_schema,
+    store_identity,
 )
 from mongoeco.engines._sqlite_index_admin import (
     build_index_information as _sqlite_build_index_information,
@@ -272,6 +277,7 @@ from mongoeco.engines.semantic_core import (
     validate_insert_size,
     validate_updated_size,
     finalize_documents,
+    iter_filtered_documents,
     iter_find_documents,
 )
 from mongoeco.engines.snapshots import ReadSnapshot, SnapshotPolicy, _OwnedReadSnapshot
@@ -3025,7 +3031,13 @@ class SQLiteEngine(AsyncStorageEngine):
         )
         id_index = collated_id_conflict(
             document,
-            lambda: self._load_documents(db_name, coll_name),
+            lambda: identity_candidates(
+                conn,
+                (db_name, coll_name),
+                [document["_id"]],
+                self._deserialize_document,
+                collation=options.get("collation"),
+            ),
             options,
             exclude=exclude_storage_key,
         )
@@ -3059,9 +3071,11 @@ class SQLiteEngine(AsyncStorageEngine):
                 document_id_storage_key != exclude_storage_key
                 and root_id_needs_semantic_lookup(document["_id"])
             ):
-                for storage_key, existing_document in self._load_documents(
-                    db_name,
-                    coll_name,
+                for storage_key, existing_document in identity_candidates(
+                    conn,
+                    (db_name, coll_name),
+                    [document["_id"]],
+                    self._deserialize_document,
                 ):
                     if (
                         exclude_storage_key is not None
@@ -4668,6 +4682,9 @@ class SQLiteEngine(AsyncStorageEngine):
                     )
                 self._connection = connection
                 with self._bind_connection(connection):
+                    ensure_identity_schema(
+                        connection, self._collection_options_or_empty_sync
+                    )
                     self._backfill_scalar_indexes_sync(connection)
                     self._ensure_ttl_index_entries_sync(connection)
                 connection.commit()
@@ -4700,6 +4717,8 @@ class SQLiteEngine(AsyncStorageEngine):
             check_same_thread=False,
             factory=SQLiteConnection,
         )
+        if isinstance(connection, SQLiteConnection):
+            connection.index_bson_identities = self._codec is DocumentCodec
         try:
             if self._path != ":memory:":
                 connection.execute("PRAGMA journal_mode=WAL")
@@ -5424,9 +5443,12 @@ class SQLiteEngine(AsyncStorageEngine):
                         for (
                             candidate_key,
                             candidate_document,
-                        ) in self._load_documents(
-                            db_name,
-                            coll_name,
+                        ) in identity_candidates(
+                            conn,
+                            (db_name, coll_name),
+                            [document["_id"]],
+                            self._deserialize_document,
+                            dialect=effective_dialect,
                         ):
                             if document_matches_root_id_lookup(
                                 DocumentCodec.to_public(candidate_document),
@@ -5557,6 +5579,13 @@ class SQLiteEngine(AsyncStorageEngine):
                                 storage_key,
                             ),
                         )
+                    store_identity(
+                        conn,
+                        (db_name, coll_name),
+                        updated_storage_key,
+                        next_document,
+                        collection_options,
+                    )
                     if updated_storage_key != storage_key:
                         self._delete_multikey_entries_for_storage_key(
                             conn, db_name, coll_name, storage_key
@@ -6147,9 +6176,6 @@ class SQLiteEngine(AsyncStorageEngine):
         if not reader.owns_connection and semantics.limit != 1:
             rows = self._capture_shared_read_source(cursor, reader, payloads=True)
             cursor.close()
-        if execution_plan.apply_python_sort:
-            source = (self._deserialize_document(payload) for (payload,) in rows)
-            return iter(finalize_documents(source, semantics))
         if execution_plan.apply_python_residual:
             source = (self._deserialize_document(payload) for (payload,) in rows)
             residual_query_plan = execution_plan.residual_query_plan
@@ -6161,7 +6187,12 @@ class SQLiteEngine(AsyncStorageEngine):
                 query_plan=residual_query_plan,
                 compiled_query=None,
             )
+            if execution_plan.apply_python_sort:
+                return self._finalize_scan_source(source, residual_semantics)
             return FiniteDocumentScan(source, residual_semantics)
+        if execution_plan.apply_python_sort:
+            source = (self._deserialize_document(payload) for (payload,) in rows)
+            return iter(finalize_documents(source, semantics))
         return self._project_sql_scan_rows(rows, semantics, reader)
 
     def _project_sql_scan_rows(
@@ -6424,7 +6455,6 @@ class SQLiteEngine(AsyncStorageEngine):
         context: ClientSession | None,
     ) -> int:
         self._ensure_session_can_use_engine(context)
-        effective_dialect = semantics.dialect
         deadline = semantics.deadline
         enforce_deadline(deadline)
         with self._lock:
@@ -6458,6 +6488,15 @@ class SQLiteEngine(AsyncStorageEngine):
                         if deadline is not None:
                             conn.set_progress_handler(interrupt_expired_statement, 1000)
                         try:
+                            if execution_plan.apply_python_residual:
+                                with closing(conn.execute(sql, params)) as rows:
+                                    documents = (
+                                        self._deserialize_document(payload)
+                                        for (payload,) in rows
+                                    )
+                                    return self._count_filtered_documents(
+                                        documents, semantics
+                                    )
                             row = conn.execute(
                                 f"SELECT COUNT(*) FROM ({sql})",
                                 tuple(params),
@@ -6473,29 +6512,26 @@ class SQLiteEngine(AsyncStorageEngine):
                         enforce_deadline(deadline)
                         return int(row[0])
                     except (NotImplementedError, TypeError):
-                        count = 0
-                        skipped = semantics.skip
-                        remaining = semantics.limit
-                        for _, document in self._load_documents(db_name, coll_name):
-                            enforce_deadline(deadline)
-                            if not QueryEngine.match_plan(
-                                document,
-                                semantics.query_plan,
-                                dialect=effective_dialect,
-                                collation=semantics.collation,
-                                variables=semantics.variables,
-                            ):
-                                continue
-                            if skipped:
-                                skipped -= 1
-                                continue
-                            if remaining is not None and remaining <= 0:
-                                break
-                            count += 1
-                            if remaining is not None:
-                                remaining -= 1
-                        enforce_deadline(deadline)
-                        return count
+                        documents = (
+                            doc for _, doc in self._load_documents(db_name, coll_name)
+                        )
+                        return self._count_filtered_documents(documents, semantics)
+
+    @staticmethod
+    def _count_filtered_documents(documents, semantics):
+        # A count needs the residual and window, but no projection or sorted buffer.
+        count = 0
+        skip = semantics.skip
+        if semantics.limit != 0:
+            for _ in iter_filtered_documents(documents, semantics):
+                if skip:
+                    skip -= 1
+                    continue
+                count += 1
+                if count == semantics.limit:
+                    break
+        enforce_deadline(semantics.deadline)
+        return count
 
     def _create_index_sync(
         self,

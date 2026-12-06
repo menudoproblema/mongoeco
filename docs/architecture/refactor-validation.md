@@ -128,3 +128,40 @@ seleccionadas por identificadores equivalentes, los rechazos 11000 y las
 selecciones con collation explícita y heredada. El focal de transacciones
 comprueba los bytes de `_id` antes y después de abortar una conversión de tipo
 y la reutilización del identificador después de confirmar un borrado.
+
+## Identidad BSON en SQLite
+
+Referencia `533f043c`, mismo entorno que en la medición de lotes, ahora con
+un fichero nuevo por repetición. Se cargaron documentos pequeños con
+`_id = v = i`, se añadió `_id = N` y se leyeron los cinco identificadores
+0, 2, N/2, N−1 y N. Medianas de tres repeticiones por tamaño y revisión. Se
+comprobaron los cinco resultados y el conteo final. El tamaño de fichero se
+tomó después de cerrar el cliente.
+
+| N | Lote inicial, ms antes → después | Insert individual, ms | Búsqueda, ms | Decodificaciones (insert / find) | Fichero, KiB |
+|---:|---:|---:|---:|---:|---:|
+| 200 | 21,27 → 25,73 | 2,16 → 1,13 | 2,71 → 1,30 | 200 / 201 → 0 / 5 | 192 → 252 |
+| 400 | 41,83 → 49,07 | 3,45 → 1,05 | 4,31 → 1,20 | 400 / 401 → 0 / 5 | 264 → 364 |
+| 800 | 80,06 → 99,10 | 5,95 → 1,02 | 7,78 → 1,17 | 800 / 801 → 0 / 5 | 408 → 588 |
+
+SQLite mantiene la clave de igualdad y el localizador físico en la misma
+transacción que la fila. Las escrituras de versiones anteriores invalidan
+la clave mediante triggers SQL. La consulta incluye las filas sin clave y las
+de perfil de collation incompatible entre sus candidatos. La evaluación BSON
+determina qué filas se devuelven, se cuentan o entran en la ventana. El focal
+fuerza colisiones de hash y examina el plan del SQL ejecutado para comprobar
+los accesos por clave de igualdad y por localizador.
+
+La migración inicial conserva documentos y localizadores. La prueba de
+interrupción comprueba el rollback del esquema auxiliar y la reapertura.
+Se abrieron dos veces copias de las seis fixtures SQLite históricas. El primer
+borrador también decodificaba campos ajenos a la identidad, lo que impedía
+abrir sin SDK una base con un valor BSON Code en otra colección. La migración
+lee únicamente el identificador y conserva como candidatas las identidades
+que el entorno no puede decodificar.
+
+Se cruzaron ficheros en ambas direcciones entre PyMongo 4.20.2 y la instalación
+sin SDK con trece identificadores, incluidos ObjectId, Decimal128, NaN,
+infinidades, binario con subtipos 3 y 4 y UUID estándar. Los once casos del
+diferencial de identidad coincidieron con las observaciones nativas registradas
+para cada una de las tres versiones de MongoDB.

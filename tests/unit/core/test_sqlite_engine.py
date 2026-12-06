@@ -5211,7 +5211,7 @@ class SQLiteEngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(by_datetime, expected)
         self.assertEqual(by_uuid, expected)
 
-    async def test_count_matching_documents_uses_sql_translation_for_codec_aware_membership(
+    async def test_count_matching_documents_prefilters_codec_aware_id_membership(
         self,
     ):
         ids = (
@@ -5231,9 +5231,13 @@ class SQLiteEngineTests(unittest.IsolatedAsyncioTestCase):
                 {"_id": ObjectId("111111111111111111111111"), "kind": "third"},
             )
 
-            with patch(
-                "mongoeco.engines.sqlite.QueryEngine.match_plan",
-                side_effect=AssertionError("fallback"),
+            with (
+                patch.object(
+                    engine, "_load_documents", side_effect=AssertionError("full scan")
+                ),
+                patch.object(
+                    engine, "_deserialize_document", wraps=engine._deserialize_document
+                ) as decode,
             ):
                 count = await self._count(
                     engine, "db", "coll", {"_id": {"$in": list(ids)}}
@@ -5241,7 +5245,8 @@ class SQLiteEngineTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await engine.disconnect()
 
-        self.assertEqual(count, 2)
+        self.assertEqual(count, len(ids))
+        self.assertEqual(decode.call_count, len(ids))
 
     async def test_scan_collection_uses_sql_translation_for_codec_aware_sort(self):
         engine = SQLiteEngine()

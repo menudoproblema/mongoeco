@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import sqlite3
+
 from typing import TYPE_CHECKING, Any, Protocol
 
+from mongoeco.core.identity import is_valid_root_document_id
 from mongoeco.core.operation_limits import enforce_deadline
 from mongoeco.core.query_plan import (
     AndCondition,
@@ -11,6 +13,11 @@ from mongoeco.core.query_plan import (
     NotCondition,
     NotInCondition,
     OrCondition,
+)
+from mongoeco.engines._sqlite_identity import (
+    candidate_rows_sql,
+    indexed,
+    supports_identity_dialect,
 )
 from mongoeco.engines._sqlite_read_execution import (
     compile_read_execution_plan as _sqlite_compile_read_execution_plan,
@@ -24,6 +31,7 @@ from mongoeco.types import (
     PhysicalPlanStep,
     SortSpec,
 )
+
 
 if TYPE_CHECKING:
     from mongoeco.compat import MongoDialect
@@ -158,6 +166,28 @@ def compile_read_execution_plan(
 ) -> SQLiteReadExecutionPlan:
     if semantics.text_query is not None:
         return _python_text_execution_plan(semantics)
+    node = semantics.query_plan
+    if (
+        isinstance(node, InCondition)
+        and node.field == "_id"
+        and select_clause == "document"
+        and not hint
+    ):
+        conn = engine._require_connection()
+        if (
+            indexed(conn)
+            and supports_identity_dialect(semantics.dialect)
+            and len(node.values)
+            <= conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - 16
+            and all(is_valid_root_document_id(value) for value in node.values)
+            and not (node.null_matches_undefined and None in node.values)
+        ):
+            statement, params = candidate_rows_sql(
+                db_name, coll_name, node.values, semantics.collation
+            )
+            return SQLiteReadExecutionPlan.identity_prefilter(
+                semantics, statement, params
+            )
     operands = _membership_operand_count(semantics.query_plan)
     if operands:
         conn = engine._require_connection()

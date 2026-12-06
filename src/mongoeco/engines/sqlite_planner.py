@@ -51,6 +51,28 @@ class SQLiteReadExecutionPlan(EngineReadExecutionPlan):
             fallback_reason=reason,
         )
 
+    @classmethod
+    def identity_prefilter(cls, semantics, statement, params):
+        reason = "BSON identity lookup"
+        return cls(
+            semantics=semantics,
+            strategy="sql-prefilter",
+            execution_lineage=(
+                ExecutionLineageStep(runtime="sql", phase="scan", detail=reason),
+                *_python_lineage(semantics, reason)[1:],
+            ),
+            physical_plan=(
+                PhysicalPlanStep(runtime="sql", operation="identity-lookup"),
+                *_python_physical_plan(semantics, reason)[1:],
+            ),
+            use_sql=True,
+            sql="SELECT document FROM (" + statement + ")",  # noqa: S608 - planner SQL
+            params=params,
+            apply_python_residual=True,
+            residual_query_plan=semantics.query_plan,
+            apply_python_sort=bool(semantics.sort),
+        )
+
     def __post_init__(self) -> None:
         self._validate_field_types()
         mode = self._resolved_mode()
@@ -236,7 +258,7 @@ class SQLiteReadExecutionPlan(EngineReadExecutionPlan):
             "mode": self.strategy,
             "contractMode": self.mode.value,
             "usesSqlRuntime": self.use_sql,
-            "sqlPredicateExact": self.mode is not SQLitePushdownMode.PYTHON,
+            "sqlPredicateExact": self.mode is SQLitePushdownMode.SQL_EXACT,
             "residualRequired": self.apply_python_residual,
             "pythonSort": self.apply_python_sort,
             "filterOwner": self.filter_owner.value,

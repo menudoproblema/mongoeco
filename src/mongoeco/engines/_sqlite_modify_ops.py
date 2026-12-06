@@ -21,6 +21,7 @@ from mongoeco.core.identity import (
 )
 from mongoeco.core.operators import apply_update_with_change
 from mongoeco.core.sorting import sort_documents
+from mongoeco.engines._sqlite_identity import store_identity
 from mongoeco.engines._sqlite_write_scope import sqlite_write_scope
 from mongoeco.engines.results import DeleteOutcome, MutationOutcome
 from mongoeco.engines.semantic_core import validate_updated_size
@@ -419,6 +420,10 @@ def update_with_operation(
                     """,
                     (*update_params, db_name, coll_name, storage_key),
                 )
+                store_identity(
+                    conn, (db_name, coll_name), storage_key,
+                    document, collection_options,
+                )
                 rebuild_multikey_entries_for_document(
                     conn,
                     db_name,
@@ -480,6 +485,10 @@ def update_with_operation(
                     delete_index_entries_for_storage_key(
                         conn, db_name, coll_name, storage_key
                     )
+                store_identity(
+                    conn, (db_name, coll_name), updated_storage_key,
+                    document, collection_options,
+                )
                 rebuild_multikey_entries_for_document(
                     conn,
                     db_name,
@@ -567,6 +576,9 @@ def update_with_operation(
                 VALUES (?, ?, ?, ?)
                 """,
                 (db_name, coll_name, storage_key, serialize_document(new_doc)),
+            )
+            store_identity(
+                conn, (db_name, coll_name), storage_key, new_doc, collection_options
             )
             rebuild_multikey_entries_for_document(
                 conn,
