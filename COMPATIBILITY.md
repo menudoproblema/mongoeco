@@ -1583,3 +1583,14 @@ dominio datetime representable y los formatos enumerados por el runtime; los
 bins usan la referencia nativa de 2000 y las zonas IANA disponibles en el sistema.
 No se promete todo BSON Date ni todo formato del servidor. Casing conserva su
 subset de caracteres y trim su conjunto explícito, sin extender soporte PCRE.
+
+### Predicados locales con `$where`
+
+El filtro local acepta expresiones como `this.age >= 18 and doc["enabled"]`.
+Los nombres `this` y `doc` representan el documento. Se admiten campos por
+nombre o por clave de texto literal, índices de array enteros no negativos,
+comparaciones simples de escalares y los conectores `and`, `or` y `not`.
+Los literales admitidos son texto, números, `True`, `False` y `None`.
+El intérprete limita cada expresión a 4.096 caracteres y 128 nodos sintácticos.
+Las funciones Python, las llamadas, la aritmética y el JavaScript quedan fuera
+del subconjunto. Para cálculos sobre campos se puede usar `$expr`.

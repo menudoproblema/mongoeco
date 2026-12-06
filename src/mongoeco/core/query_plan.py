@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import math
 import re
 import uuid
@@ -11,6 +10,7 @@ from typing import TYPE_CHECKING, Any, TypeIs
 
 from mongoeco.compat import MONGODB_DIALECT_70, MongoDialect
 from mongoeco.core._filtering_support import compile_bson_regex, compile_regex
+from mongoeco.core._where import parse_where
 from mongoeco.core.bson_ordering import Code
 from mongoeco.core.bson_scalars import (
     INT32_MAX,
@@ -221,8 +221,7 @@ class ExprCondition(QueryNode):
 @dataclass(frozen=True)
 class WhereCondition(QueryNode):
     expression: str | None = None
-    predicate: Callable[[dict[str, Any]], object] | None = None
-    compiled_expression: object | None = None
+    compiled_expression: ast.expr | None = None
 
 
 @dataclass(frozen=True)
@@ -307,64 +306,13 @@ def is_concrete_query_node(node: QueryNode) -> TypeIs[ConcreteQueryNode]:
     )
 
 
-_WHERE_ALLOWED_AST_NODES = (
-    ast.Expression,
-    ast.BoolOp,
-    ast.UnaryOp,
-    ast.BinOp,
-    ast.Compare,
-    ast.Name,
-    ast.Load,
-    ast.Attribute,
-    ast.Subscript,
-    ast.Constant,
-    ast.Tuple,
-    ast.List,
-    ast.Dict,
-    ast.And,
-    ast.Or,
-    ast.Not,
-    ast.Add,
-    ast.Sub,
-    ast.Mult,
-    ast.Div,
-    ast.Mod,
-    ast.Pow,
-    ast.USub,
-    ast.UAdd,
-    ast.Eq,
-    ast.NotEq,
-    ast.Lt,
-    ast.LtE,
-    ast.Gt,
-    ast.GtE,
-    ast.In,
-    ast.NotIn,
-    ast.Is,
-    ast.IsNot,
-)
-
-_WHERE_ALLOWED_NAMES = frozenset({"this", "doc", "True", "False", "None"})
-
-
 def _compile_where_condition(condition: object) -> WhereCondition:
-    if callable(condition):
-        return WhereCondition(
-            predicate=condition,
-        )
-    if not isinstance(condition, str) or not condition.strip():
-        raise ValueError("$where must be a non-empty string or callable")
-    expression = condition.strip()
-    parsed = ast.parse(expression, mode="eval")
-    for node in ast.walk(parsed):
-        if not isinstance(node, _WHERE_ALLOWED_AST_NODES):
-            raise ValueError("$where only supports a safe local expression subset")
-        if isinstance(node, ast.Name) and node.id not in _WHERE_ALLOWED_NAMES:
-            raise ValueError("$where only supports names: this, doc, True, False, None")
-    compiled = compile(parsed, "<mongoeco-$where>", "eval")
+    if not isinstance(condition, str) or not condition:
+        message = "$where must be a non-empty string"
+        raise ValueError(message)
     return WhereCondition(
-        expression=expression,
-        compiled_expression=compiled,
+        expression=condition.strip(),
+        compiled_expression=parse_where(condition),
     )
 
 
@@ -1016,4 +964,4 @@ def _coerce_geo_distance(value: Any, *, label: str) -> float:
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    import ast

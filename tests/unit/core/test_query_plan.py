@@ -109,7 +109,7 @@ class QueryPlanTests(unittest.TestCase):
         self.assertIsInstance(plan, DeferredQueryNode)
         self.assertEqual(plan.issue.scope, 'query')
 
-    def test_compile_filter_supports_safe_where_expressions_and_callables(
+    def test_compile_filter_supports_safe_where_expressions(
         self,
     ):
         where_expression_plan = compile_filter(
@@ -121,14 +121,6 @@ class QueryPlanTests(unittest.TestCase):
             "this.age >= 18 and this.role == 'admin'",
         )
         self.assertIsNotNone(where_expression_plan.compiled_expression)
-        self.assertIsNone(where_expression_plan.predicate)
-
-        where_callable = lambda doc: doc.get('age', 0) >= 18
-        where_callable_plan = compile_filter({'$where': where_callable})
-        self.assertIsInstance(where_callable_plan, WhereCondition)
-        self.assertIs(where_callable_plan.predicate, where_callable)
-        self.assertIsNone(where_callable_plan.expression)
-        self.assertIsNone(where_callable_plan.compiled_expression)
 
     def test_compile_filter_rejects_unsafe_where_expressions(self):
         with self.assertRaisesRegex(
@@ -138,7 +130,7 @@ class QueryPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'only supports names'):
             compile_filter({'$where': 'other_name'})
         with self.assertRaisesRegex(
-            ValueError, 'must be a non-empty string or callable'
+            ValueError, 'must be a non-empty string'
         ):
             compile_filter({'$where': ''})
 

@@ -485,23 +485,23 @@ class QueryEngineTests(unittest.TestCase):
             QueryEngine.match(document, {'$where': 'this.age < 18'})
         )
 
-    def test_query_engine_supports_where_callable(self):
-        document = {'age': 21, 'role': 'admin'}
-        self.assertTrue(
-            QueryEngine.match(
-                document,
-                {
-                    '$where': lambda doc: (
-                        doc['age'] >= 18 and doc['role'] == 'admin'
-                    )
-                },
-            )
-        )
-        self.assertFalse(
-            QueryEngine.match(
-                document, {'$where': lambda doc: doc['age'] < 18}
-            )
-        )
+    def test_where_rejects_host_callbacks_and_unbounded_expressions(self):
+        def callback(document):
+            self.fail("callback executed")
+
+        for condition in (callback, "this.age + 1", "this.age()", "1 " * 2049):
+            with self.subTest(condition=condition), self.assertRaises(ValueError):
+                QueryEngine.match({"age": 21}, {"$where": condition})
+
+    def test_where_reads_only_document_keys_and_short_circuits(self):
+        document = {"items": [{"active": True}], "status": "ready"}
+        for condition in (
+            "this.items[0].active and not False",
+            "doc.status == 'ready' or doc.absent",
+            "this.items[0]['active'] != None",
+        ):
+            with self.subTest(condition=condition):
+                self.assertTrue(QueryEngine.match(document, {"$where": condition}))
 
     def test_query_engine_reports_where_runtime_failures(self):
         with self.assertRaisesRegex(
