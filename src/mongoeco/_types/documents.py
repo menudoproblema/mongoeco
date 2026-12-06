@@ -265,6 +265,7 @@ class CollectionValidationDocument(TypedDict):
     nrecords: int
     nIndexes: int
     keysPerIndex: dict[str, int]
+    errors: NotRequired[list[str]]
     warnings: list[object]
     ok: float
 
@@ -502,9 +503,10 @@ class CollectionValidationSnapshot:
     keys_per_index: dict[str, int]
     valid: bool = True
     warnings: list[object] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
 
     def to_document(self) -> CollectionValidationDocument:
-        return {
+        document: CollectionValidationDocument = {
             "ns": self.namespace,
             "valid": self.valid,
             "nrecords": self.record_count,
@@ -513,6 +515,9 @@ class CollectionValidationSnapshot:
             "warnings": list(self.warnings),
             "ok": 1.0,
         }
+        if self.errors:
+            document["errors"] = list(self.errors)
+        return document
 
 
 @dataclass(frozen=True, slots=True)

@@ -9,11 +9,39 @@ from decimal import Decimal
 from threading import RLock
 from typing import TYPE_CHECKING, Any, Self
 
+from mongoeco.errors import OperationFailure
+
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from mongoeco.types import EngineIndexRecord
+
+
+# Width of the first persisted catalog projection containing each column.
+_INDEX_COLUMNS = (
+    ("name", 9), ("physical_name", 9), ("fields", 9), ("keys", 9),
+    ("unique_flag", 9), ("sparse_flag", 9), ("hidden_flag", 11),
+    ("collation_json", 13), ("partial_filter_json", 9),
+    ("expire_after_seconds", 10), ("text_weights_json", 16),
+    ("default_language", 16), ("language_override", 16),
+    ("min_value", 19), ("max_value", 19), ("bucket_size", 19),
+    ("multikey_flag", 9), ("multikey_physical_name", 9), ("scalar_physical_name", 12),
+)
+INDEX_COLUMNS_SQL = ", ".join(name for name, _ in _INDEX_COLUMNS)
+_CATALOG_WIDTHS = frozenset(width for _, width in _INDEX_COLUMNS)
+
+
+def unpack_index_row(row, namespace):
+    if len(row) == len(_INDEX_COLUMNS):
+        return row
+    if len(row) not in _CATALOG_WIDTHS:
+        message = f"Invalid SQLite index metadata for {namespace}"
+        raise OperationFailure(message)
+    values = iter(row)
+    return tuple(
+        next(values) if width <= len(row) else None for _, width in _INDEX_COLUMNS
+    )
 
 
 def _immutable(*_args: object, **_kwargs: object) -> None:

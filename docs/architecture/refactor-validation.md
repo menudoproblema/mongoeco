@@ -261,3 +261,19 @@ independiente en cada paso.
    ejecutado con índice, sin índice y con la traducción desactivada en los
    tres dialectos. El contador de trabajo permite evaluar el escalado sin
    fijar en CI un umbral de milisegundos dependiente del equipo.
+
+### Verificación independiente
+
+El comando valida los registros y las tablas auxiliares escalares y multikey
+bajo un mismo snapshot SQLite. Distingue entrada ausente, sobrante, duplicada,
+huérfana y ausencia del índice SQL declarado. Un test elimina y duplica claves
+manteniendo el total, y otro elimina el índice físico y captura el SQL de
+validación para descartar escrituras de reparación. Un segundo cliente inserta
+una fila después de leer el catálogo y antes de comparar los datos.
+
+En los dos motores, cuatro registros aportaron cuatro claves de identidad,
+cinco al índice de tags con collation de fuerza 1, tres al compuesto parcial y
+una al sparse. MongoDB 7.0.26, 8.0.16 y 9.0.2 con PyMongo 4.20.2 devolvieron
+los mismos cuatro conteos. Los índices especiales de texto, geoespaciales y
+wildcard emulados se identifican con un aviso cuando el recuento físico está
+fuera de la implementación local.

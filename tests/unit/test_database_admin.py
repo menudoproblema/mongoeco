@@ -1238,23 +1238,27 @@ class AsyncDatabaseAdminServiceTests(unittest.TestCase):
 
         asyncio.run(_run())
 
-    def test_ttl_validation_warnings_support_fields_fallback_and_skip_invalid_field_shapes(self):
-        database = AsyncDatabase(MemoryEngine(), "db")
-        namespace = database._admin._namespace_admin
+    def test_validate_reports_non_dates_and_skips_records_missing_the_ttl_field(self):
+        async def run():
+            database = AsyncDatabase(MemoryEngine(), "db")
+            await database.users.insert_many([
+                {"_id": 1, "expires_at": "soon"},
+                {"_id": 2, "expires_at": None},
+                {"_id": 3},
+            ])
+            await database.users.create_index(
+                "expires_at", name="ttl_fields", expireAfterSeconds=30
+            )
+            return await database.validate_collection("users")
 
-        warnings = namespace._ttl_validation_warnings(
-            "users",
-            documents=[{"expires_at": "soon"}, {"expires_at": None}],
-            indexes=[
-                {"name": "ttl_fields", "fields": ["expires_at"], "expireAfterSeconds": 30},
-                {"name": "ttl_bad", "fields": [1], "expireAfterSeconds": 30},
-            ],
-        )
-
+        result = asyncio.run(run())
+        self.assertEqual(result["keysPerIndex"]["ttl_fields"], 3)
         self.assertEqual(
-            warnings,
+            result["warnings"],
             [
-                "TTL index 'ttl_fields' on 'users.expires_at' has 2 document(s) with no date values; those documents will not expire under local TTL semantics",
+                ("TTL index 'ttl_fields' on 'users.expires_at' has 2 "
+                "document(s) with no date values; those documents will not expire "
+                "under local TTL semantics"),
             ],
         )
 

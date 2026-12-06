@@ -1557,7 +1557,7 @@ async def assert_validate_collection_returns_metadata_and_rejects_missing_namesp
                 case.assertEqual(validated["nIndexes"], 3)
                 case.assertEqual(
                     validated["keysPerIndex"],
-                    {"_id_": 1, "kind_idx": 1, "expires_at_ttl": 1},
+                    {"_id_": 2, "kind_idx": 2, "expires_at_ttl": 2},
                 )
                 case.assertTrue(validated["valid"])
                 case.assertEqual(

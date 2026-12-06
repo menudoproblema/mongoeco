@@ -125,6 +125,7 @@ from mongoeco.engines._shared_ttl import (
 )
 from mongoeco.engines._sqlite_admin_runtime import SQLiteAdminRuntime
 from mongoeco.engines._sqlite_bulk import SQLiteBulkPreparation
+from mongoeco.engines._sqlite_index_validation import verify_indexes
 from mongoeco.engines._sqlite_connection import SQLiteConnection, sqlite_read_scope
 from mongoeco.engines._sqlite_explain_contract import (
     sqlite_planning_issues,
@@ -147,7 +148,11 @@ from mongoeco.engines._sqlite_index_admin import (
     drop_index as _sqlite_drop_index,
     list_index_documents as _sqlite_list_index_documents,
 )
-from mongoeco.engines._sqlite_index_catalog import SQLiteIndexCatalog
+from mongoeco.engines._sqlite_index_catalog import (
+    INDEX_COLUMNS_SQL,
+    SQLiteIndexCatalog,
+    unpack_index_row,
+)
 from mongoeco.engines._sqlite_index_runtime import (
     backfill_scalar_indexes_sync as _sqlite_runtime_backfill_scalar_indexes_sync,
     ensure_multikey_physical_indexes_sync as _sqlite_runtime_ensure_multikey_physical_indexes_sync,
@@ -3466,265 +3471,80 @@ class SQLiteEngine(AsyncStorageEngine):
             if isinstance(cached[1], SQLiteIndexCatalog):
                 return cached[1]
             return deepcopy(cached[1])
-        cursor = conn.execute(
-            """
-            SELECT name, physical_name, fields, keys, unique_flag, sparse_flag, hidden_flag, collation_json, partial_filter_json, expire_after_seconds, text_weights_json, default_language, language_override, min_value, max_value, bucket_size, multikey_flag, multikey_physical_name, scalar_physical_name
-            FROM indexes
-            WHERE db_name = ? AND coll_name = ?
-            ORDER BY name
-            """,
-            (db_name, coll_name),
-        )
-        rows = tuple(tuple(row) for row in cursor.fetchall())
+        rows = self._read_index_rows(conn, db_name, coll_name)
         catalog = self._cache_state.index_catalog_pool.find(cache_key, rows)
         if catalog is not None:
             self._ensure_multikey_physical_indexes_sync(conn, catalog)
             self._index_cache[cache_key] = (cache_version, catalog)
             return catalog
-        indexes: list[EngineIndexRecord] = []
+        indexes = self._parse_index_rows(rows, db_name, coll_name)
+        self._ensure_multikey_physical_indexes_sync(conn, indexes)
+        catalog = SQLiteIndexCatalog.from_records(indexes)
+        if catalog is not None:
+            self._cache_state.index_catalog_pool.remember(cache_key, rows, catalog)
+            self._index_cache[cache_key] = (cache_version, catalog)
+            return catalog
+        self._index_cache[cache_key] = (cache_version, deepcopy(indexes))
+        return indexes
+
+    @staticmethod
+    def _read_index_rows(conn, db_name: str, coll_name: str):
+        cursor = conn.execute(
+            f"SELECT {INDEX_COLUMNS_SQL} FROM indexes "  # noqa: S608 - fixed schema
+            "WHERE db_name = ? AND coll_name = ? ORDER BY name",
+            (db_name, coll_name),
+        )
+        return tuple(tuple(row) for row in cursor.fetchall())
+
+    def _parse_index_rows(
+        self, rows, db_name: str, coll_name: str,
+    ) -> list[EngineIndexRecord]:
+        indexes = []
         for row in rows:
-            if len(row) == 9:
-                (
-                    name,
-                    physical_name,
-                    fields,
-                    keys,
-                    unique_flag,
-                    sparse_flag,
-                    partial_filter_json,
-                    multikey_flag,
-                    multikey_physical_name,
-                ) = row
-                hidden_flag = 0
-                collation_json = None
-                expire_after_seconds = None
-                text_weights_json = None
-                default_language = None
-                language_override = None
-                min_value = None
-                max_value = None
-                bucket_size = None
-                scalar_physical_name = None
-            elif len(row) == 10:
-                (
-                    name,
-                    physical_name,
-                    fields,
-                    keys,
-                    unique_flag,
-                    sparse_flag,
-                    partial_filter_json,
-                    expire_after_seconds,
-                    multikey_flag,
-                    multikey_physical_name,
-                ) = row
-                hidden_flag = 0
-                collation_json = None
-                text_weights_json = None
-                default_language = None
-                language_override = None
-                min_value = None
-                max_value = None
-                bucket_size = None
-                scalar_physical_name = None
-            elif len(row) == 11:
-                (
-                    name,
-                    physical_name,
-                    fields,
-                    keys,
-                    unique_flag,
-                    sparse_flag,
-                    hidden_flag,
-                    partial_filter_json,
-                    expire_after_seconds,
-                    multikey_flag,
-                    multikey_physical_name,
-                ) = row
-                collation_json = None
-                text_weights_json = None
-                default_language = None
-                language_override = None
-                min_value = None
-                max_value = None
-                bucket_size = None
-                scalar_physical_name = None
-            elif len(row) == 12:
-                (
-                    name,
-                    physical_name,
-                    fields,
-                    keys,
-                    unique_flag,
-                    sparse_flag,
-                    hidden_flag,
-                    partial_filter_json,
-                    expire_after_seconds,
-                    multikey_flag,
-                    multikey_physical_name,
-                    scalar_physical_name,
-                ) = row
-                collation_json = None
-                text_weights_json = None
-                default_language = None
-                language_override = None
-                min_value = None
-                max_value = None
-                bucket_size = None
-            elif len(row) == 13:
-                (
-                    name,
-                    physical_name,
-                    fields,
-                    keys,
-                    unique_flag,
-                    sparse_flag,
-                    hidden_flag,
-                    collation_json,
-                    partial_filter_json,
-                    expire_after_seconds,
-                    multikey_flag,
-                    multikey_physical_name,
-                    scalar_physical_name,
-                ) = row
-                text_weights_json = None
-                default_language = None
-                language_override = None
-                min_value = None
-                max_value = None
-                bucket_size = None
-            elif len(row) == 16:
-                (
-                    name,
-                    physical_name,
-                    fields,
-                    keys,
-                    unique_flag,
-                    sparse_flag,
-                    hidden_flag,
-                    collation_json,
-                    partial_filter_json,
-                    expire_after_seconds,
-                    text_weights_json,
-                    default_language,
-                    language_override,
-                    multikey_flag,
-                    multikey_physical_name,
-                    scalar_physical_name,
-                ) = row
-                min_value = None
-                max_value = None
-                bucket_size = None
-            elif len(row) == 19:
-                (
-                    name,
-                    physical_name,
-                    fields,
-                    keys,
-                    unique_flag,
-                    sparse_flag,
-                    hidden_flag,
-                    collation_json,
-                    partial_filter_json,
-                    expire_after_seconds,
-                    text_weights_json,
-                    default_language,
-                    language_override,
-                    min_value,
-                    max_value,
-                    bucket_size,
-                    multikey_flag,
-                    multikey_physical_name,
-                    scalar_physical_name,
-                ) = row
-            else:
-                raise OperationFailure(
-                    f"Invalid SQLite index metadata for {db_name}.{coll_name}",
-                )
+            (
+                name, physical_name, fields, keys, unique_flag, sparse_flag,
+                hidden_flag, collation_json, partial_filter_json, expire_after_seconds,
+                text_weights_json, default_language, language_override, min_value,
+                max_value, bucket_size, multikey_flag, multikey_physical_name,
+                scalar_physical_name,
+            ) = unpack_index_row(row, f"{db_name}.{coll_name}")
+            message = f"Invalid SQLite index metadata for {db_name}.{coll_name}.{name}"
             try:
                 parsed_fields = json_loads(fields)
-            except json.JSONDecodeError as exc:
-                raise OperationFailure(
-                    f"Invalid SQLite index metadata for {db_name}.{coll_name}.{name}",
-                ) from exc
-            if not isinstance(parsed_fields, list) or not all(
-                isinstance(field, str) for field in parsed_fields
-            ):
-                raise OperationFailure(
-                    f"Invalid SQLite index metadata for {db_name}.{coll_name}.{name}",
-                )
-            if keys is None:
-                parsed_keys = [(field, 1) for field in parsed_fields]
-            else:
-                try:
-                    parsed_keys = normalize_index_keys(json_loads(keys))
-                except (TypeError, ValueError, json.JSONDecodeError) as exc:
-                    raise OperationFailure(
-                        f"Invalid SQLite index metadata for {db_name}.{coll_name}.{name}",
-                    ) from exc
-            collation: Filter | None = None
-            if collation_json is not None:
-                try:
-                    parsed_collation = json_loads(collation_json)
-                except json.JSONDecodeError as exc:
-                    raise OperationFailure(
-                        f"Invalid SQLite index metadata for {db_name}.{coll_name}.{name}",
-                    ) from exc
-                if not isinstance(parsed_collation, dict):
-                    raise OperationFailure(
-                        f"Invalid SQLite index metadata for {db_name}.{coll_name}.{name}",
-                    )
-                collation = parsed_collation
-            partial_filter_expression: Filter | None = None
-            if partial_filter_json is not None:
-                try:
-                    partial_filter_expression = normalize_partial_filter_expression(
-                        DocumentCodec.decode(
-                            json_loads(partial_filter_json),
-                        ),
-                    )
-                except (TypeError, ValueError, json.JSONDecodeError) as exc:
-                    raise OperationFailure(
-                        f"Invalid SQLite index metadata for {db_name}.{coll_name}.{name}",
-                    ) from exc
-            text_weights: dict[str, int] | None = None
-            if text_weights_json is not None:
-                try:
-                    parsed_weights = json_loads(text_weights_json)
-                except json.JSONDecodeError as exc:
-                    raise OperationFailure(
-                        f"Invalid SQLite index metadata for {db_name}.{coll_name}.{name}",
-                    ) from exc
-                if (
-                    not isinstance(parsed_weights, dict)
-                    or not all(
-                        isinstance(field, str) and field for field in parsed_weights
-                    )
-                    or not all(
-                        isinstance(weight, int)
-                        and not isinstance(weight, bool)
-                        and weight > 0
-                        for weight in parsed_weights.values()
-                    )
+                if not isinstance(parsed_fields, list) or not all(
+                    isinstance(field, str) for field in parsed_fields
                 ):
-                    raise OperationFailure(
-                        f"Invalid SQLite index metadata for {db_name}.{coll_name}.{name}",
+                    raise OperationFailure(message)
+                parsed_keys = (
+                    [(field, 1) for field in parsed_fields]
+                    if keys is None else normalize_index_keys(json_loads(keys))
+                )
+                collation = json_loads(collation_json) if collation_json else None
+                if collation_json is not None and not isinstance(collation, dict):
+                    raise OperationFailure(message)
+                partial_filter_expression = (
+                    normalize_partial_filter_expression(
+                        DocumentCodec.decode(json_loads(partial_filter_json))
                     )
-                text_weights = {
-                    field: int(weight) for field, weight in parsed_weights.items()
-                }
-            if default_language is not None and (
-                not isinstance(default_language, str) or not default_language
-            ):
-                raise OperationFailure(
-                    f"Invalid SQLite index metadata for {db_name}.{coll_name}.{name}",
+                    if partial_filter_json is not None else None
                 )
-            if language_override is not None and (
-                not isinstance(language_override, str) or not language_override
-            ):
-                raise OperationFailure(
-                    f"Invalid SQLite index metadata for {db_name}.{coll_name}.{name}",
+                text_weights = (
+                    json_loads(text_weights_json) if text_weights_json else None
                 )
+            except (TypeError, ValueError) as exc:
+                raise OperationFailure(message) from exc
+            if text_weights_json is not None and (
+                not isinstance(text_weights, dict) or not all(
+                    isinstance(field, str) and field and type(weight) is int
+                    and weight > 0 for field, weight in text_weights.items()
+                )
+            ):
+                raise OperationFailure(message)
+            if any(
+                lang is not None and not (isinstance(lang, str) and lang)
+                for lang in (default_language, language_override)
+            ):
+                raise OperationFailure(message)
             indexes.append(
                 EngineIndexRecord(
                     name=name,
@@ -3767,13 +3587,6 @@ class SQLiteEngine(AsyncStorageEngine):
                     ),
                 ),
             )
-        self._ensure_multikey_physical_indexes_sync(conn, indexes)
-        catalog = SQLiteIndexCatalog.from_records(indexes)
-        if catalog is not None:
-            self._cache_state.index_catalog_pool.remember(cache_key, rows, catalog)
-            self._index_cache[cache_key] = (cache_version, catalog)
-            return catalog
-        self._index_cache[cache_key] = (cache_version, deepcopy(indexes))
         return indexes
 
     def _build_multikey_rows_for_document(
@@ -6630,6 +6443,15 @@ class SQLiteEngine(AsyncStorageEngine):
                     ),
                     quote_identifier=self._quote_identifier,
                 )
+
+    async def _validate_indexes(self, db_name, coll_name, *, context=None):
+        def read_snapshot():
+            with self._lock:
+                conn = self._require_connection(context)
+                with self._bind_connection(conn), sqlite_read_scope(conn):
+                    return verify_indexes(self, conn, db_name, coll_name)
+
+        return await self._run_blocking(read_snapshot)
 
     def _list_indexes_sync(
         self,

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from mongoeco.api.admin_parsing import (
     normalize_validate_command_options,
     normalize_validate_collection_name,
@@ -8,8 +10,7 @@ from mongoeco.core.aggregation import _bson_document_size
 from mongoeco.api.operations import compile_find_operation
 from mongoeco.api._async._collection_indexing import load_index_documents
 from mongoeco.core.collation import normalize_collation
-from mongoeco.core.filtering import QueryEngine
-from mongoeco.engines._shared_ttl import coerce_ttl_datetime
+from mongoeco.engines._index_validation import IndexValidation, validation_index
 from mongoeco.core.server_errors import server_error
 from mongoeco.session import ClientSession  # noqa: TC001 - introspectable method annotations
 from mongoeco.types import (
@@ -152,17 +153,6 @@ class DatabaseNamespaceAdminService:
             comment=comment,
         )
         collection_name = normalize_validate_collection_name(name_or_collection)
-        collection_names = await self._admin._engine.list_collections(self._admin._db_name, context=session)
-        if collection_name not in collection_names:
-            message = (
-                f"Collection '{self._admin._db_name}.{collection_name}' "
-                "does not exist to validate."
-            )
-            raise server_error(message, code=26)
-
-        collection = self._admin._database.get_collection(collection_name)
-        documents = await self.collection_documents(collection_name, session=session)
-        indexes = await load_index_documents(collection, session=session)
         warnings: list[object] = []
         if options.scandata:
             warnings.append(
@@ -176,49 +166,23 @@ class DatabaseNamespaceAdminService:
             warnings.append(
                 "validate background is accepted for compatibility but validation runs synchronously in mongoeco"
             )
-        warnings.extend(self._ttl_validation_warnings(collection_name, documents=documents, indexes=indexes))
-        return CollectionValidationSnapshot(
-            namespace=f"{self._admin._db_name}.{collection_name}",
-            record_count=len(documents),
-            index_count=len(indexes),
-            keys_per_index={
-                str(index["name"]): len(index.get("key", index.get("fields", [])))
-                for index in indexes
-            },
-            warnings=warnings,
-        )
-
-    def _ttl_validation_warnings(
-        self,
-        collection_name: str,
-        *,
-        documents: list[dict[str, object]],
-        indexes: list[dict[str, object]],
-    ) -> list[str]:
-        warnings: list[str] = []
-        for index in indexes:
-            expire_after_seconds = index.get("expireAfterSeconds")
-            if not isinstance(expire_after_seconds, int) or isinstance(expire_after_seconds, bool):
-                continue
-            key_document = index.get("key")
-            ttl_field: str | None = None
-            if isinstance(key_document, dict) and len(key_document) == 1:
-                ttl_field = next(iter(key_document))
-            raw_fields = index.get("fields")
-            if ttl_field is None and isinstance(raw_fields, list) and len(raw_fields) == 1 and isinstance(raw_fields[0], str):
-                ttl_field = raw_fields[0]
-            if not isinstance(ttl_field, str) or not ttl_field:
-                continue
-            invalid_document_count = 0
-            for document in documents:
-                values = QueryEngine.extract_values(document, ttl_field)
-                if not values:
-                    continue
-                if not any(coerce_ttl_datetime(value) is not None for value in values):
-                    invalid_document_count += 1
-            if invalid_document_count:
-                index_name = str(index.get("name", ttl_field))
-                warnings.append(
-                    f"TTL index '{index_name}' on '{collection_name}.{ttl_field}' has {invalid_document_count} document(s) with no date values; those documents will not expire under local TTL semantics"
-                )
-        return warnings
+        engine = self._admin._engine
+        db_name = self._admin._db_name
+        verify_indexes = getattr(engine, "_validate_indexes", None)
+        if verify_indexes is not None:
+            snapshot = await verify_indexes(db_name, collection_name, context=session)
+        else:
+            if collection_name not in await engine.list_collections(db_name, context=session):
+                message = f"Collection '{db_name}.{collection_name}' does not exist to validate."
+                raise server_error(message, code=26)
+            collection = self._admin._database.get_collection(collection_name)
+            indexes = await load_index_documents(collection, session=session)
+            validation = IndexValidation([validation_index(index) for index in indexes])
+            operation = compile_find_operation(
+                {}, dialect=self._admin._mongodb_dialect,
+            ).bind(collection._new_operation_context(session=session))
+            async with collection._engine_scan_with_operation(operation) as documents:
+                async for document in documents:
+                    validation.add_document(document)
+            snapshot = validation.snapshot(db_name, collection_name, [])
+        return replace(snapshot, warnings=[*warnings, *snapshot.warnings])
