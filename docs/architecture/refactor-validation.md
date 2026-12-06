@@ -92,3 +92,39 @@ El corpus incluye alias numéricos, NaN, booleanos, subtipos binarios, orden
 de campos, ausencia, null, arrays vacíos, sparse, multikey compuesto y
 collation sobre strings anidados. Para dos arrays vacíos, el SDK devuelve
 `null` en `keyValue` y el mensaje de duplicado conserva `undefined`.
+
+## Identidad BSON en Memory
+
+El índice de la colección asocia cada clave de igualdad BSON con sus
+localizadores físicos. Una colección con collation mantiene también sus claves
+de texto. Las lecturas conservan el orden del snapshot y verifican el predicado
+sobre los candidatos. Ante un codec de almacenamiento externo, una identidad
+ausente o una collation incompatible se mantiene la evaluación semántica. Las
+raíces del índice participan en la copia, el rollback, el cambio de tipo de
+`_id` y la publicación de la transacción.
+
+Mismo entorno que en la medición de lotes, tres repeticiones por tamaño.
+Referencia `2204570e`, con el mismo código de admisión por identidad que
+`39732b2e`. Se insertaron `N` filas con `_id = v = i`. Se cronometró añadir
+la fila `_id = N` y materializar un `$in` sobre 0, 2, N/2, N−1 y N. El
+contador registró las filas enumeradas por el iterador completo de la
+colección. Cada búsqueda devolvió los cinco registros.
+
+| N | Inserción, ms antes → después | Búsqueda, ms antes → después | Filas enumeradas antes (insert / find) → después |
+|---:|---:|---:|---:|
+| 200 | 0,91 → 0,32 | 1,52 → 0,71 | 200 / 201 → 0 / 0 |
+| 400 | 1,44 → 0,25 | 2,60 → 0,74 | 400 / 401 → 0 / 0 |
+| 800 | 2,82 → 0,30 | 4,72 → 0,75 | 800 / 801 → 0 / 0 |
+
+El índice tiene un coste de memoria. Una inserción de 5.000 filas pequeñas,
+con los documentos de entrada ya creados y recolección de basura al final,
+retuvo 2.883.309 bytes de asignaciones Python antes y 4.403.633 después
+(según `tracemalloc`). El incremento observado fue de unos 304 bytes por fila.
+La medida excluye asignaciones nativas que Python no rastrea.
+
+Once observaciones por motor y dialecto coincidieron con MongoDB 7.0.26,
+8.0.16 y 9.0.2 con el SDK 4.20.2. Se compararon los bytes BSON de las filas
+seleccionadas por identificadores equivalentes, los rechazos 11000 y las
+selecciones con collation explícita y heredada. El focal de transacciones
+comprueba los bytes de `_id` antes y después de abortar una conversión de tipo
+y la reutilización del identificador después de confirmar un borrado.

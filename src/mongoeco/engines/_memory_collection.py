@@ -642,14 +642,7 @@ class MemoryCollection[K, V](dict[K, V]):
 
     def copy(self) -> Self:
         result = type(self)()
-        result._values = self._values
-        result._ordinals = self._ordinals
-        result._locations = self._locations
-        result._chunks = self._chunks
-        result._head_chunk = self._head_chunk
-        result._tail_chunk = self._tail_chunk
-        result._next_chunk = self._next_chunk
-        result._next_ordinal = self._next_ordinal
+        result._restore_state(self._snapshot_state())
         return result
 
     def __copy__(self) -> Self:

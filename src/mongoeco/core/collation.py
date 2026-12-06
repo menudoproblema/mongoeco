@@ -16,7 +16,7 @@ except Exception:  # pragma: no cover - optional dependency
     _pyuca = None
 
 from mongoeco.compat import MONGODB_DIALECT_70, MongoDialect
-from mongoeco.core.bson_ordering import compare_bson_documents
+from mongoeco.core.bson_ordering import bson_equality_key, compare_bson_documents
 from mongoeco.core.bson_values import document_mapping
 from mongoeco.core.server_errors import server_error
 from mongoeco.types import CollationDocument
@@ -258,6 +258,26 @@ def string_equality_key(value: str, collation: CollationSpec | None) -> object:
         if collation.case_level or collation.strength >= tertiary_strength
         else primary
     )
+
+
+def index_value_equality_key(value: Any, collation: CollationSpec | None) -> Any:
+    if collation is None or collation.locale == "simple":
+        return bson_equality_key(value)
+    if type(value) is str:
+        return ("str", string_equality_key(value, collation))
+    document = document_mapping(value)
+    if document is not None:
+        return (
+            "dict",
+            tuple(
+                (field, index_value_equality_key(item, collation))
+                for field, item in document.items()
+            ),
+        )
+    if isinstance(value, list):
+        items = tuple(index_value_equality_key(item, collation) for item in value)
+        return ("list", items)
+    return bson_equality_key(value)
 
 
 def index_collation_key(value: str, collation: CollationSpec) -> bytes:

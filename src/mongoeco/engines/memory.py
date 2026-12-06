@@ -101,6 +101,7 @@ from mongoeco.core.sorting import natural_scan_direction, sort_documents
 from mongoeco.engines._active_operations import LocalActiveOperationRegistry
 from mongoeco.engines._change_dispatch import ConsumerDispatchCoordinator
 from mongoeco.engines._memory_collection import MemoryCollection, MemoryIndexMap
+from mongoeco.engines._memory_documents import MemoryDocuments, StoredDocument
 from mongoeco.engines._memory_search_runtime import (
     execute_search_documents as _execute_memory_search_documents,
     explain_search_documents as _explain_memory_search_documents,
@@ -247,13 +248,10 @@ class _AsyncLock:
         return False
 
 
-class _StoredDocument:
-    __slots__ = ("decoded_public", "decoded_wrapped", "payload")
-
-    def __init__(self, payload: object) -> None:
-        self.payload = payload
-        self.decoded_wrapped: Document | None = None
-        self.decoded_public: Document | None = None
+def _documents_for_write(database, name, options):
+    if name not in database:
+        database[name] = MemoryDocuments(options.get("collation"))
+    return database[name]
 
 
 def _estimate_retained_python_bytes(*roots: object) -> int:
@@ -274,8 +272,8 @@ def _estimate_retained_python_bytes(*roots: object) -> int:
             continue
         visited.add(identity)
         total += sys.getsizeof(item)
-        if isinstance(item, _StoredDocument):
-            pending.append(item.payload)
+        if isinstance(item, StoredDocument):
+            pending.extend((item.payload, item.identity))
             if item.decoded_wrapped is not None:
                 pending.append(item.decoded_wrapped)
             if item.decoded_public is not None:
@@ -1012,7 +1010,7 @@ class MemoryEngine(AsyncStorageEngine):
         *,
         preserve_bson_wrappers: bool = True,
     ) -> Document:
-        if isinstance(payload, _StoredDocument):
+        if isinstance(payload, StoredDocument):
             if preserve_bson_wrappers:
                 return self._copy_document_containers(
                     self._borrow_storage_document(payload),
@@ -1029,7 +1027,7 @@ class MemoryEngine(AsyncStorageEngine):
         *,
         preserve_bson_wrappers: bool = True,
     ) -> Document:
-        if isinstance(payload, _StoredDocument):
+        if isinstance(payload, StoredDocument):
             if preserve_bson_wrappers and payload.decoded_wrapped is not None:
                 return payload.decoded_wrapped
             raw_payload = payload.payload
@@ -1039,7 +1037,7 @@ class MemoryEngine(AsyncStorageEngine):
             raw_payload,
             preserve_bson_wrappers=preserve_bson_wrappers,
         )
-        if isinstance(payload, _StoredDocument) and preserve_bson_wrappers:
+        if isinstance(payload, StoredDocument) and preserve_bson_wrappers:
             # A custom decoder may reuse its output buffer on the next call.
             # Cached versions must own that output before another decode runs.
             if self._codec is not DocumentCodec:
@@ -1081,7 +1079,7 @@ class MemoryEngine(AsyncStorageEngine):
         return accepts_preserve
 
     def _borrow_public_storage_document(self, payload: object) -> Document:
-        if isinstance(payload, _StoredDocument):
+        if isinstance(payload, StoredDocument):
             if payload.decoded_public is not None:
                 return payload.decoded_public
             public_document = DocumentCodec.to_public(
@@ -1096,8 +1094,15 @@ class MemoryEngine(AsyncStorageEngine):
             ),
         )
 
-    def _encode_storage_document(self, document: Document) -> _StoredDocument:
-        return _StoredDocument(self._codec.encode(document))
+    def _encode_storage_document(
+        self, document: Document, collation=None
+    ) -> StoredDocument:
+        # External codecs own their stored representation, including legacy rows.
+        return StoredDocument(
+            self._codec.encode(document),
+            document if self._codec is DocumentCodec else None,
+            collation,
+        )
 
     def _copy_document_containers(self, value: object) -> object:
 
@@ -2712,6 +2717,19 @@ class MemoryEngine(AsyncStorageEngine):
         )
         return error
 
+    def _stored_id_keys(self, coll, exclude=None):
+        for key, record in coll.items():
+            if exclude is None or key != exclude:
+                existing = self._borrow_storage_document(record)
+                if "_id" in existing:
+                    yield bson_equality_key(existing["_id"])
+
+    def _conflicting_identity(self, coll, identifier, *, exclude=None):
+        keys = coll.lookup(identifier) if isinstance(coll, MemoryDocuments) else None
+        if keys is not None:
+            return any(key != exclude for key in keys)
+        return bson_equality_key(identifier) in self._stored_id_keys(coll, exclude)
+
     def _ensure_unique_indexes(
         self,
         db_name: str,
@@ -2743,14 +2761,23 @@ class MemoryEngine(AsyncStorageEngine):
             self._collection_options_snapshot_locked(db_name, coll_name)
             if collection_options is None else collection_options
         )
-        id_index = collated_id_conflict(
-            candidate,
-            lambda: (
-                (key, self._borrow_storage_document(data)) for key, data in coll.items()
-            ),
-            options,
-            exclude=normalized_exclude,
-        )
+        id_collation = options.get("collation")
+        id_index = None
+        if id_collation is not None and "_id" in candidate:
+            sources = (
+                coll.lookup(candidate["_id"], id_collation)
+                if isinstance(coll, MemoryDocuments)
+                else None
+            )
+            id_index = collated_id_conflict(
+                candidate,
+                lambda: (
+                    (key, self._borrow_storage_document(coll[key]))
+                    for key in (coll if sources is None else sources)
+                ),
+                options,
+                exclude=normalized_exclude,
+            )
         if id_index is not None:
             message = "Duplicate _id for collection collation"
             raise self._unique_key_error(
@@ -2767,25 +2794,18 @@ class MemoryEngine(AsyncStorageEngine):
                     f"{db_name}.{coll_name}",
                     candidate,
                 )
-            if scan_payload_id or (
+            needs_identity_check = scan_payload_id or (
                 candidate_id_storage_key != normalized_exclude
                 and root_id_needs_semantic_lookup(candidate["_id"])
+            )
+            if needs_identity_check and self._conflicting_identity(
+                coll, candidate["_id"], exclude=normalized_exclude
             ):
-                for storage_key, data in coll.items():
-                    if (
-                        normalized_exclude is not None
-                        and storage_key == normalized_exclude
-                    ):
-                        continue
-                    existing = self._borrow_storage_document(data)
-                    if "_id" in existing and bson_equality_key(
-                        existing["_id"]
-                    ) == bson_equality_key(candidate["_id"]):
-                        raise self._unique_key_error(
-                            f"Duplicate key: _id={candidate['_id']}",
-                            f"{db_name}.{coll_name}",
-                            candidate,
-                        )
+                raise self._unique_key_error(
+                    f"Duplicate key: _id={candidate['_id']}",
+                    f"{db_name}.{coll_name}",
+                    candidate,
+                )
 
         for index in indexes:
             if not document_in_virtual_index(candidate, index):
@@ -2878,8 +2898,12 @@ class MemoryEngine(AsyncStorageEngine):
         collation: CollationDocument | None,
         natural_order_limit: int | None = None,
     ) -> list[tuple[Any, Any]]:
+        if isinstance(coll, MemoryDocuments):
+            candidates = coll.candidates_for_plan(query_plan, collation)
+            if candidates is not None:
+                return [(key, coll[key]) for key in candidates]
         id_lookup = self._direct_id_lookup_from_plan(query_plan)
-        if id_lookup is not None:
+        if id_lookup is not None and collation is None:
             storage_key = self._storage_key(id_lookup)
             data = coll.get(storage_key)
             if data is not None and document_matches_root_id_lookup(
@@ -3109,7 +3133,6 @@ class MemoryEngine(AsyncStorageEngine):
             ):
                 with self._meta_lock:
                     db = storage.setdefault(db_name, {})
-                    coll = db.setdefault(coll_name, MemoryCollection())
                     self._register_collection_locked(
                         db_name,
                         coll_name,
@@ -3121,20 +3144,24 @@ class MemoryEngine(AsyncStorageEngine):
                         coll_name,
                         collection_options=option_store,
                     )
+                    coll = _documents_for_write(db, coll_name, collection_options)
 
                 results: list[bool] = []
                 rejection_context = None
                 modified_any = False
-                id_equality_keys = (
-                    {
-                        bson_equality_key(self._borrow_storage_document(data)["_id"])
-                        for data in coll.values()
-                        if "_id" in self._borrow_storage_document(data)
-                    }
+                # Legacy rows or opaque codecs can require decoding to establish
+                # identity. Once per batch preserves their linear admission cost.
+                fallback_keys = (
+                    set(self._stored_id_keys(coll))
                     if not overwrite
+                    and (
+                        self._codec is not DocumentCodec
+                        or not isinstance(coll, MemoryDocuments)
+                        or not coll.identity_complete
+                    )
                     and any(
-                        root_id_needs_semantic_lookup(document.get("_id"))
-                        for document in documents
+                        root_id_needs_semantic_lookup(doc.get("_id"))
+                        for doc in documents
                     )
                     else None
                 )
@@ -3182,10 +3209,13 @@ class MemoryEngine(AsyncStorageEngine):
                         results.append(False)
                         break
                     semantic_id = (
-                        id_equality_keys is not None
-                        and root_id_needs_semantic_lookup(doc_id)
+                        not overwrite and root_id_needs_semantic_lookup(doc_id)
                     )
-                    if semantic_id and bson_equality_key(doc_id) in id_equality_keys:
+                    if semantic_id and (
+                        bson_equality_key(doc_id) in fallback_keys
+                        if fallback_keys is not None
+                        else self._conflicting_identity(coll, doc_id)
+                    ):
                         rejection_context = self._unique_key_error(
                             "Duplicate key", f"{db_name}.{coll_name}", document
                         )._duplicate_key_context
@@ -3239,10 +3269,12 @@ class MemoryEngine(AsyncStorageEngine):
                     self._set_storage_document_locked(
                         coll,
                         storage_key,
-                        self._encode_storage_document(document),
+                        self._encode_storage_document(
+                            document, collection_options.get("collation")
+                        ),
                     )
-                    if id_equality_keys is not None and "_id" in document:
-                        id_equality_keys.add(bson_equality_key(doc_id))
+                    if fallback_keys is not None and "_id" in document:
+                        fallback_keys.add(bson_equality_key(doc_id))
                     self._update_indexes_locked(
                         db_name,
                         coll_name,
@@ -3352,9 +3384,14 @@ class MemoryEngine(AsyncStorageEngine):
                 else deepcopy(self._borrow_storage_document(stored))
             )
             if original_document is None:
-                for candidate_key, candidate_data in coll.items():
+                candidates = (
+                    coll.lookup(document["_id"])
+                    if isinstance(coll, MemoryDocuments)
+                    else None
+                )
+                for candidate_key in coll if candidates is None else candidates:
                     candidate_document = self._borrow_storage_document(
-                        candidate_data,
+                        coll[candidate_key],
                     )
                     if document_matches_root_id_lookup(
                         DocumentCodec.to_public(candidate_document),
@@ -3464,9 +3501,8 @@ class MemoryEngine(AsyncStorageEngine):
                 collections=collections,
                 options=option_store,
             ):
-                coll = storage.setdefault(db_name, {}).setdefault(
-                    coll_name,
-                    MemoryCollection(),
+                coll = _documents_for_write(
+                    storage.setdefault(db_name, {}), coll_name, collection_options
                 )
                 self._register_collection_locked(
                     db_name,
@@ -3490,7 +3526,9 @@ class MemoryEngine(AsyncStorageEngine):
                 self._set_storage_document_locked(
                     coll,
                     updated_storage_key,
-                    self._encode_storage_document(next_document),
+                    self._encode_storage_document(
+                        next_document, collection_options.get("collation")
+                    ),
                 )
                 self._update_indexes_locked(
                     db_name,
@@ -3582,12 +3620,15 @@ class MemoryEngine(AsyncStorageEngine):
             coll = self._storage_view(context).get(db_name, {}).get(coll_name, {})
             data = coll.get(storage_key)
             if data is None and root_id_needs_semantic_lookup(doc_id):
+                candidates = (
+                    coll.lookup(doc_id) if isinstance(coll, MemoryDocuments) else None
+                )
                 data = next(
                     (
-                        candidate
-                        for candidate in coll.values()
+                        coll[key]
+                        for key in (coll if candidates is None else candidates)
                         if document_matches_root_id_lookup(
-                            self._borrow_storage_document(candidate),
+                            self._borrow_storage_document(coll[key]),
                             doc_id,
                             dialect=effective_dialect,
                         )
@@ -3648,12 +3689,15 @@ class MemoryEngine(AsyncStorageEngine):
             )
             storage_key = self._storage_key(doc_id)
             if storage_key not in coll and root_id_needs_semantic_lookup(doc_id):
+                candidates = (
+                    coll.lookup(doc_id) if isinstance(coll, MemoryDocuments) else None
+                )
                 storage_key = next(
                     (
                         key
-                        for key, candidate in coll.items()
+                        for key in (coll if candidates is None else candidates)
                         if document_matches_root_id_lookup(
-                            self._borrow_storage_document(candidate),
+                            self._borrow_storage_document(coll[key]),
                             doc_id,
                             dialect=MONGODB_DIALECT_70,
                         )
@@ -3817,7 +3861,7 @@ class MemoryEngine(AsyncStorageEngine):
                             else None
                         ),
                     )
-                # Writes replace _StoredDocument versions. Retaining candidates
+                # Writes replace StoredDocument versions. Retaining candidates
                 # pins that view; custom decoder output is made owned when first
                 # cached, so decoding and projection can stay demand-driven.
                 document_source = (
@@ -4101,7 +4145,9 @@ class MemoryEngine(AsyncStorageEngine):
                     self._set_storage_document_locked(
                         coll,
                         updated_storage_key,
-                        self._encode_storage_document(document),
+                        self._encode_storage_document(
+                            document, collection_options.get("collation")
+                        ),
                     )
                     self._update_indexes_locked(
                         db_name,
@@ -4215,7 +4261,7 @@ class MemoryEngine(AsyncStorageEngine):
             ):
                 with self._meta_lock:
                     db = storage_view.setdefault(db_name, {})
-                    coll = db.setdefault(coll_name, MemoryCollection())
+                    coll = _documents_for_write(db, coll_name, collection_options)
                     self._register_collection_locked(
                         db_name,
                         coll_name,
@@ -4246,7 +4292,9 @@ class MemoryEngine(AsyncStorageEngine):
                 self._set_storage_document_locked(
                     coll,
                     storage_key,
-                    self._encode_storage_document(new_doc),
+                    self._encode_storage_document(
+                        new_doc, collection_options.get("collation")
+                    ),
                 )
                 self._update_indexes_locked(
                     db_name,
