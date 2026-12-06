@@ -1210,11 +1210,11 @@ class SQLiteEngine(AsyncStorageEngine):
             ),
         ):
             current_indexes = self._load_indexes(db_name, coll_name)
-            current_ttl = tuple(
+            current_ttl = [
                 index
                 for index in current_indexes
                 if index.expire_after_seconds is not None
-            )
+            ]
             for storage_key in candidate_storage_keys:
                 document = self._load_existing_document_for_storage_key(
                     conn,
@@ -1226,6 +1226,12 @@ class SQLiteEngine(AsyncStorageEngine):
                     self._document_expired_by_ttl(document, index, now=now)
                     for index in current_ttl
                 ):
+                    # Older writers scheduled excluded rows. Recompute all deadlines
+                    # under the writer lock, preserving any later, eligible expiry.
+                    self._replace_ttl_entries_for_document(
+                        conn, db_name, coll_name, storage_key, document or {},
+                        current_ttl if document is not None else [],
+                    )
                     continue
                 assert_document_matches_storage_key(
                     document,
@@ -3856,6 +3862,8 @@ class SQLiteEngine(AsyncStorageEngine):
         document: Document,
         index: EngineIndexRecord,
     ) -> int | None:
+        if not document_in_virtual_index(document, index):
+            return None
         expiration = ttl_expiration_datetime(
             QueryEngine.extract_values(document, index.fields[0]),
             expire_after_seconds=index.expire_after_seconds,

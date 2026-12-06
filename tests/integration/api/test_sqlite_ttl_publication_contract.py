@@ -430,3 +430,52 @@ def test_sync_count_purges_without_an_explicit_transaction(tmp_path, file_backed
         assert collection.count_documents({}) == 1
         now[0] += timedelta(days=20)
         assert collection.count_documents({}) == 0
+
+
+def test_partial_ttl_skips_excluded_rows_and_repairs_legacy_schedule(
+    tmp_path, monkeypatch
+):
+    path = str(tmp_path / "partial.sqlite")
+    now = [datetime(2100, 1, 1, tzinfo=UTC)]
+    future = now[0] + timedelta(days=1)
+    engine = SQLiteEngine(path)
+    with MongoClient(engine, now_factory=lambda: now[0]) as client:
+        coll = client.test.items
+        coll.create_index(
+            "expires",
+            name="partial",
+            expire_after_seconds=0,
+            partial_filter_expression={"active": True},
+        )
+        coll.create_index("later", name="all", expire_after_seconds=0)
+        coll.insert_many(
+            [
+                {"_id": i, "active": False, "expires": now[0], "later": future}
+                for i in range(_FUTURE_DOCUMENT_COUNT)
+            ]
+        )
+        begins = []
+        original = engine._begin_write
+
+        def begin(*args):
+            begins.append(True)
+            return original(*args)
+
+        monkeypatch.setattr(engine, "_begin_write", begin)
+        for _ in range(5):
+            assert coll.count_documents({}) == _FUTURE_DOCUMENT_COUNT
+        assert not begins
+    with closing(sqlite3.connect(path)) as raw, raw:
+        raw.execute(
+            "INSERT INTO ttl_index_entries "
+            "SELECT collection_id,'partial',storage_key,0 "
+            "FROM ttl_index_entries WHERE index_name='all'"
+        )
+    with MongoClient(SQLiteEngine(path), now_factory=lambda: now[0]) as client:
+        assert client.test.items.count_documents({}) == _FUTURE_DOCUMENT_COUNT
+        with closing(sqlite3.connect(path)) as raw:
+            assert raw.execute(
+                "SELECT index_name,count(*) FROM ttl_index_entries GROUP BY index_name"
+            ).fetchall() == [("all", _FUTURE_DOCUMENT_COUNT)]
+        now[0] = future
+        assert client.test.items.count_documents({}) == 0

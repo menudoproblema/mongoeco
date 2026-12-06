@@ -352,3 +352,19 @@ esta consulta, el trabajo crece linealmente en el intervalo medido. El focal de
 coste compara las instrucciones al duplicar el corpus. Estos datos permiten
 conservar el formato persistido de las claves. Los rangos, índices compuestos
 y collations requieren sus propias mediciones.
+
+### Coste de las fechas vencidas fuera de un índice TTL parcial
+
+SQLite sobre fichero, reloj fijo y cinco lecturas públicas de la misma fila.
+Con un índice TTL sobre `expires` restringido a `active: true`, se insertaron
+documentos con la fecha vencida y `active: false`. En `169d6be7`, un solo
+documento provocó cinco aperturas de escritura y cinco cargas para comprobar
+el vencimiento. Con cien documentos hubo cinco aperturas y quinientas cargas.
+Los documentos sobrevivieron en ambos casos.
+
+Al aplicar la pertenencia al índice antes de programar la fecha, los dos
+contadores bajaron a cero en ambos tamaños. El focal también introduce cien
+entradas vencidas de formato anterior y reabre el fichero. La primera purga
+corrige las agendas bajo el bloqueo de escritura y conserva el vencimiento
+futuro de otro índice TTL que sí incluye los documentos. Al alcanzar la segunda
+fecha se eliminan los cien documentos.
