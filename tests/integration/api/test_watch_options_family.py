@@ -86,7 +86,9 @@ async def test_closing_one_view_releases_its_pending_read(engine_cls):
             async with asyncio.timeout(5):
                 parent_read = asyncio.create_task(first.next())
                 child_read = asyncio.create_task(second.next())
-                while len(parent._change_hub._async_waiters) != 2:
+                # Wait until both reads have registered with the real shared hub.
+                pending_reads = (parent_read, child_read)
+                while len(parent._change_hub._async_waiters) < len(pending_reads):  # noqa: ASYNC110
                     await asyncio.sleep(0)
                 await parent.close()
                 with pytest.raises(OperationFailure, match="hub is closed"):

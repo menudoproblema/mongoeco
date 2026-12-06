@@ -71,7 +71,9 @@ def test_vector_cache_follows_file_commits_and_preserves_open_snapshot(
             return hits
 
         with monkeypatch.context() as patch:
-            patch.setattr(runtime, "search_sqlite_vector_backend", update_after_selection)
+            patch.setattr(
+                runtime, "search_sqlite_vector_backend", update_after_selection
+            )
             assert ids() == [3, 2]
         assert ids() == [2, 1]
         second.txn.vectors.delete_one({"_id": 3})
