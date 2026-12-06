@@ -236,14 +236,6 @@ class ClientSessionTests(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "operation_time"):
             session.advance_operation_time("bad")  # type: ignore[arg-type]
 
-        self.assertEqual(
-            session._error_labels(type("E", (), {"error_labels": ("TransientTransactionError",)})()),
-            ("TransientTransactionError",),
-        )
-        self.assertEqual(
-            session._error_labels(type("E", (), {"error_labels": ["TransientTransactionError", 1]})()),
-            ("TransientTransactionError",),
-        )
         self.assertTrue(
             session._should_retry_transaction_phase(
                 "commit",
@@ -406,7 +398,7 @@ class ClientSessionTests(unittest.TestCase):
         def _on_commit(active: ClientSession) -> None:
             del active
             commit_calls["count"] += 1
-            if commit_calls["count"] <= 3:
+            if commit_calls["count"] == 1:
                 raise OperationFailure(
                     "transient commit failure",
                     error_labels=("TransientTransactionError",),
@@ -420,7 +412,7 @@ class ClientSessionTests(unittest.TestCase):
         session.register_transaction_hooks("memory", commit=_on_commit)
         self.assertEqual(session.with_transaction(_run), "ok")
         self.assertEqual(callback_calls["count"], 2)
-        self.assertEqual(commit_calls["count"], 4)
+        self.assertEqual(commit_calls["count"], 2)
         self.assertFalse(session.in_transaction)
         self.assertEqual(session.transaction_number, 2)
 
@@ -507,7 +499,7 @@ class ClientSessionTests(unittest.TestCase):
         def _on_commit(active: ClientSession) -> None:
             del active
             commit_calls["count"] += 1
-            if commit_calls["count"] <= 3:
+            if commit_calls["count"] == 1:
                 raise OperationFailure(
                     "transient async commit failure",
                     error_labels=("TransientTransactionError",),
@@ -521,7 +513,7 @@ class ClientSessionTests(unittest.TestCase):
         session.register_transaction_hooks("memory", commit=_on_commit)
         self.assertEqual(asyncio.run(session.with_transaction(_run)), "ok")
         self.assertEqual(callback_calls["count"], 2)
-        self.assertEqual(commit_calls["count"], 4)
+        self.assertEqual(commit_calls["count"], 2)
         self.assertFalse(session.in_transaction)
         self.assertEqual(session.transaction_number, 2)
 
@@ -587,7 +579,7 @@ class ClientSessionTests(unittest.TestCase):
 
     def test_commit_and_abort_retry_transient_labeled_errors(self):
         for phase, error in (
-            ("commit", ConnectionFailure("down", error_labels=("TransientTransactionError",))),
+            ("commit", ConnectionFailure("down", error_labels=("UnknownTransactionCommitResult",))),
             ("abort", OperationFailure("retry", error_labels=("TransientTransactionError",))),
         ):
             with self.subTest(phase=phase):

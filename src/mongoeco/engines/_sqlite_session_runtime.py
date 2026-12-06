@@ -113,7 +113,15 @@ class SQLiteSessionRuntime:
             if self._engine._connection is None:
                 msg = "SQLiteEngine is not connected"
                 raise InvalidOperation(msg)
+            context = session.get_engine_context(self._engine._engine_key())
             if self._engine._transaction_owner_session_id != session.session_id:
+                # The physical commit may have succeeded before its reply was lost.
+                if (
+                    context is not None
+                    and context.metadata.get("last_committed_transaction")
+                    == session.transaction_number
+                ):
+                    return
                 msg = "This session does not own the active SQLite transaction"
                 raise InvalidOperation(msg)
             conn = self._engine._connection
@@ -123,6 +131,10 @@ class SQLiteSessionRuntime:
                 msg = "Cannot commit during an active SQLite write scope"
                 raise InvalidOperation(msg)
             conn.commit()
+            if context is not None:
+                context.metadata["last_committed_transaction"] = (
+                    session.transaction_number
+                )
             self._write_states.pop(conn, None)
             self._engine._transaction_owner_session_id = None
             self._engine._mvcc_version += 1

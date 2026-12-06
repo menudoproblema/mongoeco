@@ -404,3 +404,20 @@ pruebas con estado final y eventos. Para la pérdida de respuesta después del
 commit, el criterio es un solo efecto persistido y una sola secuencia de evento
 aunque haya dos intentos de confirmación. El límite de un escritor en SQLite
 requiere medir por separado solapamiento lógico y duración de su bloqueo físico.
+
+### Reintento de la función o de la confirmación
+
+Con PyMongo 4.20.2 y un fallo único de `commitTransaction` inyectado en cada
+replica set (7.0.26, 8.0.16 y 9.0.2), el monitor del SDK observó dos commits
+en ambos casos. Ante un resultado desconocido el número de transacción fue el
+mismo y el callback se ejecutó una vez. Ante un fallo transitorio cambió el
+número y el callback se ejecutó dos veces. Cada caso dejó una sola fila.
+
+Los focales de Memory y SQLite inyectan el fallo antes del commit físico y,
+para el resultado desconocido, también después. Comprueban números de
+transacción, filas recuperables por índice único y un solo evento. Si se agotan
+los intentos con ambas etiquetas se propaga el error. La cancelación de un
+callback async libera la clave y el escritor sin cerrar la sesión. En la
+instalación sin SDK se reintentó una transacción con un UUID estándar y se
+leyó el valor original en ambos motores. MongoEco conserva el límite local
+de tres intentos. El contraste con el SDK cubre qué trabajo se repite.

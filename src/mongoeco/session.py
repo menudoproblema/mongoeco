@@ -7,6 +7,7 @@ import time
 import uuid
 
 from mongoeco.core.server_errors import ErrorScope, server_error
+from mongoeco.error_catalog import EXECUTION_TIMEOUT_ERROR
 from mongoeco.errors import InvalidOperation, OperationFailure
 from mongoeco.types import (
     ReadConcern,
@@ -232,46 +233,54 @@ class ClientSession:
         return observed
 
     @staticmethod
-    def _error_labels(exc: Exception) -> tuple[str, ...]:
+    def _has_error_label(exc: BaseException, label: str) -> bool:
+        has_label = getattr(exc, "has_error_label", None)
+        if callable(has_label):
+            return bool(has_label(label))
         labels = getattr(exc, "error_labels", ())
-        if isinstance(labels, tuple):
-            return labels
-        if isinstance(labels, list):
-            return tuple(label for label in labels if isinstance(label, str))
-        return ()
+        return isinstance(labels, (tuple, list)) and label in labels
 
     @classmethod
     def _should_retry_transaction_phase(cls, phase: str, exc: Exception) -> bool:
-        labels = cls._error_labels(exc)
         if phase == "commit":
             return (
-                _TRANSIENT_TRANSACTION_ERROR in labels
-                or _UNKNOWN_TRANSACTION_COMMIT_RESULT in labels
+                cls._has_error_label(exc, _UNKNOWN_TRANSACTION_COMMIT_RESULT)
+                and getattr(exc, "code", None) != EXECUTION_TIMEOUT_ERROR.code
             )
-        if phase == "abort":
-            return _TRANSIENT_TRANSACTION_ERROR in labels
-        return False
-
-    def _run_transaction_hooks(self, phase: str) -> None:
-        for hooks in self._transaction_hooks.values():
-            callback = getattr(hooks, phase)
-            if callback is not None:
-                callback(self)
+        return phase == "abort" and cls._has_error_label(
+            exc, _TRANSIENT_TRANSACTION_ERROR
+        )
 
     def _run_transaction_phase(self, phase: str) -> None:
-        attempts = 0
-        while True:
-            attempts += 1
-            try:
-                self._run_transaction_hooks(phase)
-                return
-            except Exception as exc:
-                if attempts >= _TRANSACTION_RETRY_ATTEMPTS or not self._should_retry_transaction_phase(phase, exc):
-                    raise
+        for hooks in self._transaction_hooks.values():
+            callback = getattr(hooks, phase)
+            if callback is None:
+                continue
+            for attempt in range(1, _TRANSACTION_RETRY_ATTEMPTS + 1):
+                try:
+                    callback(self)
+                    break
+                except Exception as exc:
+                    if (
+                        attempt == _TRANSACTION_RETRY_ATTEMPTS
+                        or not self._should_retry_transaction_phase(phase, exc)
+                    ):
+                        raise
 
-    @classmethod
-    def _should_retry_with_transaction(cls, exc: Exception) -> bool:
-        return _TRANSIENT_TRANSACTION_ERROR in cls._error_labels(exc)
+    def _finish_with_transaction(self, attempt: int) -> bool:
+        if self.in_transaction:
+            try:
+                self.commit_transaction()
+            except Exception as exc:
+                self._abort_after_transaction_error()
+                if (
+                    attempt < _TRANSACTION_RETRY_ATTEMPTS
+                    and self._has_error_label(exc, _TRANSIENT_TRANSACTION_ERROR)
+                    and not self._should_retry_transaction_phase("commit", exc)
+                ):
+                    return False
+                raise
+        return True
 
     def _start_transaction_for_with_transaction(
         self,
@@ -366,7 +375,7 @@ class ClientSession:
             self._state.transaction.options = None
             raise InvalidOperation("transactions do not support unacknowledged write concern w=0")
         try:
-            self._run_transaction_hooks("start")
+            self._run_transaction_phase("start")
         except Exception:
             self._state.transaction.active = False
             self._state.transaction.number -= 1
@@ -419,11 +428,12 @@ class ClientSession:
             )
             try:
                 result = callback(self, *args, **kwargs)
-            except Exception as exc:
+            except BaseException as exc:
                 self._abort_after_transaction_error()
                 if (
-                    attempts < _TRANSACTION_RETRY_ATTEMPTS
-                    and self._should_retry_with_transaction(exc)
+                    isinstance(exc, Exception)
+                    and attempts < _TRANSACTION_RETRY_ATTEMPTS
+                    and self._has_error_label(exc, _TRANSIENT_TRANSACTION_ERROR)
                 ):
                     continue
                 raise
@@ -439,18 +449,8 @@ class ClientSession:
                     read_preference=read_preference,
                     max_commit_time_ms=max_commit_time_ms,
                 )
-            try:
-                if self.in_transaction:
-                    self.commit_transaction()
+            if self._finish_with_transaction(attempts):
                 return result
-            except Exception as exc:
-                self._abort_after_transaction_error()
-                if (
-                    attempts < _TRANSACTION_RETRY_ATTEMPTS
-                    and self._should_retry_with_transaction(exc)
-                ):
-                    continue
-                raise
 
     async def _with_transaction_async(
         self,
@@ -468,60 +468,43 @@ class ClientSession:
         pending_result: Awaitable[object] | None = first_result
         while True:
             try:
-                if pending_result is None:
-                    callback_result = callback(self, *args, **kwargs)
-                    if inspect.isawaitable(callback_result):
-                        pending_result = callback_result
-                    else:
-                        result = callback_result
-                        if self.in_transaction:
-                            self.commit_transaction()
-                        return result
-                result = await pending_result
-                pending_result = None
-            except Exception as exc:
+                callback_result = (
+                    callback(self, *args, **kwargs)
+                    if pending_result is None
+                    else pending_result
+                )
+                result = (
+                    await callback_result
+                    if inspect.isawaitable(callback_result)
+                    else callback_result
+                )
+            except BaseException as exc:
                 self._abort_after_transaction_error()
                 if (
-                    attempts < _TRANSACTION_RETRY_ATTEMPTS
-                    and self._should_retry_with_transaction(exc)
+                    not isinstance(exc, Exception)
+                    or attempts >= _TRANSACTION_RETRY_ATTEMPTS
+                    or not self._has_error_label(exc, _TRANSIENT_TRANSACTION_ERROR)
                 ):
-                    attempts += 1
-                    self._start_transaction_for_with_transaction(
-                        read_concern=read_concern,
-                        write_concern=write_concern,
-                        read_preference=read_preference,
-                        max_commit_time_ms=max_commit_time_ms,
-                    )
-                    pending_result = None
-                    continue
-                raise
-            try:
-                if self.in_transaction:
-                    self.commit_transaction()
-                return result
-            except Exception as exc:
-                self._abort_after_transaction_error()
-                if (
-                    attempts < _TRANSACTION_RETRY_ATTEMPTS
-                    and self._should_retry_with_transaction(exc)
-                ):
-                    attempts += 1
-                    self._start_transaction_for_with_transaction(
-                        read_concern=read_concern,
-                        write_concern=write_concern,
-                        read_preference=read_preference,
-                        max_commit_time_ms=max_commit_time_ms,
-                    )
-                    pending_result = None
-                    continue
-                raise
+                    raise
+            else:
+                if self._finish_with_transaction(attempts):
+                    return result
+
+            attempts += 1
+            pending_result = None
+            self._start_transaction_for_with_transaction(
+                read_concern=read_concern,
+                write_concern=write_concern,
+                read_preference=read_preference,
+                max_commit_time_ms=max_commit_time_ms,
+            )
 
     def close(self) -> None:
         if not self.active:
             return
         if self.transaction_active:
             if not self._transaction_aborted:
-                self._run_transaction_hooks("abort")
+                self._run_transaction_phase("abort")
             self._state.transaction.active = False
             self._state.transaction.options = None
         self._transaction_hooks.clear()
