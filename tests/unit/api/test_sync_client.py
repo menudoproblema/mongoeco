@@ -503,6 +503,7 @@ class SyncClientUnitTests(unittest.TestCase):
 
     def test_sqlite_close_with_live_cursor_completes_in_single_worker_process(self):
         script = """
+import faulthandler
 import sys
 
 from mongoeco.api._sync.client import MongoClient
@@ -513,6 +514,8 @@ collection = client.test.values
 collection.insert_many([{"_id": value} for value in range(500)])
 cursor = iter(collection.find({}).batch_size(1))
 next(cursor)
+# Bound close and process exit after the live cursor has been established.
+faulthandler.dump_traceback_later(5, exit=True)
 client.close()
 """
         with tempfile.NamedTemporaryFile(suffix=".sqlite") as database:
@@ -521,7 +524,7 @@ client.close()
                 capture_output=True,
                 check=False,
                 text=True,
-                timeout=5,
+                timeout=60,
             )
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
