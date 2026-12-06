@@ -951,7 +951,9 @@ class MemoryEngineTests(unittest.IsolatedAsyncioTestCase):
                 engine._storage.setdefault("db", {}).setdefault("coll", {})[
                     engine._storage_key("empty")
                 ] = FalseyPayload(_id="empty")
-            found = await engine.get_document("db", "coll", "empty", projection={"_id": 0})
+            found = await engine.get_document(
+                "db", "coll", "empty", projection={"_id": 0}
+            )
         finally:
             await engine.disconnect()
 

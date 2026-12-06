@@ -109,6 +109,7 @@ SERVER_CODE_NAMES = {
     13: "Unauthorized",
     16: "InvalidLength",
     18: "AuthenticationFailed",
+    112: "WriteConflict",
     115: "CommandNotSupported",
     26: "NamespaceNotFound",
     73: "InvalidNamespace",

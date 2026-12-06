@@ -71,10 +71,10 @@ def test_acknowledged_write_survives_transaction_finish(
                 assert await external.find_one({"_id": key}) == expected
                 if finish == "abort":
                     session.abort_transaction()
-                elif transaction_writes:
+                elif transaction_writes and namespace == "same":
                     with pytest.raises(OperationFailure, match="Write conflict"):
                         session.commit_transaction()
-                    session.abort_transaction()
+                    assert not session.in_transaction
                 else:
                     session.commit_transaction()
                 assert await external.find_one({"_id": key}) == expected
@@ -167,12 +167,11 @@ def test_external_catalog_mutations_participate_in_publication(
                     return result
 
                 expected = await observe()
-                if transaction_writes:
-                    with pytest.raises(OperationFailure, match="Write conflict"):
-                        session.commit_transaction()
-                    session.abort_transaction()
-                else:
-                    session.commit_transaction()
+                session.commit_transaction()
+                assert (
+                    await client.first.local.find_one({"_id": "transaction"})
+                    is not None
+                ) == transaction_writes
                 assert await observe() == expected
             finally:
                 session.close()
@@ -203,12 +202,10 @@ def test_ttl_publication_does_not_resurrect_expired_documents(transaction_writes
                 # Rewinding the deterministic clock prevents a second purge from
                 # concealing resurrection by the transaction commit.
                 clock[0] -= timedelta(seconds=20)
-                if transaction_writes:
-                    with pytest.raises(OperationFailure, match="Write conflict"):
-                        session.commit_transaction()
-                    session.abort_transaction()
-                else:
-                    session.commit_transaction()
+                session.commit_transaction()
+                assert (
+                    await client.test.local.find_one({"_id": "transaction"}) is not None
+                ) == transaction_writes
                 assert await client.other.records.find_one({"_id": 1}) is None
             finally:
                 session.close()
@@ -754,7 +751,7 @@ def test_transaction_write_set_is_prepared_before_any_live_root_is_replaced():
 
 
 @pytest.mark.parametrize("publication", list(ChangePublicationPolicy))
-def test_storage_conflicts_do_not_depend_on_change_publication(publication):
+def test_disjoint_commits_do_not_depend_on_change_publication(publication):
     async def exercise():
         engine = MemoryEngine()
         async with AsyncMongoClient(engine) as client:
@@ -784,16 +781,40 @@ def test_storage_conflicts_do_not_depend_on_change_publication(publication):
                         publication=publication,
                     ),
                 )
-                with pytest.raises(OperationFailure, match="Write conflict"):
-                    session.commit_transaction()
-                session.abort_transaction()
+                session.commit_transaction()
                 assert (
                     await client.other.records.find_one({"_id": "external"}) is not None
                 )
                 assert (
-                    await client.test.records.find_one({"_id": "transaction"}) is None
+                    await client.test.records.find_one({"_id": "transaction"})
+                    is not None
                 )
             finally:
                 session.close()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("drop_in_transaction", [True, False])
+def test_drop_database_conflicts_with_concurrent_namespace_publication(
+    drop_in_transaction,
+):
+    async def exercise():
+        async with AsyncMongoClient(MemoryEngine()) as client:
+            await client.shared.old.insert_one({"_id": 0})
+            with client.start_session() as session:
+                session.start_transaction()
+                if drop_in_transaction:
+                    await client.drop_database("shared", session=session)
+                    await client.shared.new.insert_one({"_id": 1})
+                else:
+                    await client.shared.new.insert_one({"_id": 1}, session=session)
+                    await client.drop_database("shared")
+                with pytest.raises(OperationFailure, match="Write conflict") as caught:
+                    session.commit_transaction()
+                assert caught.value.details["codeName"] == "WriteConflict"
+                assert not session.in_transaction
+                names = await client.shared.list_collection_names()
+                assert sorted(names) == (["new", "old"] if drop_in_transaction else [])
 
     asyncio.run(exercise())

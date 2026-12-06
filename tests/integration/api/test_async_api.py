@@ -4336,26 +4336,15 @@ class AsyncApiIntegrationTests(unittest.IsolatedAsyncioTestCase):
             )
 
             first.commit_transaction()
-            with self.assertRaisesRegex(OperationFailure, "Write conflict"):
+            with self.assertRaisesRegex(OperationFailure, "Write conflict") as caught:
                 second.commit_transaction()
 
-            self.assertTrue(second.in_transaction)
+            self.assertFalse(second.in_transaction)
+            self.assertEqual(caught.exception.code, 112)
+            self.assertEqual(caught.exception.details["codeName"], "WriteConflict")
             self.assertEqual(
-                await client.alpha.users.find_one(
-                    {"_id": "1"},
-                    session=second,
-                ),
-                {"_id": "1", "name": "Grace"},
+                caught.exception.error_labels, ("TransientTransactionError",)
             )
-            await client.alpha.users.insert_one(
-                {"_id": "after-conflict"},
-                session=second,
-            )
-            self.assertIsNone(
-                await client.alpha.users.find_one({"_id": "after-conflict"}),
-            )
-            second.abort_transaction()
-
             self.assertEqual(
                 await client.alpha.users.find_one({"_id": "1"}),
                 {"_id": "1", "name": "Ada"},

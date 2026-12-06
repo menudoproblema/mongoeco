@@ -22,7 +22,17 @@ class MemoryMvccState:
     pending_changes: list[Document | None] = field(default_factory=list)
     touched_namespaces: set[tuple[str, str]] = field(default_factory=set)
     touched_databases: set[str] = field(default_factory=set)
+    concurrent_namespaces: set[tuple[str, str]] = field(default_factory=set)
+    concurrent_databases: set[str] = field(default_factory=set)
     has_writes: bool = False
+
+    def has_write_conflict(self) -> bool:
+        return (
+            not self.touched_namespaces.isdisjoint(self.concurrent_namespaces)
+            or not self.touched_databases.isdisjoint(self.concurrent_databases)
+            or any(db in self.concurrent_databases for db, _ in self.touched_namespaces)
+            or any(db in self.touched_databases for db, _ in self.concurrent_namespaces)
+        )
 
     @classmethod
     def capture(

@@ -421,3 +421,15 @@ callback async libera la clave y el escritor sin cerrar la sesión. En la
 instalación sin SDK se reintentó una transacción con un UUID estándar y se
 leyó el valor original en ambos motores. MongoEco conserva el límite local
 de tres intentos. El contraste con el SDK cubre qué trabajo se repite.
+
+### Publicación concurrente en namespaces distintos de Memory
+
+Un snapshot activo registra las colecciones y bases publicadas por otros
+escritores, incluidos sus commits. La decisión de conflicto se toma bajo el
+mismo bloqueo que instala documentos, índices y eventos. Las escrituras de
+colecciones independientes sobreviven en ambos órdenes. Un drop de base sigue
+en conflicto con la escritura concurrente en cualquiera de sus colecciones.
+Un conflicto al confirmar termina la transacción y devuelve 112, WriteConflict
+y TransientTransactionError. Se comprobaron datos, catálogo, TTL y las dos
+políticas de publicación de eventos. Las unidades físicas siguen siendo
+distintas en Memory y SQLite.

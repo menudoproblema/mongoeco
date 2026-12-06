@@ -390,7 +390,16 @@ class ClientSession:
             self._state.transaction.active = False
             self._state.transaction.options = None
             raise self._aborted_transaction_error()
-        self._run_transaction_phase("commit")
+        try:
+            self._run_transaction_phase("commit")
+        except Exception as exc:
+            if (
+                self._has_error_label(exc, _TRANSIENT_TRANSACTION_ERROR)
+                and not self._has_error_label(exc, _UNKNOWN_TRANSACTION_COMMIT_RESULT)
+            ):
+                self.abort_transaction()
+                self._state.transaction._server_aborted = True
+            raise
         self._state.transaction.active = False
         self._state.transaction.options = None
 

@@ -98,7 +98,7 @@ from mongoeco.core.search_models import (
     SearchExecutionTrace,
     SearchExplainVerbosity,
 )
-from mongoeco.core.server_errors import server_error
+from mongoeco.core.server_errors import ErrorScope, server_error
 from mongoeco.core.sorting import natural_scan_direction, sort_documents
 from mongoeco.engines._active_operations import LocalActiveOperationRegistry
 from mongoeco.engines._change_dispatch import ConsumerDispatchCoordinator
@@ -1190,9 +1190,12 @@ class MemoryEngine(AsyncStorageEngine):
                         snapshot_version=self._mvcc_version,
                     )
                     return
-                if snapshot.snapshot_version != self._mvcc_version:
-                    raise OperationFailure(
+                if snapshot.has_write_conflict():
+                    raise server_error(
                         "Write conflict during transaction commit",
+                        code=112,
+                        scope=ErrorScope.COMMAND,
+                        context={"errorLabels": ["TransientTransactionError"]},
                     )
                 sequence, changes, pruned_through = (
                     self._prepare_committed_changes_locked(
@@ -1212,7 +1215,9 @@ class MemoryEngine(AsyncStorageEngine):
                 self._commit_sequence = sequence
                 self._committed_changes = changes
                 self._change_pruned_through = pruned_through
-                self._mvcc_version += 1
+                self._publish_write_scopes(
+                    snapshot.touched_namespaces, snapshot.touched_databases
+                )
                 self._invalidate_transaction_search_runtime_cache(snapshot)
         self._sync_session_state(
             session,
@@ -2119,6 +2124,12 @@ class MemoryEngine(AsyncStorageEngine):
             message = "Write conflict: publication is in progress"
             raise OperationFailure(message)
 
+    def _publish_write_scopes(self, namespaces, databases) -> None:
+        self._mvcc_version += 1
+        for snapshot in self._mvcc_states.values():
+            snapshot.concurrent_namespaces.update(namespaces)
+            snapshot.concurrent_databases.update(databases)
+
     @contextmanager
     def _publication_scope(
         self,
@@ -2210,7 +2221,9 @@ class MemoryEngine(AsyncStorageEngine):
                         self._commit_sequence = sequence
                         self._committed_changes = changes
                         self._change_pruned_through = floor
-                    self._mvcc_version += 1
+                    self._publish_write_scopes(
+                        publication.touched_namespaces, publication.touched_databases
+                    )
                 else:
                     state.pending_changes = state.pending_changes + publication.changes
                     state.touched_namespaces.update(publication.touched_namespaces)
