@@ -2082,6 +2082,20 @@ class SQLiteEngine(AsyncStorageEngine):
             plan.value,
             null_matches_undefined=plan.null_matches_undefined,
         )
+        if type(plan.value) is str:
+            # Seek the matching array entries once for the namespace. Scalars
+            # retain their document predicate, including mixed-type collections.
+            name = self._quote_identifier(str(index["multikey_physical_name"]))
+            sql = (
+                f"(({scalar_sql}) OR documents.storage_key IN ("  # noqa: S608
+                f"SELECT storage_key FROM multikey_entries INDEXED BY {name} "
+                "WHERE collection_id=? AND index_name=? AND type_score=? "
+                "AND element_key=? AND element_type='string'))"
+            )
+            return sql, [
+                *scalar_params, collection_id, index["name"],
+                self._multikey_type_score("string"), plan.value,
+            ]
         array_signatures = self._multikey_signatures_for_query_value(
             plan.value,
             null_matches_undefined=plan.null_matches_undefined,

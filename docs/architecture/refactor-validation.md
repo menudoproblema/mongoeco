@@ -323,3 +323,32 @@ En SQLite 3.53.4 sobre fichero, con documentos pequeños e índice escalar en
 2,57 → 2,00 ms para 101 documentos y 8,29 → 1,66 ms para 800. La revisión de
 referencia `e9b9f7ee` ejecutaba un borrado y 101 u 800 reinserciones por
 apertura. El candidato ejecutó cero escrituras de backfill en ambos tamaños.
+
+### Consulta multikey después de la migración
+
+Para la igualdad de texto, SQLite busca los localizadores del array por
+colección, índice, puntuación de tipo y valor una vez por consulta. Conserva el
+predicado escalar sobre el documento. El plan capturado en 7.0 y 8.0 usa
+`LIST SUBQUERY` y la búsqueda por las cuatro columnas. El dialecto 9.0 conserva
+su evaluación en Python. En los tres dialectos se comparó el conjunto de IDs
+con índice, sin él y con la traducción SQL desactivada. Un corpus mixto de
+arrays, escalar, duplicados, ausencia, null, número y diferencia de mayúsculas
+devolvió los mismos cuatro IDs que MongoDB 7.0.26, 8.0.16 y 9.0.2 con
+PyMongo 4.20.2, tanto antes como después de crear el índice.
+
+Se repitió el corpus barajado de la fase 4 en el mismo entorno. Medianas de
+cinco lecturas con SQLite sobre fichero, prueba del conjunto exacto de IDs y
+una lectura separada con contador de instrucciones por cada mil. Referencia
+`e9b9f7ee`.
+
+| Registros | Con índice antes → después (ms) | Miles de instrucciones antes → después | Sin índice en el candidato (ms) |
+|---:|---:|---:|---:|
+| 400 | 16,02 → 0,99 | 1.928 → 5 | 1,12 |
+| 800 | 59,85 → 1,32 | 7.695 → 10 | 1,56 |
+| 1.600 | 232,29 → 1,69 | 30.750 → 20 | 2,09 |
+
+La lectura exterior aún inspecciona el namespace para resolver escalares. Para
+esta consulta, el trabajo crece linealmente en el intervalo medido. El focal de
+coste compara las instrucciones al duplicar el corpus. Estos datos permiten
+conservar el formato persistido de las claves. Los rangos, índices compuestos
+y collations requieren sus propias mediciones.
