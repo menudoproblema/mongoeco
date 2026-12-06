@@ -642,3 +642,53 @@ La investigación de la fase 7 debe empezar en la resolución de
 Un consumidor debe poder modificar la respuesta de `explain` sin afectar
 a las llamadas siguientes. La prueba mínima del árbol de trabajo conservó
 la ida y vuelta de UUID estándar en Memory y SQLite sin bson ni PyMongo.
+
+## Plan priorizado tras las primeras cuatro fases
+
+El wheel de `75bce876` se ejecutó con PyMongo 4.20.2 y dos workers. Pytest
+informó 65.531 pruebas pasadas, 1.136 omitidas y 406 fallos, desglosados en
+46 pruebas y 360 subpruebas. Además pasaron 14.664 subpruebas. Es un
+candidato intermedio. Esta ejecución incluyó las pruebas wire con loopback.
+Los contrastes nativos con los tres servidores que figuran arriba se
+ejecutaron por separado.
+
+| Orden | Cambio | Criterio observable para pasar al siguiente bloque |
+|---|---|---|
+| 0 · regresiones del candidato | Corregir el doble registro en `system.profile` del comando `insert`. Revisar por separado las expectativas de migración, la construcción del doble de prueba de Memory, el registro de nodos del plan, los códigos de error y los hashes wire. | Un comando deja un registro con su comentario. Las fixtures originales permanecen íntegras y se contrasta el estado lógico de sus copias después de la migración. Cada ajuste de una prueba de estructura conserva su garantía observable. Repetir los fallos y la suite sobre el wheel resultante. |
+| 1 · fase 5 | Recuperación del journal, propiedad del escritor y cierre concurrente. Cubrir también la representación del mismo consumidor en las vistas de `with_options`. | Reabrir tras interrupción, anexar, compactar y volver a abrir. Dos escritores conservan todos los eventos dentro de la ventana. Cancelar o cerrar libera exactamente los recursos adquiridos. |
+| 2 · fase 5 | Delimitar conflictos de transacción en SQLite y compartir la decisión semántica de mutación entre motores. | Datos, índices y eventos concuerdan al fallar antes o después del commit. Se distingue conflicto sobre la misma fila, escritura independiente y espera del único escritor SQLite. El SDK recibe el código y la etiqueta del caso correspondiente. |
+| 3 · fase 6 | Corregir resultados de agregación, orden BSON y distancias usando el corpus por dialecto. Después, reducir el trabajo de `distinct`, de las tres ventanas y del conteo estimado. | Igualdad con el servidor en el corpus. Las ventanas recorren cada partición una vez por salida, el coste ordinario de `distinct` crece con las claves observadas y el conteo evita la lista completa de IDs. |
+| 4 · fase 6 | Extraer del cursor una etapa que entrega filas al recibirlas y otra que necesita consumir su entrada. Medir aparte sort externo, spool de grupos y spill genérico. | Medir primera fila, pico de memoria, bytes temporales y limpieza tras cierre anticipado. Conservar la fase del error y los plazos, también en pipelines con metadata de Search. |
+| 5 · fase 7 | Separar tipos y utilidades compartidos de API y wire. Reducir callbacks SQLite por responsabilidad. Atender la carga de dependencias del cliente, `explain` y la materialización de Search. | Conservar imports públicos, SPI v2, UUID y fixtures persistidas. Comparar frío y caliente, y medir recall vectorial contra búsqueda exhaustiva con corpus y consultas idénticos. |
+
+Las 360 subpruebas fallidas se concentran en 30 casos de opciones de
+escritura repetidos en doce combinaciones. El focal de perfilado directo
+pasó en `371405a5` y falló en el wheel por registrar dos veces el mismo
+comentario. El caso SQLite de dos vecinos vectoriales con filtro devolvió
+99 y 97 en la suite y pasó al repetirlo aislado tanto sobre la base como
+sobre el wheel. Queda por determinar la causa de esa variación.
+
+### Costes que aún requieren una medida propia
+
+- **Planificación e índices, fases 4 y 6.** El caso de igualdad multikey de
+  texto y la reapertura ya tienen contadores. Para rangos, índices compuestos,
+  `$lookup`, sort y limit faltan filas visitadas, plan SQL efectivo, fan-out
+  por escritura, bytes de fichero/WAL y equivalencia con residual por dialecto.
+  Esas medidas deciden si compensa cambiar la codificación persistida.
+- **CRUD y snapshots, fases 3, 5 y 6.** Medir el lookup fallido, la liberación
+  al interrumpir una lectura, las adquisiciones en escrituras múltiples y la
+  retención de versiones con transacciones largas. Incluir collation y error
+  intermedio para verificar qué documentos se modificaron.
+- **CPU, copias y memoria, fases 6 y 7.** Contar preparación de filtros por
+  operación, compilación por etapa, recorridos BSON, copias en Memory y locks
+  por nodo. Medir pico de memoria y bytes temporales antes de sustituir las
+  estructuras persistentes o elevar límites de agregación.
+- **Search, fase 7.** Además del límite vectorial observado, quedan la
+  recompilación textual, matching, scoring y highlight de consultas anidadas,
+  las invalidaciones y el coste con filtros o sesión. Un índice aproximado
+  se evalúa por vecinos recuperados, latencia y memoria en el mismo corpus.
+- **Fachada, wire y distribución, fases 5 y 7.** Medir hilos y sockets al
+  abandonar un cursor, latencia del loop, checksum y espera de pool bajo
+  carga. Separar carga en memoria, tiempo del primer uso y tamaño instalado
+  al evaluar dependencias. El formato de extras y la retirada de capacidades
+  públicas requieren una decisión explícita de producto.
