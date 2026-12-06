@@ -114,7 +114,7 @@ async def execute_insert_many(  # noqa: PLR0913 - collection options
             result_ids[offset : offset + len(frame)] = [
                 doc["_id"] for doc in originals_in_frame
             ]
-            result = await execute_insert_batch(
+            result = await _execute_collection_frame(
                 collection,
                 frame,
                 ordered=ordered,
@@ -152,6 +152,66 @@ async def execute_insert_many(  # noqa: PLR0913 - collection options
     )
 
 
+async def _execute_collection_frame(  # noqa: PLR0913 - direct collection insert options
+    collection: AsyncCollection,
+    frame: list[Document],
+    *,
+    ordered: bool,
+    bypass_document_validation: bool,
+    session: ClientSession | None,
+    comment: object | None,
+    public_documents: list[Document],
+) -> WriteCommandResult:
+    """Track a direct collection write. Database commands own their profiling."""
+    started = time.perf_counter_ns()
+
+    def command():
+        document = {
+            "insert": collection._collection_name,
+            "documents": deepcopy([document_with_id_first(item) for item in frame]),
+            "ordered": ordered,
+            "bypassDocumentValidation": bypass_document_validation,
+        }
+        if comment is not None:
+            document["comment"] = deepcopy(comment)
+        return document
+
+    try:
+        with track_active_operation(
+            collection._engine,
+            command_name="insert",
+            operation_type="write",
+            namespace=f"{collection._db_name}.{collection._collection_name}",
+            session=session,
+            comment=comment,
+            metadata={"kind": "insert_many", "documents": len(frame)},
+            killable=False,
+        ):
+            result = await execute_insert_batch(
+                collection, frame, ordered=ordered,
+                bypass_document_validation=bypass_document_validation,
+                session=session, public_documents=public_documents,
+            )
+        collection._record_operation_metadata(
+            operation="insert_many", comment=comment, session=session
+        )
+    except Exception as error:
+        await collection._profile_operation(
+            op="insert",
+            command_factory=command,
+            duration_ns=time.perf_counter_ns() - started,
+            errmsg=error_message(error),
+        )
+        raise
+    await collection._profile_operation(
+        op="insert",
+        command_factory=command,
+        duration_ns=time.perf_counter_ns() - started,
+        errmsg="batch insert failed" if result.write_errors else None,
+    )
+    return result
+
+
 async def execute_insert_batch(  # noqa: PLR0913, PLR0915 - one admitted command and its session
     collection: AsyncCollection,
     documents: list[Document],
@@ -159,7 +219,6 @@ async def execute_insert_batch(  # noqa: PLR0913, PLR0915 - one admitted command
     ordered: bool,
     bypass_document_validation: bool,
     session: ClientSession | None,
-    comment: object | None,
     public_documents: list[Document] | None = None,
 ) -> WriteCommandResult:
     """Execute documents from one admitted request, retaining each item's outcome."""
@@ -300,50 +359,9 @@ async def execute_insert_batch(  # noqa: PLR0913, PLR0915 - one admitted command
             inserted_count += 1
             collection._notify_instrumented_insert_outcome(outcome, session=session)
 
-    started = time.perf_counter_ns()
-
-    def command():
-        document = {
-            "insert": collection._collection_name,
-            "documents": deepcopy(normalized),
-            "ordered": ordered,
-            "bypassDocumentValidation": bypass_document_validation,
-        }
-        if comment is not None:
-            document["comment"] = deepcopy(comment)
-        return document
-
-    try:
-        with track_active_operation(
-            collection._engine,
-            command_name="insert",
-            operation_type="write",
-            namespace=f"{collection._db_name}.{collection._collection_name}",
-            session=session,
-            comment=comment,
-            metadata={"kind": "insert_many", "documents": len(normalized)},
-            killable=False,
-        ):
-            while pending and (not ordered or not errors):
-                batch, offset = pending.pop()
-                await insert_batch(batch, offset)
-                if session is not None and session._transaction_aborted:
-                    break
-        collection._record_operation_metadata(
-            operation="insert_many", comment=comment, session=session
-        )
-    except Exception as error:
-        await collection._profile_operation(
-            op="insert",
-            command_factory=command,
-            duration_ns=time.perf_counter_ns() - started,
-            errmsg=error_message(error),
-        )
-        raise
-    await collection._profile_operation(
-        op="insert",
-        command_factory=command,
-        duration_ns=time.perf_counter_ns() - started,
-        errmsg="batch insert failed" if errors else None,
-    )
+    while pending and (not ordered or not errors):
+        batch, offset = pending.pop()
+        await insert_batch(batch, offset)
+        if session is not None and session._transaction_aborted:
+            break
     return WriteCommandResult(count=inserted_count, write_errors=errors or None)

@@ -168,7 +168,7 @@ class DatabaseAdminWriteCommandService:
         result = await execute_insert_batch(
             collection, documents, ordered=ordered,
             bypass_document_validation=bypass_document_validation,
-            session=session, comment=spec.get("comment"),
+            session=session,
         )
         return _write_command_result(result, acknowledged=acknowledged)
 
