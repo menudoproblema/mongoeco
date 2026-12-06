@@ -423,7 +423,7 @@ conservan. Véase [captura y reproducción](docs/mongodb9-pymongo418.md).
 
 El corpus de revisión añade 72 casos por versión; los de garantías 4.9.0
 añaden 54 casos semánticos y cuatro de índices. La
-[matriz vigente de cobertura efectiva](docs/evidence/mongoeco-4.9.0/capture-coverage.json)
+[matriz vigente de cobertura efectiva](tests/fixtures/capture_coverage/semantic_and_index_guarantees.json)
 identifica exactamente qué dialectos, fachadas, motores y rutas comparan cada
 captura y cuáles son únicamente caracterización o comparaciones de un subset.
 

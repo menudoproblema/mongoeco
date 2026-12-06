@@ -49,7 +49,7 @@ en este bloque; se preserva el trabajo anterior autorizado.
 | Unittest, en cada intérprete | 3.625 tests, OK, 3 skips previstos |
 | Kit y lifecycle: 3 Python × 2 pytest × 2 PyMongo | 12 celdas, 38 passed por celda; 456 ejecuciones |
 | Canario consumidor contra el wheel instalado | 684 ejecuciones, sin fallos, errores ni skips |
-| Cobertura, Python 3.14 | 99,04557 %; cinco módulos nuevos al 100 % |
+| Cobertura de líneas, CPython 3.14.5 | 99,04557 % (43.378 de 43.796 líneas), 418 sin cubrir y 920 excluidas en 262 archivos. Cinco módulos nuevos al 100 %. |
 | Instalaciones limpias | 9 con extras: wheel y sdist con engine-testing, y wheel con pytest, por intérprete; además, instalación base sin extras en Python 3.13 |
 | Conformance | 6 ejecuciones: ambos motores en los tres Python |
 | Propiedades profundas | 9 passed |
@@ -77,6 +77,10 @@ resultados, hashes y manifiestos del candidato. Se revisaron el diff final y su
 documentación; los gates locales requeridos se ejecutaron sobre el runtime final.
 Los cambios posteriores se limitan a documentación, evidencia y configuración
 CI, verificados sin atribuirles una nueva ejecución de las suites de runtime.
+
+Coverage.py 7.15.4 midió líneas de `mongoeco` en la suite completa, según el
+[comando registrado](evidence/pytest-kit/pytest-314.json). El [informe JSON original](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/pytest-kit/coverage314.json)
+conserva el detalle por archivo.
 
 La ejecución local corresponde a macOS arm64. CI incorpora como obligatorio el
 gate de doce celdas contra el wheel y la instalación limpia del extra; los jobs

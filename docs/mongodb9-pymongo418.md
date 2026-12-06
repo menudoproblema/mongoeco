@@ -135,7 +135,7 @@ Las fixtures históricas anteriores se conservan.
 
 El corpus de revisión `tests/differential/review_improvement_cases.py`
 añade 72 capturas por versión con el mismo registro de runtime/FCV.
-La matriz histórica [de cobertura efectiva](evidence/mongodb9-pymongo418-improvements/capture-coverage.json)
+La matriz histórica [de cobertura efectiva](../tests/fixtures/capture_coverage/version_deltas_and_review_improvements.json)
 distingue comparaciones completas, comparaciones de un subset y capturas
 de caracterización. Una captura almacenada no constituye una prueba de paridad.
 Se reproduce con `--case-set review-improvements` y un `--output` propio.
@@ -174,7 +174,7 @@ La evidencia del candidato corregido y sus gates se registra en
 [el roadmap de mejoras](mongodb9-pymongo418-improvements-progress.md).
 El registro anterior conserva exclusivamente la evidencia de su candidato.
 
-La [matriz vigente de 4.9.0](evidence/mongoeco-4.9.0/capture-coverage.json)
+La [matriz vigente de 4.9.0](../tests/fixtures/capture_coverage/semantic_and_index_guarantees.json)
 distingue paridad ejercitada, caracterización y límites de cada comparación.
 El [registro de mejoras](mongodb9-pymongo418-improvements-progress.md) conserva
 el estado de los gates; los artefactos anteriores no acreditan este candidato.

@@ -87,7 +87,7 @@ identifica el candidato anterior a los commits y sus gates:
 | Consumidores aislados | Provider 21 y testkit 135 por configuración; consumo indirecto 39; typing y resolución completa. |
 | Contratos y packaging | Lint ratchet, typing, manifests, conformance, SQLite 4.5, imports mínimos, instalaciones limpias y dos builds reproducibles. |
 
-La [matriz efectiva](evidence/mongoeco-4.9.0/capture-coverage.json) tiene 852
+La [matriz efectiva](../tests/fixtures/capture_coverage/semantic_and_index_guarantees.json) tiene 852
 filas; 431 caracterizaciones siguen excluidas de paridad y no se anuncian como
 capacidades protegidas. Los servicios propios se cerraron sin bases de prueba
 restantes. La primera CI alojada pasó build, perfiles SDK, imports mínimos y

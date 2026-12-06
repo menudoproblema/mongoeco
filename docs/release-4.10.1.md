@@ -112,9 +112,12 @@ reescriben como ejecuciones de la versión nueva.
 | Regresiones de la instalación pública | 18.137 pruebas aprobadas, sin skips, en 233,06 s |
 | Identidad del runtime | 289 archivos coinciden entre checkout, wheel de CI, wheel publicado e instalación pública |
 
-Los [logs de CI de etiqueta](evidence/mongoeco-4.10.1/tag-ci.json)
-conservan las comprobaciones de códigos, contadores, efectos parciales y
-reutilización. Cada job nativo ejecuta 3.360 pruebas de escrituras no confirmadas
+El [resultado de CI de etiqueta](evidence/mongoeco-4.10.1/tag-ci.json)
+registra las comprobaciones de códigos, contadores, efectos parciales y
+reutilización. Los logs brutos de main, etiqueta y diferencial enlazados en los
+índices se consultan en el [directorio histórico de la release](https://github.com/menudoproblema/mongoeco/tree/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/mongoeco-4.10.1).
+El [manifiesto SHA-256](evidence/mongoeco-4.10.1/SHA256SUMS.json) conserva sus hashes.
+Cada job nativo ejecuta 3.360 pruebas de escrituras no confirmadas
 además de 31.466 pruebas y 9.528 subtests del corpus ampliado. Son ejecuciones
 repetidas de las matrices del corpus por servidor; no ese número de escenarios
 nativos distintos.

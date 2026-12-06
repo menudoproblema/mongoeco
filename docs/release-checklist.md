@@ -163,7 +163,7 @@ Esta lista prepara una release sin obligar a publicar nada.
   Para 4.9.0, recapturar también los corpus `semantic-guarantees` e
   `index-guarantees` con `--check` y los deltas originales. Cada corpus debe
   conservar su hash, runtime y FCV y tener consumidores efectivos.
-  Consultar la matriz vigente de [cobertura efectiva de capturas](evidence/mongoeco-4.9.0/capture-coverage.json)
+  Consultar la matriz vigente de [cobertura efectiva de capturas](../tests/fixtures/capture_coverage/semantic_and_index_guarantees.json)
   antes de atribuir paridad a una captura almacenada.
 - aislar `TMPDIR` por proceso al ejecutar suites completas en paralelo:
   sus pruebas de limpieza comparan los temporales anteriores y posteriores.

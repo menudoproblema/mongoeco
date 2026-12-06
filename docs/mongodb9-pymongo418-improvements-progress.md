@@ -122,7 +122,7 @@ pendientes vigentes ni evidencia del artefacto definitivo.
 `/private/tmp/mongoeco-490-20261008`); no es el gate global del artefacto final.
 Incluye 54 casos semánticos nativos por servidor, 4 casos nuevos de índices,
 ambos engines/fachadas, perfiles 4.9/4.18 donde se declara y propiedades ci.
-La [matriz vigente](evidence/mongoeco-4.9.0/capture-coverage.json) tiene 852 filas:
+La [matriz vigente](../tests/fixtures/capture_coverage/semantic_and_index_guarantees.json) tiene 852 filas:
 431 quedan explícitamente como caracterización sin paridad ejercitada.
 
 Capturas adicionales distinguen missing/null y particiones compuestas en
@@ -183,7 +183,7 @@ Los gates funcionales, consumidores, instalaciones y capturas se repitieron.
 
 La [validación consolidada](evidence/mongoeco-4.9.0/validation.json) vincula
 los gates, muestras, adaptaciones y hashes al wheel definitivo. La
-[matriz vigente](evidence/mongoeco-4.9.0/capture-coverage.json) relaciona 852
+[matriz vigente](../tests/fixtures/capture_coverage/semantic_and_index_guarantees.json) relaciona 852
 observaciones nativas con consumidores y exclusiones; 431 siguen siendo
 caracterización y no se cuentan como paridad. Las fixtures anteriores conservan
 sus hashes. Los snapshots actuales se contrastan con 31 deltas estructurados.

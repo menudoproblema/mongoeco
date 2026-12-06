@@ -25,6 +25,27 @@ covers reproducible wheel/sdist builds, typing, compatibility snapshots, clean
 installs, the pytest matrix and anonymous consumer evidence. A source-only
 pytest run is useful feedback and does not replace those artifact gates.
 
+## Repository size
+
+Keep inputs read by tests in `tests/fixtures/`. Write local reports to the
+ignored `.tmp/` directory and upload CI diagnostics as workflow artifacts.
+For long-lived release evidence, record the commit, run, environment, outcomes
+and artifact hashes in the release note. Use a durable archive for raw evidence
+that still needs to be retrieved after CI artifact retention expires.
+
+The GitHub Actions **Repository size** job checks pull requests and pushes to
+`main`. It allows
+up to 1 MiB per new Git blob and 5 MiB total per change, including blobs
+introduced in intermediate commits. Exact-path exceptions with an explicit
+byte limit can be reviewed in the check script and count toward the total.
+The checkout limit for `docs/evidence` is 116 MiB until the BSON evidence is
+reviewed, when it can be lowered to 70 MiB. Run the same check locally on
+candidate commits with `python scripts/check_repository_size.py --base origin/main`.
+
+To track history growth, record `size-pack` from `git count-objects -vH` monthly
+in a fresh mirror with the same set of references. Review growth beyond 10 MiB
+in 30 days.
+
 Storage engine authors can run the independent public conformance CLI:
 
 ```bash

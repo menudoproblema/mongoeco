@@ -11,7 +11,7 @@ from tests.differential.semantic_guarantee_cases import SEMANTIC_GUARANTEE_CASES
 
 
 ROOT = Path(__file__).parents[2]
-MATRIX = ROOT / "docs/evidence/mongoeco-4.9.0/capture-coverage.json"
+MATRIX = ROOT / "tests/fixtures/capture_coverage/semantic_and_index_guarantees.json"
 
 
 def test_current_matrix_provenance_and_native_semantic_consumers():

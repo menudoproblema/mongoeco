@@ -98,7 +98,7 @@ artefactos inmutables.
 | Instalación limpia desde PyPI | Contrato CXP/imports, `pip check`, 3.442 regresiones sin skips y conformance Memory/SQLite aprobados |
 | Identidad del runtime | 281 archivos coinciden entre checkout, wheel de CI, wheel publicado e instalación pública |
 
-Los [logs y resultados de CI](evidence/mongoeco-4.10.0/tag-job-logs.json) y el
+El [índice de resultados de CI](evidence/mongoeco-4.10.0/tag-job-logs.json) y el
 [resumen diferencial final](evidence/mongoeco-4.10.0/native-tag-summary.json)
 conservan los códigos, contadores, efectos parciales y reutilización de conexión
 observados. Cada job nativo ejecuta 3.360 regresiones de comandos y el corpus de
@@ -123,4 +123,6 @@ el mismo gate terminó en verde cuando pip recibió el índice actualizado.
 La evidencia local previa y sus hashes permanecen identificados como historia;
 el recibo final distingue expresamente los artefactos publicados. El índice
 [SHA256SUMS.json](evidence/mongoeco-4.10.0/SHA256SUMS.json) permite comprobar
-los archivos del cierre. Los consumidores del canario permanecen anónimos.
+los archivos del cierre. Los logs brutos de main y de etiqueta a los que apuntan
+los índices se consultan en el [directorio histórico de CI](https://github.com/menudoproblema/mongoeco/tree/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/mongoeco-4.10.0/ci-logs).
+Los consumidores del canario permanecen anónimos.

@@ -15,7 +15,9 @@ from tests.integration.api.test_review_improvement_parity import CASES as REVIEW
 
 
 ROOT = Path(__file__).parents[2]
-MATRIX = ROOT / "docs/evidence/mongodb9-pymongo418-improvements/capture-coverage.json"
+MATRIX = (
+    ROOT / "tests/fixtures/capture_coverage/version_deltas_and_review_improvements.json"
+)
 DIALECTS = ("7.0", "8.0", "9.0")
 CORPORA = {
     "version-deltas": ("version_delta_cases", VERSION_DELTA_CASES),

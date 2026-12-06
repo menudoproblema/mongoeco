@@ -37,7 +37,7 @@ checkout y las tres instalaciones usadas por los gates.
 | Canario anónimo, ambos motores, tres Python, 0/2/4 workers | 684 ejecuciones, sin fallos ni skips |
 | Suite global, por intérprete | 22.404 passed, 14.450 subtests passed, 31 skips previstos |
 | Unittest, por intérprete | 3.627 tests, OK, 3 skips previstos |
-| Cobertura en Python 3.14 | 99,05 % |
+| Cobertura de líneas, Python 3.14 | 99,05258 % (43.388 de 43.803 líneas), 415 sin cubrir y 920 excluidas en 262 archivos. |
 | Typing estricto, manifiesto, snapshots y consumidor SPI | Correctos en los tres intérpretes |
 | Instalaciones limpias | 9 con extras y una base sin pytest, PyMongo ni runners async |
 | Ruff ratchet, twine, whitespace y configuración CI | Correctos |
@@ -48,6 +48,10 @@ ambos adaptadores async y paralelismo se vuelven a ejecutar con el nuevo wheel.
 Los checks exclusivos de motores y los probes de firmas SDK conservan las
 mismas entradas; el registro explica su reutilización causal. Los nuevos gates
 no cambian los skips ni rebajan el umbral de cobertura.
+
+Coverage.py 7.15.4 midió líneas de `mongoeco` en la suite completa, según el
+[comando registrado](evidence/pytest-review/pytest-314.json). El [informe JSON original](https://github.com/menudoproblema/mongoeco/blob/6417df0c7509c94056f8f0195789f301a8ff9531/docs/evidence/pytest-review/coverage314.json)
+conserva el detalle por archivo.
 
 ## Alcance y límites de la revisión
 
