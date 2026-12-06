@@ -86,6 +86,7 @@ from mongoeco.engines._sqlite_compound_ranking import (
     rank_compound_candidate_storage_keys_from_entries as _compound_rank_candidate_storage_keys_from_entries,
     sort_search_documents_for_query as _compound_sort_search_documents_for_query,
 )
+from mongoeco.engines._sqlite_connection import SQLiteConnection, sqlite_read_scope
 from mongoeco.engines._sqlite_read_ops import (
     search_documents as _sqlite_search_documents,
 )
@@ -123,6 +124,7 @@ if TYPE_CHECKING:
 
 
 class _SQLiteSearchRuntimeEngine(Protocol):
+    _path: str
     _simulate_search_index_latency: float
     _ensured_search_backends: set[str]
     _vector_search_backends: dict[tuple[str, str], SQLiteVectorBackendState]
@@ -1267,6 +1269,8 @@ def ensure_vector_search_backend_sync(
     physical_name: str,
     path: str,
 ) -> SQLiteVectorBackendState:
+    if isinstance(conn, SQLiteConnection) and engine._path != ":memory:":
+        conn.refresh_vector_validity()
     cache_key = (physical_name, path)
     collection_version = engine._search_backend_version(db_name, coll_name)
     cached = engine._vector_search_backends.get(cache_key)
@@ -2233,7 +2237,10 @@ def search_documents_sync(
     if operation_context is not None:
         context = operation_context.session
     conn = engine._require_connection(context)
-    with engine._bind_connection(conn):
+    with (
+        engine._bind_connection(conn),
+        sqlite_read_scope(conn if operator == "$vectorSearch" else None),
+    ):
         return _sqlite_search_documents(
             db_name=db_name,
             coll_name=coll_name,
@@ -2560,7 +2567,10 @@ def explain_search_documents_sync(
     stage_option_previews: dict[str, object] = {}
     matched_documents: list[Document] | None = None
     conn = engine._require_connection(context)
-    with engine._bind_connection(conn):
+    with (
+        engine._bind_connection(conn),
+        sqlite_read_scope(conn if operator == "$vectorSearch" else None),
+    ):
         rows = engine._load_search_index_rows(
             db_name,
             coll_name,

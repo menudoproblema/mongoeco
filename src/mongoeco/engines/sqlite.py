@@ -631,6 +631,11 @@ class SQLiteEngine(AsyncStorageEngine):
     def _vector_search_backends(
         self,
     ) -> dict[tuple[str, str], SQLiteVectorBackendState]:
+        connection = getattr(self._thread_local, "connection", None)
+        if connection is None:
+            connection = self._connection
+        if isinstance(connection, SQLiteConnection):
+            return connection.vector_backends
         return self._cache_state.vector_search_backends
 
     @property
