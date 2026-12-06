@@ -759,3 +759,56 @@ un duplicado en segunda posición, en 3 para el mismo patrón sin ordenar y en
 estos cuatro casos en Memory y SQLite. El perfilado conserva un registro por
 comando físico. En el árbol de `62b24d44` la suite de unidad e integración
 wire pasó con 2.778 pruebas y 134 subpruebas.
+
+### Vistas SQLite y propiedad de los cursores wire
+
+El wheel de `cef1b5a0` terminó con 65.594 pruebas pasadas, 15.025 subpruebas
+pasadas, 1.136 omitidas y dos fallos. Uno afectaba a los contadores de insert.
+El otro exigía un vecino exacto a una búsqueda aproximada. El focal de
+`06b9c72d` comprueba el orden y las copias de los candidatos seleccionados,
+incluido el caso en que el índice omite el mejor vecino global. En SQLite se
+reprodujo además un error independiente con dos clientes. Tras insertar el
+vector que debía encabezar el resultado, el primer cliente devolvía [2, 1]
+en vez de [3, 2]. En `5ee81b64` la búsqueda y la puntuación usan la misma
+vista y la caché detecta commits de otra conexión.
+
+En `c9d275a2` cada transacción explícita en un fichero SQLite dispone de su
+propia conexión WAL y sus propias cachés. El escritor puede cambiar documentos
+y crear un índice mientras una segunda sesión del mismo cliente consulta la
+versión anterior. Tras commit, la lectura ordinaria ve los cambios y el lector
+conserva su vista hasta terminar. Se comprobaron también abort, conflicto en
+la misma fila, cierre con dos sesiones activas, reapertura y acceso desde
+PyMongo 4.20.2 por un único proxy. SQLite en memoria conserva su conexión
+única. Persistir dos escrituras simultáneas sobre filas independientes sigue
+requiriendo resolver la exclusión física de escritores.
+
+Se midió una alternativa que copiaba todo el fichero al abrir cada snapshot.
+En macOS arm64, CPython 3.14.5 y SQLite 3.53.4 se cargaron documentos con un
+campo de texto de 1.024 bytes y se hicieron cinco repeticiones por tamaño.
+Los tiempos son medianas. La copia se midió después de fijar la lectura y se
+comprobó el número de documentos de destino.
+
+| Filas | Abrir transacción y leer una fila, ms | Copiar a SQLite en memoria, ms | Bytes de páginas copiadas |
+|---:|---:|---:|---:|
+| 200 | 0,430 | 0,148 | 516.096 |
+| 800 | 0,388 | 0,487 | 1.609.728 |
+| 3.200 | 0,351 | 1,667 | 6.094.848 |
+| 12.800 | 0,462 | 8,865 | 23.994.368 |
+
+En `396d9f34` el cursor wire recuerda el número de transacción que lo abrió.
+Se contrastaron catorce secuencias por servidor con el SDK 4.20.2 en replica
+sets 7.0.26, 8.0.16 y 9.0.2. Se usó un timeout de socket. El timeout global
+del SDK añade maxTimeMS al comando manual y los tres servidores rechazan esa
+opción en getMore sobre un cursor ordinario.
+
+| Petición getMore | Código y efecto observados |
+|---|---|
+| Sin txnNumber sobre un cursor transaccional | 50740. La sesión propietaria puede continuar en el mismo punto. |
+| Número anterior o futuro sin iniciar | 225 o 251 respectivamente. La transacción vigente puede continuar. |
+| Dentro de una transacción con un cursor ordinario o de otra transacción | 50739 o 50741. La transacción que intentó consumirlo se aborta. |
+| ID desconocido | 43 CursorNotFound. Dentro de una transacción, el commit posterior devuelve 251. |
+| Número ya confirmado o abortado | 256 o 251 respectivamente. |
+
+El focal PyMongo de Memory y SQLite comprueba la siguiente página válida y
+la reversión de la escritura preparada antes de un getMore rechazado. La
+suite de unidad e integración wire pasó con 2.781 pruebas y 134 subpruebas.

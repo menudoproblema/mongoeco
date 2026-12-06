@@ -27,12 +27,14 @@ EXPECTED_CURSOR_FIELDS = frozenset(
         "/firstBatch/response/cursor/firstBatch",
         "/firstBatch/response/ok",
         "/firstBatch/request/lsid",
+        "/firstBatch/request/txnNumber",
         "/firstBatch/context/authenticated_user",
         "/getMore/request/getMore",
         "/getMore/request/collection",
         "/getMore/request/batchSize",
         "/getMore/request/effective_database",
         "/getMore/request/lsid",
+        "/getMore/request/txnNumber",
         "/getMore/context/authenticated_user",
         "/getMore/response/cursor/id",
         "/getMore/response/cursor/ns",
@@ -165,6 +167,8 @@ def test_wire_cursor_field_matrix_covers_request_and_result_fields() -> None:
     assert set(elements) == EXPECTED_CURSOR_FIELDS
 
     sources = {
+        "requests_sha256": PROJECT_ROOT / "src/mongoeco/wire/requests.py",
+        "sessions_sha256": PROJECT_ROOT / "src/mongoeco/wire/sessions.py",
         "validation_sha256": PROJECT_ROOT / "src/mongoeco/wire/_executor_validation.py",
         "context_sha256": PROJECT_ROOT / "src/mongoeco/wire/_executor_support.py",
         "cursors_sha256": PROJECT_ROOT / "src/mongoeco/wire/cursors.py",
