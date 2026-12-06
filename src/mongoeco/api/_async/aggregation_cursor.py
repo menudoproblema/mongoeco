@@ -6,9 +6,15 @@ from collections import deque
 from collections.abc import AsyncIterator, Iterable, Sized
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from itertools import islice
 
 from mongoeco.api._async._active_operations import track_active_operation
+from mongoeco.api._async._aggregation_pages import (
+    AggregationResponseRows,
+    _CursorPageSource,
+    _RemainingWindow,
+    first_expanding_stage,
+    sorted_page_output,
+)
 from mongoeco.api._async._response import ResponseBatchReader
 from mongoeco.api._async.cursor import (
     AsyncCursor,
@@ -164,77 +170,6 @@ class _IncrementalSortPlan:
     suffix_limit: int | None
 
 
-@dataclass(slots=True)
-class _RemainingWindow:
-    skip: int
-    limit: int | None
-
-    @property
-    def open(self) -> bool:
-        return self.limit != 0
-
-    def apply(self, documents: list[Document]) -> list[Document]:
-        if self.skip:
-            if len(documents) <= self.skip:
-                self.skip -= len(documents)
-                return []
-            documents = documents[self.skip :]
-            self.skip = 0
-        if self.limit is not None:
-            documents = documents[: self.limit]
-            self.limit -= len(documents)
-        return documents
-
-
-class _CursorPageSource:
-    """Own a cursor iterator and expose one finite pull operation at a time."""
-
-    def __init__(self, cursor) -> None:
-        self._cursor = cursor
-        iterator_factory = getattr(cursor, "__aiter__", None)
-        self._iterator = iterator_factory() if callable(iterator_factory) else None
-        self._pull_chunk = getattr(self._iterator, "pull_chunk", None)
-        self._materialized: list[Document] | None = None
-        self._offset = 0
-        self.blocking_sort = False
-
-    async def prepare(self) -> None:
-        classify = getattr(self._cursor, "_sort_uses_index", None)
-        if callable(classify) and getattr(self._cursor, "_sort", None):
-            self.blocking_sort = not await classify(self._cursor._base_operation())
-        if not callable(self._pull_chunk):
-            self._materialized = list(await self._cursor.to_list())
-
-    async def pull(self, maximum: int) -> list[Document]:
-        if callable(self._pull_chunk):
-            page = list(await self._pull_chunk(maximum))
-            self._offset += len(page)
-            return page
-        materialized = self._materialized or []
-        page = materialized[self._offset : self._offset + maximum]
-        self._offset += len(page)
-        return page
-
-    @property
-    def bound_reached(self):
-        if getattr(self._cursor, "_defer_bounded_sort_eof", False):
-            return False
-        limit = getattr(self._cursor, "_limit", None)
-        reached = getattr(self._cursor, "_bounded_source_reached", None)
-        return (limit is not None and self._offset >= limit) or (
-            callable(reached) and reached(self._offset)
-        )
-
-    async def aclose(self) -> None:
-        close_cursor = getattr(self._cursor, "close", None)
-        if callable(close_cursor):
-            await close_cursor()
-            return
-        close_iterator = getattr(self._iterator, "aclose", None)
-        if callable(close_iterator):
-            await close_iterator()
-
-
 class _DeferredAggregationStream:
     """Select one physical stream without nesting async-generator owners."""
 
@@ -309,19 +244,6 @@ _LOCAL_STREAM_PREFIX_OPERATORS = frozenset(
 )
 _GROUP_OUTPUT_ORDER_FIELD = "__mongoeco_internal_group_order__"
 _GROUP_OUTPUT_DOCUMENT_FIELD = "__mongoeco_internal_group_document__"
-_NONEXPANDING_STREAM_STAGES = frozenset(
-    {
-        "$match",
-        "$project",
-        "$set",
-        "$addFields",
-        "$unset",
-        "$replaceRoot",
-        "$replaceWith",
-        "$lookup",
-        "$graphLookup",
-    }
-)
 
 
 class AsyncAggregationCursor:
@@ -363,16 +285,13 @@ class AsyncAggregationCursor:
     async def _fill_response(self, maximum, *, initial=False):
         if self._closed or self._response_failed:
             return
-        self._response_remaining = maximum
-
-        async def pull(remaining):
-            self._response_remaining = remaining
+        async def pull(_remaining):
             return await self._next_source_document()
 
         try:
             batch = await self._response_reader.read(pull, maximum, initial=initial)
             if (
-                self._known_source_eof
+                self._response_rows.source_eof
                 and self._response_reader._pending is None
                 and (
                     not initial
@@ -446,7 +365,7 @@ class AsyncAggregationCursor:
         self._comment = operation.comment
         self._max_time_ms = operation.max_time_ms
         self._batch_size = operation.batch_size
-        self._known_source_eof = False
+        self._response_rows = AggregationResponseRows()
         self._allow_disk_use = operation.allow_disk_use
         self._collation = normalize_collation(operation.collation)
         self._let = operation.let
@@ -500,7 +419,6 @@ class AsyncAggregationCursor:
             dialect=self._operation_context.dialect, aggregate=True
         )
         self._initialized = False
-        self._response_remaining = None
         self._response_failed = False
         self._pipeline_resources = None
         self._owned_spill_outputs = []
@@ -2007,7 +1925,7 @@ class AsyncAggregationCursor:
             return None
         if (
             window.limit is None and not reports_source_eof
-        ) or self._first_expanding_stage(pipeline) is not None:
+        ) or first_expanding_stage(pipeline) is not None:
             return None
         return (
             len(documents)
@@ -2044,7 +1962,7 @@ class AsyncAggregationCursor:
             options = self._pipeline_runtime_options(
                 referenced_collections, dialect, spill_policy, deadline
             )
-            for document in self._iter_response_rows(
+            for document in self._response_rows.transform(
                 source,
                 pipeline,
                 window,
@@ -2057,29 +1975,6 @@ class AsyncAggregationCursor:
             if callable(close_source):
                 close_source()
 
-    @staticmethod
-    def _first_expanding_stage(pipeline):
-        return next(
-            (
-                index
-                for index, stage in enumerate(pipeline)
-                if next(iter(stage)) not in _NONEXPANDING_STREAM_STAGES
-                or get_registered_aggregation_stage_registration(next(iter(stage)))
-                is not None
-            ),
-            None,
-        )
-
-    def _response_input_size(self, pipeline, window):
-        # A byte cut is only known after evaluating an output document. Do not
-        # evaluate the rest of an input page before that cut can be observed.
-        maximum = 1
-        if self._response_remaining is not None:
-            maximum = min(maximum, max(1, self._response_remaining))
-        if window.limit is not None:
-            maximum = min(maximum, max(1, window.skip + window.limit))
-        return maximum
-
     def _pipeline_runtime_options(self, resources, dialect, spill_policy, deadline):
         return {
             "collection_resolver": resources,
@@ -2090,55 +1985,6 @@ class AsyncAggregationCursor:
             "lookup_hash_max_associations": self._lookup_hash_max_associations(),
             "deadline": deadline,
         }
-
-    def _iter_response_rows(  # noqa: PLR0913 - demand and source completion are separate facts
-        self,
-        documents,
-        pipeline,
-        window,
-        *,
-        runtime_options,
-        source_bound_reached=False,
-        reports_window_eof=None,
-        source_count=None,
-    ):
-        """Schedule a streamable suffix within the response's document-count demand.
-
-        An expanding stage may produce a whole array from one source row. Its
-        downstream stages run on demand too, rather than evaluating the rest of
-        that array before the first response can be returned.
-        """
-        if reports_window_eof is None:
-            reports_window_eof = getattr(
-                self._collection, "mongodb_dialect", MONGODB_DIALECT_70
-            ).behavior_flag("aggregate_window_reports_eof", default=False)
-        read_count = 0
-        pending = [(iter(documents), pipeline)]
-        while pending and window.open:
-            source, current = pending[-1]
-            page = list(islice(source, self._response_input_size(current, window)))
-            if not page:
-                pending.pop()
-                continue
-            if len(pending) == 1:
-                read_count += len(page)
-            expanding = self._first_expanding_stage(current)
-            prefix = current if expanding is None else current[: expanding + 1]
-            transformed = (
-                apply_pipeline(page, prefix, **runtime_options) if prefix else page
-            )
-            if expanding is not None:
-                pending.append((iter(transformed), current[expanding + 1 :]))
-            else:
-                output = window.apply(transformed)
-                for index, document in enumerate(output):
-                    if index == len(output) - 1 and (
-                        (not window.open and reports_window_eof)
-                        or (not pipeline and source_bound_reached)
-                        or (source_count is not None and read_count >= source_count)
-                    ):
-                        self._known_source_eof = True
-                    yield document
 
     async def _stream_sorted_group_result(
         self,
@@ -2171,7 +2017,7 @@ class AsyncAggregationCursor:
             options = self._pipeline_runtime_options(
                 referenced_collections, dialect, spill_policy, deadline
             )
-            for document in self._iter_response_rows(
+            for document in self._response_rows.transform(
                 sorted_documents,
                 plan.suffix,
                 window,
@@ -2195,43 +2041,17 @@ class AsyncAggregationCursor:
         page_size = self._batch_size or 256
         input_window = _RemainingWindow(plan.prefix_skip, plan.prefix_limit)
         output_window = _RemainingWindow(plan.suffix_skip, plan.suffix_limit)
-        spool = spill_policy.open_sort_spool(
-            _require_sort(plan.sort_spec),
-            dialect=dialect,
-            collation=self._collation,
-            deadline=deadline,
-        )
-        sorted_documents = None
-        try:
-            if input_window.open:
-                source = _CursorPageSource(
-                    self._build_pushdown_cursor(
-                        self._pushdown_find_operation(batch_size=page_size),
-                    )
-                )
-                try:
-                    await source.prepare()
-                    while input_window.open:
-                        page = await source.pull(page_size)
-                        if not page:
-                            break
-                        transformed = apply_pipeline(
-                            page,
-                            plan.prefix,
-                            variables=self._execution_variables(),
-                            dialect=dialect,
-                            collation=self._collation,
-                            spill_policy=spill_policy,
-                            lookup_hash_max_associations=(
-                                self._lookup_hash_max_associations()
-                            ),
-                            deadline=deadline,
-                        )
-                        spool.add(input_window.apply(transformed))
-                finally:
-                    await source.aclose()
-
-            sorted_documents = spool.finish()
+        cursor = None
+        if input_window.open:
+            cursor = self._build_pushdown_cursor(
+                self._pushdown_find_operation(batch_size=page_size),
+            )
+        async with sorted_page_output(
+            cursor, plan, input_window, page_size=page_size,
+            runtime_options=self._pipeline_runtime_options(
+                None, dialect, spill_policy, deadline
+            ),
+        ) as sorted_documents:
             source_count = self._finite_source_count(
                 output_window, sorted_documents, plan.suffix, dialect=dialect
             )
@@ -2241,7 +2061,7 @@ class AsyncAggregationCursor:
             options = self._pipeline_runtime_options(
                 referenced_collections, dialect, spill_policy, deadline
             )
-            for document in self._iter_response_rows(
+            for document in self._response_rows.transform(
                 sorted_documents,
                 plan.suffix,
                 output_window,
@@ -2249,11 +2069,6 @@ class AsyncAggregationCursor:
                 source_count=source_count,
             ):
                 yield strip_search_result_metadata(document)
-        finally:
-            close_output = getattr(sorted_documents, "close", None)
-            if callable(close_output):
-                close_output()
-            spool.close()
 
     async def _stream_windowed_pipeline(
         self,
@@ -2279,12 +2094,12 @@ class AsyncAggregationCursor:
         try:
             await source.prepare()
             while window.open:
-                requested = self._response_input_size(streamable_pipeline, window)
-                page = await source.pull(requested)
+                # A BSON byte boundary is known only after evaluating one row.
+                page = await source.pull(1)
                 if not page:
                     break
                 enforce_deadline(deadline)
-                for document in self._iter_response_rows(
+                for document in self._response_rows.transform(
                     page,
                     streamable_pipeline,
                     window,

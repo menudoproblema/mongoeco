@@ -1191,7 +1191,7 @@ class AsyncAggregationCursorTests(unittest.IsolatedAsyncioTestCase):
     def test_many_expanding_stages_do_not_exhaust_python_recursion(self):
         cursor = AsyncAggregationCursor(_FakeCollection([]), [])
         rows = list(
-            cursor._iter_response_rows(
+            cursor._response_rows.transform(
                 [{"items": [1]}],
                 [{"$unwind": "$items"}] * 995,
                 _RemainingWindow(0, None),
