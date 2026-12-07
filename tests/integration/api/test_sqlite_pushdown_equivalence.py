@@ -227,3 +227,15 @@ def test_wide_scalar_membership_uses_one_bound_set_and_obeys_bson_types():
                 assert {r["_id"] for r in rows} == {*range(33), "array"}
             finally:
                 conn.set_trace_callback(None)
+
+
+def test_single_array_predicate_respects_connection_depth_with_window():
+    engine = SQLiteEngine()
+    with MongoClient(engine) as client:
+        coll = client.db.arrays
+        coll.insert_many([{"_id": i, "v": [i]} for i in range(5)])
+        conn = engine._require_connection()
+        conn.setlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH, 10)
+        selector = {"v": {"$elemMatch": {"$gte": 1}}}
+        assert [r["_id"] for r in coll.find(selector).skip(1).limit(2)] == [2, 3]
+        assert coll.count_documents(selector, skip=1, limit=2) == len([2, 3])

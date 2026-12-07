@@ -175,6 +175,7 @@ def _predicate_expansion(plan: QueryNode) -> tuple[int, int]:
 
 
 _COMPACT_MEMBERSHIP_MIN = 16
+_PREDICATE_DEPTH_RESERVE = 16
 
 
 def _compact_membership(engine, db_name, coll_name, semantics, node):
@@ -229,51 +230,13 @@ def _compact_membership(engine, db_name, coll_name, semantics, node):
     )
 
 
-def compile_read_execution_plan(
-    engine: _SQLiteReadRuntimeEngine,
-    db_name: str,
-    coll_name: str,
-    semantics: EngineFindSemantics,
-    *,
-    select_clause: str = "document",
-    hint: str | IndexKeySpec | None = None,
-) -> SQLiteReadExecutionPlan:
-    if semantics.text_query is not None:
-        return _python_text_execution_plan(semantics)
-    node = semantics.query_plan
-    if (
-        isinstance(node, InCondition)
-        and node.field == "_id"
-        and select_clause == "document"
-        and not hint
-    ):
-        conn = engine._require_connection()
-        if (
-            indexed(conn)
-            and uses_builtin_comparison(semantics.dialect)
-            and len(node.values)
-            <= conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - 16
-            and all(is_valid_root_document_id(value) for value in node.values)
-            and not (node.null_matches_undefined and None in node.values)
-        ):
-            statement, params = candidate_rows_sql(
-                db_name, coll_name, node.values, semantics.collation
-            )
-            return SQLiteReadExecutionPlan.identity_prefilter(
-                semantics, statement, params
-            )
-    if isinstance(node, InCondition) and not hint and select_clause == "document":
-        compact = _compact_membership(engine, db_name, coll_name, semantics, node)
-        if compact is not None:
-            return compact
-    terms, operands = _predicate_expansion(node)
+def _predicate_budget_fallback(semantics, depth, variables):
+    terms, operands = _predicate_expansion(semantics.query_plan)
     if terms > 1 or operands:
-        conn = engine._require_connection()
-        depth = conn.getlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH)
-        variables = conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
         # Reserve space for the outer query and the type checks in each term.
         if terms > 1 and (
-            terms * 8 + 8 > variables or (depth and terms * 2 + 16 > depth)
+            (terms + operands) * 8 + 8 > variables
+            or (depth and (terms + operands) * 2 + _PREDICATE_DEPTH_RESERVE > depth)
         ):
             return SQLiteReadExecutionPlan.python_fallback(
                 semantics, "Predicate expansion exceeds SQL budget", "predicate"
@@ -287,7 +250,52 @@ def compile_read_execution_plan(
             return SQLiteReadExecutionPlan.python_fallback(
                 semantics, "Membership expansion exceeds SQL budget", "membership"
             )
-    return _sqlite_compile_read_execution_plan(
+    return None
+
+
+def compile_read_execution_plan(
+    engine: _SQLiteReadRuntimeEngine,
+    db_name: str,
+    coll_name: str,
+    semantics: EngineFindSemantics,
+    *,
+    select_clause: str = "document",
+    hint: str | IndexKeySpec | None = None,
+) -> SQLiteReadExecutionPlan:
+    if semantics.text_query is not None:
+        return _python_text_execution_plan(semantics)
+    conn = engine._require_connection()
+    depth = conn.getlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH)
+    variables = conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+    # Even a single array comparison nests JSON extraction, checks and a subquery.
+    if depth and depth < _PREDICATE_DEPTH_RESERVE:
+        return SQLiteReadExecutionPlan.python_fallback(
+            semantics, "Predicate expansion exceeds SQL budget", "predicate"
+        )
+    node = semantics.query_plan
+    if (
+        isinstance(node, InCondition)
+        and node.field == "_id"
+        and select_clause == "document"
+        and not hint
+        and indexed(conn)
+        and uses_builtin_comparison(semantics.dialect)
+        and len(node.values) <= variables - 16
+        and all(is_valid_root_document_id(value) for value in node.values)
+        and not (node.null_matches_undefined and None in node.values)
+    ):
+        statement, params = candidate_rows_sql(
+            db_name, coll_name, node.values, semantics.collation
+        )
+        return SQLiteReadExecutionPlan.identity_prefilter(semantics, statement, params)
+    if isinstance(node, InCondition) and not hint and select_clause == "document":
+        compact = _compact_membership(engine, db_name, coll_name, semantics, node)
+        if compact is not None:
+            return compact
+    fallback = _predicate_budget_fallback(semantics, depth, variables)
+    if fallback is not None:
+        return fallback
+    execution = _sqlite_compile_read_execution_plan(
         db_name=db_name,
         coll_name=coll_name,
         semantics=semantics,
@@ -303,6 +311,11 @@ def compile_read_execution_plan(
         sort_requires_python=engine._sort_requires_python,
         build_select_sql=engine._build_select_sql,
     )
+    if len(execution.params) > variables:
+        execution = SQLiteReadExecutionPlan.python_fallback(
+            semantics, "Bound parameters exceed SQL budget", "predicate"
+        )
+    return execution
 
 
 def plan_find_semantics_sync(
