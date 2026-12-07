@@ -299,8 +299,10 @@ def insert_document_batch(  # noqa: PLR0912, PLR0913, PLR0915 - SQLite batch tra
             storage_key for storage_key, _serialized, _rows in prepared_documents
         ]
         existing_storage_keys: set[str] = set()
-        for offset in range(0, len(storage_keys), 900):
-            chunk = storage_keys[offset : offset + 900]
+        # The namespace occupies two parameters in every physical-key lookup.
+        chunk_size = max(1, min(900, conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - 2))
+        for offset in range(0, len(storage_keys), chunk_size):
+            chunk = storage_keys[offset : offset + chunk_size]
             placeholders = ", ".join("?" for _ in chunk)
             query = (
                 "SELECT storage_key FROM documents "  # noqa: S608
