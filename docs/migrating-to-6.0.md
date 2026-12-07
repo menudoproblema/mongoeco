@@ -108,8 +108,15 @@ en la llamada a `insert_many`. Al procesar un cursor de agregación, un error de
 ejecución también puede surgir durante la iteración. Maneja la excepción al
 consumir el cursor y reinicia la transacción si el servidor la ha abortado.
 Un rechazo 263 indica que la operación solicitada está prohibida en esa
-transacción. El estado posterior depende del comando. Por ejemplo, ante un
-`drop` rechazado por el servidor, la transacción puede seguir activa.
+transacción. El estado posterior depende del comando.
+
+MongoEco permite `collection.drop(session=s)` y `collection.rename(nombre, session=s)`
+en sus colecciones nativas de Memory y SQLite como extensión local. El cambio
+de catálogo resulta visible a otros clientes al confirmar y se deshace al
+abortar. Con PyMongo y un replica set MongoDB, esos métodos envían los comandos
+`drop` y `renameCollection`. El servidor los rechaza con el código 263 y permite
+continuar la transacción. MongoEco reproduce ese rechazo al invocar los comandos
+mediante `database.command` o el protocolo wire.
 
 ## Fechas BSON fuera del rango de Python
 

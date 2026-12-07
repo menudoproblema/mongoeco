@@ -58,10 +58,16 @@ def check_transaction_command(command: str, *, in_transaction: bool) -> None:
         raise server_error(message, code=263, scope=ErrorScope.COMMAND)
 
 
-def check_transaction_pipeline(pipeline, session) -> None:
-    if getattr(session, "in_transaction", False) and isinstance(pipeline, list):
-        for stage in pipeline:
-            if isinstance(stage, dict) and ("$out" in stage or "$merge" in stage):
-                operator = next(iter(stage))
-                message = f"{operator} is not allowed in a transaction"
-                raise server_error(message, code=263, scope=ErrorScope.COMMAND)
+def check_transaction_pipeline(engine, session, pipeline, dialect) -> None:
+    if not getattr(session, "in_transaction", False) or not isinstance(pipeline, list):
+        return
+    from mongoeco.core.aggregation.preparation import (  # noqa: PLC0415 - lazy aggregation runtime
+        admit_transaction_pipeline,
+        reject_transaction_write_stage,
+    )
+
+    ensure_session_can_use_engine(engine, session)
+    write_stage = admit_transaction_pipeline(pipeline)
+    if write_stage is not None:
+        with transaction_statement(engine, session):
+            reject_transaction_write_stage(pipeline, write_stage, dialect)

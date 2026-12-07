@@ -15,6 +15,13 @@ def transaction_statement_effects(collection):
         "out",
         "array_id",
         "upsert_id",
+        "stage_shape",
+        "raw_stage_shape",
+        "late_stage_shape",
+        "stage_name",
+        "stage_argument",
+        "missing_documents",
+        "missing_documents_bad_order",
         "insert_shape",
         "insert_item",
         "distinct",
@@ -75,14 +82,21 @@ def _statement(case, coll, session, client):
             ordered=case != "unordered",
             session=session,
         )
-    if case in {"divide", "later_batch", "convert", "out"}:
-        stage = {"$project": {"v": {"$divide": [1, "$v"]}}}
-        if case == "convert":
-            stage = {"$project": {"v": {"$toInt": "invalid"}}}
-        elif case == "out":
-            stage = {"$out": coll.name + "_out"}
+    divide = {"$project": {"v": {"$divide": [1, "$v"]}}}
+    malformed_stage = {"$limit": 1, "$out": "tmp"}
+    pipelines = {
+        "divide": [divide],
+        "later_batch": [divide],
+        "convert": [{"$project": {"v": {"$toInt": "invalid"}}}],
+        "out": [{"$out": coll.name + "_out"}],
+        "stage_shape": [malformed_stage],
+        "late_stage_shape": [{"$out": "tmp"}, malformed_stage],
+        "stage_name": [{"$unknown": 1}, {"$out": "tmp"}],
+        "stage_argument": [{"$limit": "bad"}, {"$out": "tmp"}],
+    }
+    if case in pipelines:
         options = {"batchSize": 1} if case == "later_batch" else {}
-        return list(coll.aggregate([stage], session=session, **options))
+        return list(coll.aggregate(pipelines[case], session=session, **options))
     if case == "array_id":
         return coll.insert_one({"_id": [], "valid": True}, session=session)
     if case == "upsert_id":
@@ -98,6 +112,11 @@ def _statement(case, coll, session, client):
             session=session,
         )
     commands = {
+        "raw_stage_shape": {
+            "aggregate": coll.name, "pipeline": [malformed_stage], "cursor": {}
+        },
+        "missing_documents": {"insert": coll.name},
+        "missing_documents_bad_order": {"insert": coll.name, "ordered": "bad"},
         "insert_shape": {"insert": coll.name, "documents": documents, "ordered": "bad"},
         "insert_item": {"insert": coll.name, "documents": [{"_id": [], "valid": True}]},
         "distinct": {"distinct": coll.name, "key": "v", "query": {"v": {"$bad": 1}}},

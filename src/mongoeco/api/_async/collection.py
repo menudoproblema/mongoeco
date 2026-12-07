@@ -1230,8 +1230,13 @@ class AsyncCollection:
             profile=self._pymongo_profile,
         )
         options = encode_operation_bson(options, codec_options=self._codec_options)
+        check_transaction_pipeline(
+            self._engine,
+            options.get("session"),
+            options["pipeline"],
+            self._mongodb_dialect,
+        )
         with transaction_statement(self._engine, options.get("session")):
-            check_transaction_pipeline(options["pipeline"], options.get("session"))
             operation = compile_aggregate_operation(
                 DocumentCodec.to_internal(options["pipeline"]),
                 collection=self._collection_name,

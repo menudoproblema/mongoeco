@@ -1681,7 +1681,6 @@ class AsyncDatabaseCommandService:
     ):
         prepared = isinstance(command, self.AdminCommand)
         statement_session = session
-        pipeline = None
         if session is not None and session.in_transaction:
             self._ensure_session_can_use_engine(session)
             spec = command.spec if prepared else normalize_command_document(
@@ -1690,13 +1689,16 @@ class AsyncDatabaseCommandService:
             name = command.command_name if prepared else next(iter(spec))
             check_transaction_command(name, in_transaction=True)
             if name == "aggregate":
-                pipeline = spec.get("pipeline")
+                check_transaction_pipeline(
+                    self._engine,
+                    session,
+                    spec.get("pipeline"),
+                    self._admin._mongodb_dialect,
+                )
             elif name == "insert":
                 # Insert owns its statement boundary after frame admission.
                 statement_session = None
         with transaction_statement(self._engine, statement_session):
-            if pipeline is not None:
-                check_transaction_pipeline(pipeline, session)
             parsed = (
                 command
                 if prepared

@@ -914,6 +914,113 @@
         "rows": 3,
         "index": true
       },
+      "stage_shape": {
+        "statement": [
+          "OperationFailure",
+          40323
+        ],
+        "next": [
+          "ok"
+        ],
+        "commit": [
+          "ok"
+        ],
+        "visible": 2,
+        "rows": 3,
+        "index": true
+      },
+      "raw_stage_shape": {
+        "statement": [
+          "OperationFailure",
+          40323
+        ],
+        "next": [
+          "ok"
+        ],
+        "commit": [
+          "ok"
+        ],
+        "visible": 2,
+        "rows": 3,
+        "index": true
+      },
+      "late_stage_shape": {
+        "statement": [
+          "OperationFailure",
+          40323
+        ],
+        "next": [
+          "ok"
+        ],
+        "commit": [
+          "ok"
+        ],
+        "visible": 2,
+        "rows": 3,
+        "index": true
+      },
+      "stage_name": {
+        "statement": [
+          "OperationFailure",
+          40324
+        ],
+        "next": [
+          "ok"
+        ],
+        "commit": [
+          "ok"
+        ],
+        "visible": 2,
+        "rows": 3,
+        "index": true
+      },
+      "stage_argument": {
+        "statement": [
+          "OperationFailure",
+          5107201
+        ],
+        "next": [
+          "OperationFailure",
+          251
+        ],
+        "commit": [
+          "OperationFailure",
+          251
+        ],
+        "visible": 0,
+        "rows": 3,
+        "index": true
+      },
+      "missing_documents": {
+        "statement": [
+          "OperationFailure",
+          40414
+        ],
+        "next": [
+          "ok"
+        ],
+        "commit": [
+          "ok"
+        ],
+        "visible": 2,
+        "rows": 3,
+        "index": true
+      },
+      "missing_documents_bad_order": {
+        "statement": [
+          "OperationFailure",
+          14
+        ],
+        "next": [
+          "ok"
+        ],
+        "commit": [
+          "ok"
+        ],
+        "visible": 2,
+        "rows": 3,
+        "index": true
+      },
       "insert_shape": {
         "statement": [
           "OperationFailure",
