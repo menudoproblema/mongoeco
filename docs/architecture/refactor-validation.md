@@ -1168,3 +1168,17 @@ por identidad tras abrir un cursor tuvo una mediana de 18,86 ms en 5.2,
 25,12 ms en la base auditada y 0,38 ms con `edcafd54`. Los p95 fueron
 19,71, 25,69 y 0,39 ms. El focal de trabajo cuenta dos deserializaciones
 en tres consultas que antes deserializaban 1.200 documentos.
+
+Con `ca8f28eb`, una conexión limitada a cuatro parámetros conserva la
+selección y la ventana del cursor aunque la consulta auxiliar de tipos
+necesite cinco. El test también ejerce límites de cinco, ocho y doce, con
+y sin orden explícito. `259a1f1f` comprueba dos vistas cuando un escritor
+externo confirma justo después de fijar la instantánea del lector.
+
+Una reapertura interrumpida exponía dos cierres concurrentes del mismo bucle.
+La traza registró al recolector de Python y al hilo auxiliar de MongoEco.
+En `e13a7db2`, el intento fallido cierra el bucle y devuelve el error antes de
+que el cliente pueda reintentar. Se prueba el mismo cliente desde un hilo
+síncrono y desde un bucle activo. También se comprueba que el auxiliar libere
+las referencias a la petición terminada y que una tarea ajena en el ejecutor
+pueda seguir en curso cuando el cliente ya ha devuelto el error.

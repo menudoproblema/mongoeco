@@ -31,6 +31,8 @@ usa Semantic Versioning.
   commit outcomes retain their separate retry rules.
 - Honor unacknowledged write concern for update, replace, delete, bulk and
   find-and-modify. Synchronous find cursors support `next(cursor)`.
+- Release the synchronous client's event loop when opening a connection fails.
+  The same client can retry after the underlying error is corrected.
 - Preserve regex escapes during SQLite array selection and respect effective
   SQLite query limits. Reuse type information across compatible cursor
   snapshots and avoid repeated BSON validation during batch inserts.
