@@ -350,7 +350,10 @@ atrás, la agenda queda disponible para el siguiente mantenimiento. Abortar
 descarta esa solicitud. Search evalúa la visibilidad en su snapshot antes de
 clasificar hits o agrupar buckets. Una búsqueda puede ocultar un vencimiento
 que se publicará cuando la purga física consiga la escritura. Un índice FTS
-ya persistido se usa al reabrir sin reconstruirlo dentro del lector.
+ya persistido se usa al reabrir sin reconstruirlo dentro del lector. Cada
+conexión conserva un único índice vectorial materializado por índice y ruta.
+Su reutilización requiere la misma versión y el mismo conjunto de claves
+vencidas, incluso si el reloj de la operación retrocede.
 
 Los scopes de escritura pertenecen a la conexion, no al hilo. Una escritura
 anidada usa un savepoint y no confirma la transaccion exterior. Cada scope

@@ -7,7 +7,12 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mongoeco import MongoClient, SearchIndexModel
-from mongoeco.engines import MemoryEngine, SQLiteEngine, sqlite as sqlite_engine
+from mongoeco.engines import (
+    MemoryEngine,
+    SQLiteEngine,
+    _sqlite_search_runtime as search,
+    sqlite as sqlite_engine,
+)
 
 
 _LIVE_ID = 2
@@ -340,3 +345,87 @@ def test_attach_watcher_before_transaction_rollback(tmp_path):
             coll.insert_one({"_id": 2})
             assert stream.try_next()["documentKey"] == {"_id": 2}
             assert stream.try_next() is None
+
+
+def test_vector_cache_tracks_current_visible_population(tmp_path, monkeypatch):
+    epoch = datetime(2025, 1, 1, tzinfo=UTC)
+    now = [epoch]
+    path = str(tmp_path / "vector-visibility.db")
+    engine = SQLiteEngine(path)
+    original = search.build_sqlite_vector_backend
+    populations = []
+
+    def build(**kwargs):
+        populations.append([doc["_id"] for _, doc in kwargs["documents"]])
+        return original(**kwargs)
+
+    monkeypatch.setattr(search, "build_sqlite_vector_backend", build)
+    with (
+        MongoClient(engine, now_factory=lambda: now[0]) as client,
+        MongoClient(SQLiteEngine(path), now_factory=lambda: epoch) as second,
+        client.start_session() as session,
+    ):
+        coll = client.test.items
+        populate(coll, epoch)
+        coll.insert_one(
+            {"_id": 3, "expires": epoch + timedelta(days=3), "vector": [0.0, 1.0]}
+        )
+
+        def hit(expected_id, active=None):
+            builds = len(populations)
+            for _ in range(2):
+                (result,) = coll.aggregate([_VECTOR], session=active)
+                assert result["_id"] == expected_id
+            return len(populations) - builds
+
+        for hours, expected in [(0, 1), (12, 2), (60, 3), (12, 2), (0, 1)]:
+            now[0] = epoch + timedelta(hours=hours)
+            assert hit(expected) == 1
+            counters = engine._runtime_diagnostics_info()["search"]
+            assert counters["materializedVectorBackendCount"] == 1
+
+        now[0] = epoch + timedelta(hours=12)
+        assert hit(2) == 1
+        session.start_transaction()
+        assert hit(2, session) == 1
+        second.test.items.update_one({"_id": 3}, {"$set": {"vector": [1.0, 0.0]}})
+        assert hit(2, session) == 0
+        session.abort_transaction()
+        assert hit(3) == 1
+        assert populations[-1] == [2, 3]
+
+
+@pytest.mark.parametrize("remaining", [1, 3])
+def test_text_limits_count_live_matches_after_expired_prefix(tmp_path, remaining):
+    epoch = datetime(2025, 1, 1, tzinfo=UTC)
+    now = [epoch]
+    with MongoClient(
+        SQLiteEngine(str(tmp_path / "limit.db")), now_factory=lambda: now[0]
+    ) as client:
+        coll = client.test.items
+        expired = 10
+        threshold = 2
+        coll.insert_many([
+            {
+                "_id": i,
+                "title": "blue",
+                "expires": epoch + timedelta(days=(1 if i < expired else 3)),
+            }
+            for i in range(expired + remaining)
+        ])
+        coll.create_index("expires", expireAfterSeconds=0)
+        coll.create_search_index(
+            SearchIndexModel({"mappings": {"dynamic": True}}, name="by_text")
+        )
+        now[0] += timedelta(days=2)
+        stage = {"$searchMeta": {
+            **_TEXT,
+            "count": {"type": "lowerBound", "threshold": threshold},
+        }}
+        cursor = coll.aggregate([stage])
+        stats = cursor.explain()["engine_plan"]["details"]["executionStats"]
+        assert stats["queryMatchedCount"] == remaining
+        (metadata,) = cursor
+        assert metadata["count"]["lowerBound"] == min(remaining, threshold)
+        (hit,) = coll.aggregate([{"$search": _TEXT}, {"$limit": 1}])
+        assert hit["_id"] == expired

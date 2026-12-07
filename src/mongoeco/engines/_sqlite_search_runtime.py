@@ -1299,10 +1299,11 @@ def ensure_vector_search_backend_sync(
         conn.refresh_vector_validity()
     cache_key = (physical_name, path)
     collection_version = engine._search_backend_version(db_name, coll_name)
+    expired_keys = hidden or frozenset()
     cached = engine._vector_search_backends.get(cache_key)
     if (
-        not hidden
-        and cached is not None
+        cached is not None
+        and cached.expired_storage_keys == expired_keys
         and cached.collection_version == collection_version
     ):
         return cached
@@ -1313,14 +1314,14 @@ def ensure_vector_search_backend_sync(
         physical_name=physical_name,
         path=path,
         collection_version=collection_version,
+        expired_storage_keys=frozenset(expired_keys),
         documents=[
             (key, document)
             for key, document in engine._load_documents(db_name, coll_name)
-            if not hidden or key not in hidden
+            if key not in expired_keys
         ],
     )
-    if not hidden:
-        engine._vector_search_backends[cache_key] = state
+    engine._vector_search_backends[cache_key] = state
     return state
 
 

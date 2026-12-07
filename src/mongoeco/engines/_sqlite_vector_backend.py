@@ -48,6 +48,7 @@ class SQLiteVectorBackendState:
     scalar_filter_index: dict[str, dict[_FilterValueKey, tuple[str, ...]]]
     exists_filter_index: dict[str, tuple[str, ...]]
     unrepresented_filter_paths: frozenset[str]
+    expired_storage_keys: frozenset[str]
 
 
 def build_sqlite_vector_backend(
@@ -59,6 +60,7 @@ def build_sqlite_vector_backend(
     path: str,
     collection_version: int,
     documents: list[tuple[str, Document]],
+    expired_storage_keys: frozenset[str] = frozenset(),
 ) -> SQLiteVectorBackendState:
     field_spec = _require_vector_field_spec(definition, path)
     num_dimensions = int(field_spec["numDimensions"])
@@ -101,6 +103,7 @@ def build_sqlite_vector_backend(
 
     return SQLiteVectorBackendState(
         unrepresented_filter_paths=frozenset(unrepresented_paths),
+        expired_storage_keys=expired_storage_keys,
         db_name=db_name,
         coll_name=coll_name,
         index_name=definition.name,
