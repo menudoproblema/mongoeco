@@ -5,6 +5,8 @@ import sqlite3
 from typing import TYPE_CHECKING, Any, Protocol
 
 from mongoeco.compat.base import uses_builtin_comparison
+from mongoeco.core.bson_scalars import unwrap_bson_numeric
+from mongoeco.core.json_compat import json_dumps_compact
 from mongoeco.core.identity import is_valid_root_document_id
 from mongoeco.core.operation_limits import enforce_deadline
 from mongoeco.core.query_plan import (
@@ -17,6 +19,8 @@ from mongoeco.core.query_plan import (
     NotInCondition,
     OrCondition,
 )
+from mongoeco.engines._sqlite_fast_paths import build_select_statement_with_custom_order
+from mongoeco.engines.sqlite_query import index_expressions_sql
 from mongoeco.engines._sqlite_identity import (
     candidate_rows_sql,
     indexed,
@@ -77,6 +81,9 @@ class _SQLiteReadRuntimeEngine(Protocol):
         hint: str | IndexKeySpec | None = None,
         dialect: MongoDialect,
     ) -> tuple[str, list[object]]: ...
+    def _field_has_uniform_scalar_sort_type_in_collection(
+        self, db_name: str, coll_name: str, field: str
+    ) -> str | None: ...
     def _storage_key(self, value: Any) -> str: ...
     def _find_scalar_fast_path_index(
         self, db_name: str, coll_name: str, field: str
@@ -167,6 +174,61 @@ def _predicate_expansion(plan: QueryNode) -> tuple[int, int]:
     return 1, 0
 
 
+_COMPACT_MEMBERSHIP_MIN = 16
+
+
+def _compact_membership(engine, db_name, coll_name, semantics, node):
+    """Match scalar keys on their original SQLite values with one JSON parameter."""
+    if (
+        len(node.values) < _COMPACT_MEMBERSHIP_MIN
+        or node.field == "_id"
+        or "." in node.field
+        or semantics.sort
+        or semantics.collation
+        or not uses_builtin_comparison(semantics.dialect)
+    ):
+        return None
+    values = [unwrap_bson_numeric(item) for item in node.values]
+    numeric = all(type(value) is int for value in values)
+    if not numeric and not all(type(value) is str for value in values):
+        return None
+    uniform = engine._field_has_uniform_scalar_sort_type_in_collection(
+        db_name, coll_name, node.field
+    )
+    if uniform != ("number" if numeric else "string"):
+        return None
+    kind, value = index_expressions_sql(node.field)
+    # Both expressions quote the JSON path. Candidate values use a bound parameter.
+    membership = f"{kind} = '' AND {value} IN (SELECT value FROM json_each(?))"  # noqa: S608
+    sql, params = build_select_statement_with_custom_order(
+        select_clause="document",
+        from_clause="documents",
+        namespace_sql="db_name = ? AND coll_name = ?",
+        namespace_params=(db_name, coll_name),
+        where_fragment=(membership, [json_dumps_compact(values)]),
+        order_sql=" ORDER BY rowid",
+        skip=semantics.skip,
+        limit=semantics.limit,
+    )
+    if len(params) > engine._require_connection().getlimit(
+        sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER
+    ):
+        return None
+    return SQLiteReadExecutionPlan(
+        semantics=semantics,
+        strategy="sql",
+        use_sql=True,
+        sql=sql,
+        params=tuple(params),
+        execution_lineage=(
+            ExecutionLineageStep(
+                runtime="sql", phase="filter", detail="scalar membership"
+            ),
+        ),
+        physical_plan=(PhysicalPlanStep(runtime="sql", operation="membership"),),
+    )
+
+
 def compile_read_execution_plan(
     engine: _SQLiteReadRuntimeEngine,
     db_name: str,
@@ -200,13 +262,19 @@ def compile_read_execution_plan(
             return SQLiteReadExecutionPlan.identity_prefilter(
                 semantics, statement, params
             )
+    if isinstance(node, InCondition) and not hint and select_clause == "document":
+        compact = _compact_membership(engine, db_name, coll_name, semantics, node)
+        if compact is not None:
+            return compact
     terms, operands = _predicate_expansion(node)
     if terms > 1 or operands:
         conn = engine._require_connection()
         depth = conn.getlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH)
         variables = conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
         # Reserve space for the outer query and the type checks in each term.
-        if terms > 1 and (terms * 8 + 8 > variables or (depth and terms * 2 + 16 > depth)):
+        if terms > 1 and (
+            terms * 8 + 8 > variables or (depth and terms * 2 + 16 > depth)
+        ):
             return SQLiteReadExecutionPlan.python_fallback(
                 semantics, "Predicate expansion exceeds SQL budget", "predicate"
             )

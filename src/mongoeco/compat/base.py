@@ -639,13 +639,16 @@ MONGODB_DIALECT_80 = MongoDialect80()
 MONGODB_DIALECT_90 = MongoDialect90()
 
 
+_BUILTIN_COMPARISONS = {
+    type(dialect): dialect
+    for dialect in (MONGODB_DIALECT_70, MONGODB_DIALECT_80, MONGODB_DIALECT_90)
+}
+
+
 def uses_builtin_comparison(dialect: MongoDialect) -> bool:
-    """These policies use the BSON equality and order encoded by storage indexes."""
-    return (
-        dialect is MONGODB_DIALECT_70
-        or dialect is MONGODB_DIALECT_80
-        or dialect is MONGODB_DIALECT_90
-    )
+    """Storage indexes are valid for equivalent built-in configurations."""
+    builtin = _BUILTIN_COMPARISONS.get(type(dialect))
+    return builtin is not None and (dialect is builtin or dialect == builtin)
 
 
 PYMONGO_PROFILE_49 = PyMongoProfile49()

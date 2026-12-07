@@ -4,6 +4,7 @@ import sqlite3
 import unittest
 
 from mongoeco import AsyncMongoClient, MongoClient
+from mongoeco.compat.base import MongoDialect70, MongoDialect80, MongoDialect90
 from mongoeco.engines.memory import MemoryEngine
 from mongoeco.engines.sqlite import SQLiteEngine
 
@@ -198,3 +199,31 @@ class SyncSQLitePushdownEquivalenceTests(unittest.TestCase):
                 coll.delete_many({"$or": [*misses, {"v": 1}]}).deleted_count, 1
             )
             self.assertEqual([r["_id"] for r in coll.find()], [2])
+
+
+def test_wide_scalar_membership_uses_one_bound_set_and_obeys_bson_types():
+    for dialect in (MongoDialect70(), MongoDialect80(), MongoDialect90()):
+        engine = SQLiteEngine()
+        with MongoClient(engine, mongodb_dialect=dialect) as client:
+            coll = client.db.membership
+            coll.insert_many([{"_id": i, "v": i} for i in range(120)])
+            coll.create_index("v")
+            conn = engine._require_connection()
+            statements = []
+            conn.set_trace_callback(statements.append)
+            try:
+                for size in (32, 33, 400):
+                    values = [*range(size), 1]
+                    statements.clear()
+                    rows = list(coll.find({"v": {"$in": values}}))
+                    assert sorted(r["_id"] for r in rows) == list(range(min(size, 120)))
+                    assert any(
+                        "IN (SELECT value FROM json_each(" in sql for sql in statements
+                    )
+                coll.insert_many(
+                    [{"_id": "bool", "v": True}, {"_id": "array", "v": [2]}]
+                )
+                rows = list(coll.find({"v": {"$in": list(range(33))}}))
+                assert {r["_id"] for r in rows} == {*range(33), "array"}
+            finally:
+                conn.set_trace_callback(None)
