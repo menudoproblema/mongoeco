@@ -1,2 +1,2 @@
-version_info: tuple[int | str, ...] = (5, 2, 0)
+version_info: tuple[int | str, ...] = (6, 0, 0)
 __version__ = ".".join(map(str, version_info))

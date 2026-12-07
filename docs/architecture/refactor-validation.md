@@ -1115,3 +1115,19 @@ aún reflejaba las cotas viejas de Shapely y USearch y omitía extras de
 pruebas y de PCRE2 presentes en 5.2.0. El lock regenerado resuelve 78
 paquetes y pasa la comprobación offline de uv. Los pins de CI se verifican
 por separado.
+
+## Tamaño del avance a main
+
+El control de tamaño falló al integrar el saneamiento. Se reproduce con
+`python scripts/check_repository_size.py --base 6417df0c --head d34c5cbb`.
+El rango introdujo 23.444.906 bytes de blobs únicos frente al límite de
+5.242.880 bytes por avance. La suma incluye las revisiones intermedias de
+los ficheros. Git atribuye 14.294.759 bytes a rutas de `src/` y 6.112.064
+bytes a `tests/`. En el árbol final, `docs/evidence` ocupaba 64.725.736
+bytes, dentro de su presupuesto de 70 MiB. [Ejecución de CI](https://github.com/menudoproblema/mongoeco/actions/runs/47725474654)
+
+Para comprobar un próximo avance a `main` antes de subirlo, actualizar la
+referencia de la rama y ejecutar
+`python scripts/check_repository_size.py --base origin/main --head HEAD`
+sobre los commits que se van a subir. GitHub usa como base el SHA anterior
+al push. El resultado histórico corresponde al rango indicado arriba.

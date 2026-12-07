@@ -7,10 +7,11 @@ Test application queries and writes locally, using a fresh in-memory database
 or SQLite. Start with the direct Python API, or keep real PyMongo clients and
 point them at an isolated local server with the optional pytest kit.
 
-**Mongoeco 5.2.0** aligns UUID representation codes with PyMongo and validates
-the 4.20 profile with PyMongo 4.20.2. Applications that use textual
-`UuidRepresentation.value` should review the
-[5.2 migration guide](https://github.com/menudoproblema/mongoeco/blob/main/docs/migrating-to-5.2.md).
+**Mongoeco 6.0.0** restricts local `$where` filters to a bounded expression
+language. Applications using Python predicates should follow the
+[6.0 migration guide](https://github.com/menudoproblema/mongoeco/blob/main/docs/migrating-to-6.0.md).
+The [5.2 UUID guide](https://github.com/menudoproblema/mongoeco/blob/main/docs/migrating-to-5.2.md)
+covers upgrades from older UUID configurations.
 See the [changelog](https://github.com/menudoproblema/mongoeco/blob/main/CHANGELOG.md)
 and the [CXP 2.1.0 adoption guide for 5.1.0](https://github.com/menudoproblema/mongoeco/blob/main/docs/cxp-exchange.md#catalog-210-adoption).
 If upgrading from 4.x, see the
