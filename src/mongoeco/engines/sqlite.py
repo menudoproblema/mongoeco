@@ -210,6 +210,7 @@ from mongoeco.engines._sqlite_read_ops import (
     require_sql_execution_plan as _sqlite_require_sql_execution_plan,
 )
 from mongoeco.engines._sqlite_read_runtime import (
+    compile_count_execution_plan,
     compile_read_execution_plan as _sqlite_runtime_compile_read_execution_plan,
     explain_query_plan_sync as _sqlite_runtime_explain_query_plan_sync,
     plan_find_semantics_sync as _sqlite_runtime_plan_find_semantics_sync,
@@ -6392,11 +6393,8 @@ class SQLiteEngine(AsyncStorageEngine):
                                 semantics,
                             )
                     try:
-                        execution_plan = self._compile_read_execution_plan(
-                            db_name,
-                            coll_name,
-                            semantics,
-                            hint=semantics.hint,
+                        execution_plan = compile_count_execution_plan(
+                            self, db_name, coll_name, semantics
                         )
                         sql, params = execution_plan.require_sql()
                         deadline_exceeded = False

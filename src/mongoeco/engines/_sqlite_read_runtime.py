@@ -13,6 +13,7 @@ from mongoeco.core.query_plan import (
     AllCondition,
     AndCondition,
     ElemMatchCondition,
+    EqualsCondition,
     InCondition,
     ModCondition,
     NotCondition,
@@ -253,6 +254,43 @@ def _predicate_budget_fallback(semantics, depth, variables):
     return None
 
 
+def _identity_lookup(conn, namespace, semantics, values):
+    node = semantics.query_plan
+    if (
+        node.field != "_id"
+        or not indexed(conn)
+        or not uses_builtin_comparison(semantics.dialect)
+        or len(values) > conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - 16
+        or (node.null_matches_undefined and None in values)
+        or not all(is_valid_root_document_id(value) for value in values)
+    ):
+        return None
+    statement, params = candidate_rows_sql(*namespace, values, semantics.collation)
+    return SQLiteReadExecutionPlan.identity_prefilter(semantics, statement, params)
+
+
+def compile_count_execution_plan(engine, db_name, coll_name, semantics):
+    node = semantics.query_plan
+    if (
+        type(node) is EqualsCondition
+        and node.field == "_id"
+        and node.value is not None
+        and not semantics.hint
+        and (node.collation_sensitive or not semantics.collation)
+    ):
+        conn = engine._require_connection()
+        depth = conn.getlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH)
+        if not depth or depth >= _PREDICATE_DEPTH_RESERVE:
+            plan = _identity_lookup(
+                conn, (db_name, coll_name), semantics, (node.value,)
+            )
+            if plan is not None:
+                return plan
+    return engine._compile_read_execution_plan(
+        db_name, coll_name, semantics, hint=semantics.hint
+    )
+
+
 def compile_read_execution_plan(
     engine: _SQLiteReadRuntimeEngine,
     db_name: str,
@@ -273,22 +311,10 @@ def compile_read_execution_plan(
             semantics, "Predicate expansion exceeds SQL budget", "predicate"
         )
     node = semantics.query_plan
-    if (
-        isinstance(node, InCondition)
-        and node.field == "_id"
-        and select_clause == "document"
-        and not hint
-        and indexed(conn)
-        and uses_builtin_comparison(semantics.dialect)
-        and len(node.values) <= variables - 16
-        and all(is_valid_root_document_id(value) for value in node.values)
-        and not (node.null_matches_undefined and None in node.values)
-    ):
-        statement, params = candidate_rows_sql(
-            db_name, coll_name, node.values, semantics.collation
-        )
-        return SQLiteReadExecutionPlan.identity_prefilter(semantics, statement, params)
     if isinstance(node, InCondition) and not hint and select_clause == "document":
+        plan = _identity_lookup(conn, (db_name, coll_name), semantics, node.values)
+        if plan is not None:
+            return plan
         compact = _compact_membership(engine, db_name, coll_name, semantics, node)
         if compact is not None:
             return compact

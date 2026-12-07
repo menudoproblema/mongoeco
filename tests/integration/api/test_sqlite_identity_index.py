@@ -248,3 +248,74 @@ def test_historical_root_son_keeps_field_order_and_identity_on_reopen(tmp_path):
             "SELECT simple_key IS NOT NULL FROM document_identities "
             "WHERE storage_key='old-key'"
         ).fetchone() == (1,)
+
+
+def test_first_id_count_after_a_cursor_uses_identity_candidates(tmp_path, monkeypatch):
+    path = str(tmp_path / "count.sqlite")
+    size = 400
+    with MongoClient(SQLiteEngine(path)) as writer:
+        writer.db.items.insert_many([{"_id": i} for i in range(size)])
+
+    engine = SQLiteEngine(path)
+    with MongoClient(engine) as client:
+        coll = client.db.items
+        assert list(coll.find({"_id": 7})) == [{"_id": 7}]
+        statements = []
+        visits = []
+        deserialize = engine._deserialize_document
+
+        def counted(raw, **kwargs):
+            visits.append(raw)
+            return deserialize(raw, **kwargs)
+
+        monkeypatch.setattr(engine, "_deserialize_document", counted)
+        engine._connection.set_trace_callback(statements.append)
+        try:
+            assert coll.count_documents({"_id": 7.0}) == 1
+            assert coll.count_documents({"_id": 7}, skip=1, limit=1) == 0
+            assert coll.count_documents({"_id": size}) == 0
+        finally:
+            engine._connection.set_trace_callback(None)
+        assert len(visits) == len([7.0, 7])
+        assert all("json_tree(" not in sql for sql in statements)
+        assert any("FROM document_identities" in sql for sql in statements)
+
+
+def test_identity_count_rechecks_candidates_in_its_snapshot(tmp_path, monkeypatch):
+    path = str(tmp_path / "count-collation.sqlite")
+    monkeypatch.setattr(_sqlite_identity, "_digest", lambda *_: b"same")
+    with MongoClient(SQLiteEngine(path)) as client:
+        coll = client.db.names
+        coll.insert_many([{"_id": "Ada"}, {"_id": "other"}])
+        assert coll.count_documents({"_id": "ada"}) == 0
+        assert coll.count_documents(
+            {"_id": "ada"}, collation={"locale": "en", "strength": 2}
+        ) == 1
+        with client.start_session() as session:
+            session.start_transaction()
+            assert coll.count_documents({"_id": "Ada"}, session=session) == 1
+            coll.delete_one({"_id": "Ada"}, session=session)
+            assert coll.count_documents({"_id": "Ada"}, session=session) == 0
+            assert coll.count_documents({"_id": "Ada"}) == 1
+            session.abort_transaction()
+        assert coll.count_documents({"_id": "Ada"}) == 1
+
+
+def test_standard_codec_counts_unindexed_rows_after_custom_codec_reopen(tmp_path):
+    class CompatibleCodec(codec.DocumentCodec):
+        """Keep the storage format while disabling the built-in identity index."""
+
+    path = str(tmp_path / "codec.sqlite")
+    with MongoClient(SQLiteEngine(path, codec=CompatibleCodec)) as writer:
+        writer.db.items.insert_one({"_id": 3})
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute(
+            "SELECT simple_key FROM document_identities"
+        ).fetchall() == [(None,)]
+    for _ in range(2):
+        with MongoClient(SQLiteEngine(path)) as client:
+            coll = client.db.items
+            assert coll.count_documents({"_id": 3.0}) == 1
+            assert list(coll.find({"_id": {"$in": [3.0]}})) == [{"_id": 3}]
+            with pytest.raises(DuplicateKeyError):
+                coll.insert_one({"_id": 3.0})
