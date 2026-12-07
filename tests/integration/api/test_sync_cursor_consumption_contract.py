@@ -134,3 +134,24 @@ def test_aggregate_close_reaches_the_real_async_cursor(engine_factory, started):
             cursor.close()
         assert close.call_count == 1
         assert owner._closed
+
+
+@pytest.mark.parametrize("engine_factory", [MemoryEngine, SQLiteEngine])
+def test_direct_next_shares_position_exhaustion_and_rewind(engine_factory):
+    documents = [{"_id": i} for i in range(5)]
+    with MongoClient(engine_factory()) as client:
+        client.test.records.insert_many(documents)
+        cursor = client.test.records.find({}).sort("_id", 1).batch_size(2)
+        try:
+            assert next(cursor) == documents[0]
+            iterator = iter(cursor)
+            assert next(iterator) == documents[1]
+            assert cursor.to_list(length=1) == documents[2:3]
+            assert next(cursor) == documents[3]
+            assert next(iterator) == documents[4]
+            assert next(cursor, None) is None
+            assert next(iterator, None) is None
+            assert next(cursor.rewind()) == documents[0]
+        finally:
+            cursor.close()
+        assert next(cursor, None) is None

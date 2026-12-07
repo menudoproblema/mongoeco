@@ -233,6 +233,14 @@ class Cursor:
             if self._active_async_iterable is async_iterable:
                 self._active_async_iterable = None
 
+    def __next__(self) -> Document:
+        if self._closed:
+            raise StopIteration
+        document = self._next_document()
+        if document is _CURSOR_END:
+            raise StopIteration
+        return document
+
     def __iter__(self):
         self._ensure_open()
         if self._exhausted:
