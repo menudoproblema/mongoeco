@@ -4,6 +4,7 @@ import pytest
 
 from mongoeco import MongoClient
 from mongoeco.engines import MemoryEngine, SQLiteEngine
+from mongoeco.errors import OperationFailure
 from mongoeco.types import Decimal128
 
 
@@ -33,6 +34,19 @@ def test_local_scalar_truth_table(engine):
             assert (
                 sorted(doc["_id"] for doc in c.find({"$where": expression})) == expected
             ), expression
-        for rejected in ("this.items[-1]", "this.n + 1", "-this.n"):
+        for rejected in (
+            "this.items[-1]",
+            "this.n + 1",
+            "-this.n",
+            "this.n ==",
+            " or ".join(["this.flag"] * 64),
+        ):
             with pytest.raises(ValueError, match=r"\$where"):
                 list(c.find({"$where": rejected}))
+
+        for expression, message in (
+            ("this.items", "requires a scalar operand"),
+            ("this.n[0]", "does not address a document field or array element"),
+        ):
+            with pytest.raises(OperationFailure, match=message):
+                list(c.find({"$where": expression}))

@@ -76,3 +76,25 @@ def test_decimal_date_and_signaling_nan_take_the_conversion_boundary(engine_cls)
             -0.001, datetime.UTC
         ).replace(tzinfo=None)
         assert row["number"] == "invalid"
+
+
+@pytest.mark.parametrize("engine_cls", [MemoryEngine, SQLiteEngine])
+def test_date_conversion_preserves_extreme_milliseconds_and_reports_overflow(engine_cls):
+    with MongoClient(engine_cls()) as client:
+        coll = client.db.dates
+        coll.insert_one({"_id": 0})
+        for millis in (-(2**63), 2**63 - 1):
+            date = {"$toDate": Decimal128(str(millis))}
+            repeat = {"$toDate": date}
+            (row,) = coll.aggregate(
+                [{"$project": {"_id": 0, "millis": {"$toLong": repeat}}}]
+            )
+            assert row == {"millis": millis}
+        overflow = float(2**64)
+        with pytest.raises(OperationFailure) as error:
+            list(coll.aggregate([{"$project": {"v": {"$toDate": overflow}}}]))
+        assert error.value.code == _CONVERSION_FAILURE
+        (row,) = coll.aggregate(
+            [{"$project": {"v": {"$convert": {"input": overflow, "to": "date", "onError": "outside"}}}}]
+        )
+        assert row["v"] == "outside"

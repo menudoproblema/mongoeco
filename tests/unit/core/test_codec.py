@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from bson.decimal128 import Decimal128 as PublicDecimal128
+from bson.errors import InvalidBSON
 from bson.int64 import Int64
 from bson.son import SON as BSONSON
 
@@ -28,6 +29,7 @@ except Exception:  # pragma: no cover - optional dependency
 
 from mongoeco.core import codec
 from mongoeco.core.bson_scalars import (
+    BsonDateMillis,
     BsonDecimal128,
     BsonDouble,
     BsonInt32,
@@ -49,6 +51,16 @@ from mongoeco.types import (
 
 
 class DocumentCodecTests(unittest.TestCase):
+    def test_extreme_dates_round_trip_in_storage_but_fail_default_public_decode(self):
+        for milliseconds in (-(2**63), 2**63 - 1):
+            with self.subTest(milliseconds=milliseconds):
+                document = {"nested": [BsonDateMillis(milliseconds)]}
+                encoded = DocumentCodec.encode(document)
+                decoded = DocumentCodec.decode(encoded, preserve_bson_wrappers=True)
+                self.assertEqual(decoded, document)
+                with self.assertRaisesRegex(InvalidBSON, str(milliseconds)):
+                    DocumentCodec.apply_codec_options(decoded, codec_options=CodecOptions())
+
     def test_empty_array_decode_owns_its_public_container(self):
         original = []
         decoded = DocumentCodec.decode(DocumentCodec.encode(original))
