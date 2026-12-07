@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from tests.differential.collection_unacknowledged_cases import collection_write_concern
 from tests.differential.transaction_failure_cases import transaction_failure_states
 
 
@@ -723,9 +724,15 @@ def _aggregation_set_and_fill_paths(collection):
     conflict = [{"$set": {"m": 1, "m.c": 2}}]
     return {
         "empty_set": list(collection.aggregate([{"$set": {}}])),
-        "fill": list(collection.aggregate([{"$fill": {"sortBy": {"_id": 1}, "output": {"k": {}}}}])),
+        "fill": list(
+            collection.aggregate(
+                [{"$fill": {"sortBy": {"_id": 1}, "output": {"k": {}}}}]
+            )
+        ),
         "siblings": list(collection.aggregate([{"$set": {"m": {"b": 1}, "m.c": 2}}])),
-        "conflict": list(_write_error_code(lambda: list(collection.aggregate(conflict)))),
+        "conflict": list(
+            _write_error_code(lambda: list(collection.aggregate(conflict)))
+        ),
     }
 
 
@@ -735,11 +742,21 @@ def _aggregation_date_range(collection):
         str(index): {"$toDate": {"$toDecimal": text}}
         for index, text in enumerate(extrema)
     }
-    out = list(collection.aggregate([
-        {"$set": fields},
-        {"$project": {"_id": 0, "max": {"$toLong": "$0"}, "min": {"$toLong": "$1"},
-                      "type": {"$type": "$0"}}},
-    ]))
+    out = list(
+        collection.aggregate(
+            [
+                {"$set": fields},
+                {
+                    "$project": {
+                        "_id": 0,
+                        "max": {"$toLong": "$0"},
+                        "min": {"$toLong": "$1"},
+                        "type": {"$type": "$0"},
+                    }
+                },
+            ]
+        )
+    )
     invalid = [{"$project": {"d": {"$toDate": {"$toDecimal": "9223372036854775808"}}}}]
     try:
         list(collection.aggregate([{"$set": fields}]))
@@ -747,8 +764,11 @@ def _aggregation_date_range(collection):
         decode_error = type(error).__name__
     else:
         decode_error = None
-    return {"round_trip": out, "decode_error": decode_error,
-            "invalid": list(_write_error_code(lambda: list(collection.aggregate(invalid))))}
+    return {
+        "round_trip": out,
+        "decode_error": decode_error,
+        "invalid": list(_write_error_code(lambda: list(collection.aggregate(invalid)))),
+    }
 
 
 def _aggregation_absence_and_window(collection):
@@ -760,13 +780,17 @@ def _aggregation_absence_and_window(collection):
     }
     empty = [{"$match": {"_id": "missing"}}, invalid_window]
     return {
-        "bucket": list(collection.aggregate([
-            {"$bucketAuto": {"groupBy": "$absent", "buckets": 2}}
-        ])),
-        "push": list(collection.aggregate([
-            {"$group": {"_id": None, "values": {"$push": "$v"}}}
-        ])),
-        "window_empty": list(_write_error_code(lambda: list(collection.aggregate(empty)))),
+        "bucket": list(
+            collection.aggregate(
+                [{"$bucketAuto": {"groupBy": "$absent", "buckets": 2}}]
+            )
+        ),
+        "push": list(
+            collection.aggregate([{"$group": {"_id": None, "values": {"$push": "$v"}}}])
+        ),
+        "window_empty": list(
+            _write_error_code(lambda: list(collection.aggregate(empty)))
+        ),
     }
 
 
@@ -797,6 +821,11 @@ def _array_regex_selection(collection):
 
 
 REAL_PARITY_CASES: tuple[RealParityCase, ...] = (
+    RealParityCase(
+        name="collection_write_concern",
+        seed_documents=[{"_id": 0, "v": 0}],
+        action=collection_write_concern,
+    ),
     RealParityCase(
         name="transaction_failure_states",
         seed_documents=[{"_id": "seed"}],

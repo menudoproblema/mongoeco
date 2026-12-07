@@ -9,6 +9,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from mongoeco.api._async._active_operations import track_active_operation
+from mongoeco.api._async._write_concern import write_acknowledged
 from mongoeco.api.bson_input import (
     MAX_WRITE_BATCH_COUNT,
     MAX_WRITE_MESSAGE_BYTES,
@@ -28,7 +29,6 @@ from mongoeco.core.operation_context import ChangePublicationPolicy
 from mongoeco.engines.virtual_indexes import INDEX_DOCUMENT_ERROR_CODES
 from mongoeco.errors import (
     BulkWriteError,
-    ConfigurationError,
     DocumentValidationFailure,
     DuplicateKeyError,
     OperationFailure,
@@ -48,23 +48,6 @@ if TYPE_CHECKING:
     from mongoeco.api._async.collection import AsyncCollection
     from mongoeco.session import ClientSession
     from mongoeco.types import Document, DocumentId
-
-
-def insert_acknowledged(collection, session):
-    acknowledged = collection.write_concern.w != 0 or bool(
-        session is not None and session.in_transaction
-    )
-    if not acknowledged and session is not None:
-        concern = ", ".join(
-            f"{key}={value!r}"
-            for key, value in collection.write_concern.document.items()
-        )
-        message = (
-            "Explicit sessions are incompatible with unacknowledged "
-            f"write concern: WriteConcern({concern})"
-        )
-        raise ConfigurationError(message)
-    return acknowledged
 
 
 def record_insert_attempts(engine, amount: int) -> None:
@@ -87,7 +70,7 @@ async def execute_insert_many(  # noqa: PLR0913 - collection options
         message = "ordered must be a bool"
         raise TypeError(message)
     originals = collection._prepare_insert_documents(documents)
-    acknowledged = insert_acknowledged(collection, session)
+    acknowledged = write_acknowledged(collection, session)
     if not acknowledged and bypass_document_validation:
         # PyMongo raises this locally, before sending a bulk command.
         raise OperationFailure(

@@ -1165,6 +1165,93 @@
         "one",
         "two"
       ]
+    },
+    "collection_write_concern": {
+      "journal": "ConfigurationError",
+      "update_one": {
+        "acknowledged": false,
+        "matched_count": "InvalidOperation",
+        "modified_count": "InvalidOperation",
+        "upserted_id": "InvalidOperation"
+      },
+      "update_many": {
+        "acknowledged": false,
+        "matched_count": "InvalidOperation",
+        "modified_count": "InvalidOperation",
+        "upserted_id": "InvalidOperation"
+      },
+      "replace_one": {
+        "acknowledged": false,
+        "matched_count": "InvalidOperation",
+        "modified_count": "InvalidOperation",
+        "upserted_id": "InvalidOperation"
+      },
+      "acknowledged_update": {
+        "acknowledged": true,
+        "matched_count": {
+          "$numberInt": "1"
+        },
+        "modified_count": {
+          "$numberInt": "1"
+        },
+        "upserted_id": null
+      },
+      "delete_one": {
+        "acknowledged": false,
+        "deleted_count": "InvalidOperation"
+      },
+      "delete_many": {
+        "acknowledged": false,
+        "deleted_count": "InvalidOperation"
+      },
+      "bulk-True": {
+        "acknowledged": false,
+        "inserted_count": "InvalidOperation",
+        "matched_count": "InvalidOperation",
+        "modified_count": "InvalidOperation",
+        "deleted_count": "InvalidOperation",
+        "upserted_count": "InvalidOperation",
+        "upserted_ids": "InvalidOperation",
+        "bulk_api_result": {}
+      },
+      "bulk-False": {
+        "acknowledged": false,
+        "inserted_count": "InvalidOperation",
+        "matched_count": "InvalidOperation",
+        "modified_count": "InvalidOperation",
+        "deleted_count": "InvalidOperation",
+        "upserted_count": "InvalidOperation",
+        "upserted_ids": "InvalidOperation",
+        "bulk_api_result": {}
+      },
+      "invalid_filter": "TypeError",
+      "invalid_change": "ValueError",
+      "collation": "ConfigurationError",
+      "array_filters": "ConfigurationError",
+      "bypass": "OperationFailure",
+      "invalid_increment": {
+        "acknowledged": false,
+        "matched_count": "InvalidOperation",
+        "modified_count": "InvalidOperation",
+        "upserted_id": "InvalidOperation"
+      },
+      "find_update": null,
+      "find_replace": null,
+      "find_delete": null,
+      "documents": [
+        [
+          "first-False",
+          null
+        ],
+        [
+          "first-True",
+          null
+        ],
+        [
+          "last-False",
+          null
+        ]
+      ]
     }
   }
 }

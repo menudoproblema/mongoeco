@@ -27,7 +27,6 @@ from mongoeco.api._async._collection_bulk import (
 from mongoeco.api._async._collection_insert import (
     execute_insert_many,
     record_insert_attempts,
-    insert_acknowledged,
 )
 from mongoeco.api._async._collection_runtime import (
     CollectionRuntimeCoordinator,
@@ -37,6 +36,7 @@ from mongoeco.api._async._collection_watch import (
     create_change_stream_hub,
     open_collection_change_stream,
 )
+from mongoeco.api._async._write_concern import receive_write_reply, write_acknowledged
 from mongoeco.api._async._write_errors import (
     materialize_write_error,
     materialize_write_response,
@@ -854,7 +854,7 @@ class AsyncCollection:
     ) -> InsertOneResult[DocumentId]:
         self._ensure_session_active(session)
         original = self._prepare_insert_document(document)
-        acknowledged = insert_acknowledged(self, session)
+        acknowledged = write_acknowledged(self, session)
         request = {"insert": self.name, "ordered": True}
         if comment is not None:
             request["comment"] = comment
@@ -1086,6 +1086,8 @@ class AsyncCollection:
             comment=comment,
             session=session,
         )
+        if not result.acknowledged:
+            return result
         return BulkWriteResult(
             inserted_count=result.inserted_count,
             matched_count=result.matched_count,
@@ -1391,7 +1393,7 @@ class AsyncCollection:
         session: ClientSession | None = None,
         **kwargs: object,
     ) -> UpdateResult[DocumentId]:
-        result = await _collection_modify.update_one(
+        operation = _collection_modify.update_one(
             self,
             filter_spec,
             update_spec,
@@ -1408,6 +1410,9 @@ class AsyncCollection:
             session=session,
             extra_kwargs=kwargs,
         )
+        result = await receive_write_reply(self, session, operation)
+        if result is None:
+            return UpdateResult(0, 0, acknowledged=False)
         return self._to_public_update_result(result)
 
     async def update_many(
@@ -1427,7 +1432,7 @@ class AsyncCollection:
         session: ClientSession | None = None,
         **kwargs: object,
     ) -> UpdateResult[DocumentId]:
-        result = await _collection_modify.update_many(
+        operation = _collection_modify.update_many(
             self,
             filter_spec,
             update_spec,
@@ -1443,6 +1448,9 @@ class AsyncCollection:
             session=session,
             extra_kwargs=kwargs,
         )
+        result = await receive_write_reply(self, session, operation)
+        if result is None:
+            return UpdateResult(0, 0, acknowledged=False)
         return self._to_public_update_result(result)
 
     async def replace_one(
@@ -1461,7 +1469,7 @@ class AsyncCollection:
         session: ClientSession | None = None,
         **kwargs: object,
     ) -> UpdateResult[DocumentId]:
-        result = await _collection_modify.replace_one(
+        operation = _collection_modify.replace_one(
             self,
             filter_spec,
             replacement,
@@ -1476,6 +1484,9 @@ class AsyncCollection:
             session=session,
             extra_kwargs=kwargs,
         )
+        result = await receive_write_reply(self, session, operation)
+        if result is None:
+            return UpdateResult(0, 0, acknowledged=False)
         return self._to_public_update_result(result)
 
     async def find_one_and_update(
@@ -1499,7 +1510,7 @@ class AsyncCollection:
         session: ClientSession | None = None,
         **kwargs: object,
     ) -> Document | None:
-        result = await _collection_modify.find_one_and_update_outcome(
+        operation = _collection_modify.find_one_and_update_outcome(
             self,
             filter_spec,
             update_spec,
@@ -1519,6 +1530,9 @@ class AsyncCollection:
             session=session,
             extra_kwargs=kwargs,
         )
+        result = await receive_write_reply(self, session, operation)
+        if result is None:
+            return None
         response = _collection_modify.find_and_modify_response(result)
         return check_command_response(
             materialize_find_modify_response(
@@ -1545,7 +1559,7 @@ class AsyncCollection:
         session: ClientSession | None = None,
         **kwargs: object,
     ) -> Document | None:
-        result = await _collection_modify.find_one_and_replace_outcome(
+        operation = _collection_modify.find_one_and_replace_outcome(
             self,
             filter_spec,
             replacement,
@@ -1563,6 +1577,9 @@ class AsyncCollection:
             session=session,
             extra_kwargs=kwargs,
         )
+        result = await receive_write_reply(self, session, operation)
+        if result is None:
+            return None
         response = _collection_modify.find_and_modify_response(result)
         return check_command_response(
             materialize_find_modify_response(
@@ -1585,7 +1602,7 @@ class AsyncCollection:
         session: ClientSession | None = None,
         **kwargs: object,
     ) -> Document | None:
-        document = await _collection_modify.find_one_and_delete(
+        operation = _collection_modify.find_one_and_delete(
             self,
             filter_spec,
             filter=filter,
@@ -1599,6 +1616,9 @@ class AsyncCollection:
             session=session,
             extra_kwargs=kwargs,
         )
+        document = await receive_write_reply(self, session, operation)
+        if document is None:
+            return None
         response = FindAndModifyCommandResult(
             last_error_object=FindAndModifyLastErrorObject(
                 count=0 if document is None else 1
@@ -1623,7 +1643,7 @@ class AsyncCollection:
         session: ClientSession | None = None,
         **kwargs: object,
     ) -> DeleteResult:
-        return await _collection_modify.delete_one(
+        operation = _collection_modify.delete_one(
             self,
             filter_spec,
             filter=filter,
@@ -1634,6 +1654,8 @@ class AsyncCollection:
             session=session,
             extra_kwargs=kwargs,
         )
+        result = await receive_write_reply(self, session, operation)
+        return DeleteResult(0, acknowledged=False) if result is None else result
 
     async def delete_many(
         self,
@@ -1647,7 +1669,7 @@ class AsyncCollection:
         session: ClientSession | None = None,
         **kwargs: object,
     ) -> DeleteResult:
-        return await _collection_modify.delete_many(
+        operation = _collection_modify.delete_many(
             self,
             filter_spec,
             filter=filter,
@@ -1658,6 +1680,8 @@ class AsyncCollection:
             session=session,
             extra_kwargs=kwargs,
         )
+        result = await receive_write_reply(self, session, operation)
+        return DeleteResult(0, acknowledged=False) if result is None else result
 
     async def count_documents(
         self,

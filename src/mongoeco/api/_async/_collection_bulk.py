@@ -10,6 +10,10 @@ from mongoeco.api._async._write_command_validation import (
     validate_delete_command_shapes,
     validate_update_command_shapes,
 )
+from mongoeco.api._async._write_concern import (
+    validate_unacknowledged_options,
+    write_acknowledged,
+)
 from mongoeco.api._async._write_failures import record_write_failure
 from mongoeco.api._command_bson import command_boolean
 from mongoeco.api.admin_parsing import normalize_command_ordered
@@ -271,7 +275,14 @@ class BulkWritePreparationContext:
 
 
 def _encoded_bulk_batches(  # noqa: PLR0913 - one command header owns its frame sequence
-    collection, requests, *, ordered, comment, let, bypass_document_validation
+    collection,
+    requests,
+    *,
+    ordered,
+    comment,
+    let,
+    bypass_document_validation,
+    acknowledged=True,
 ):
     for batch in _classic_bulk_batches(requests, ordered=ordered):
         family = _bulk_family(batch[0].request)
@@ -301,11 +312,13 @@ def _encoded_bulk_batches(  # noqa: PLR0913 - one command header owns its frame 
         offset = 0
         for header, specs in iter_bson_write_frames(
             command,
-            operations(),
+            list(operations()) if ordered and not acknowledged else operations(),
+            acknowledged=acknowledged,
             codec_options=collection._codec_options,
             sequence_name=sequence,
             dialect=collection._mongodb_dialect.key,
-            max_message_size=_CLASSIC_BULK_MESSAGE_LIMIT - _CLASSIC_BULK_SESSION_BYTES,
+            max_message_size=_CLASSIC_BULK_MESSAGE_LIMIT
+            - (_CLASSIC_BULK_SESSION_BYTES if acknowledged else 0),
         ):
             frame = batch[offset : offset + len(specs)]
             offset += len(specs)
@@ -437,6 +450,22 @@ async def execute_bulk_write(
         collection, list(requests)
     ).prepare()
     collection._ensure_session_active(session)
+    acknowledged = write_acknowledged(collection, session)
+    if not acknowledged:
+        for item in prepared_requests:
+            request = item.request
+            validate_unacknowledged_options(
+                collection._mongodb_dialect,
+                collation=getattr(request, "collation", None),
+                array_filters=getattr(request, "array_filters", None),
+                sort=getattr(request, "sort", None),
+            )
+        if bypass_document_validation:
+            message = (
+                "Cannot set bypass_document_validation with "
+                "unacknowledged write concern"
+            )
+            raise OperationFailure(message, code=None)
     normalized_bulk_let = let
 
     inserted_count = 0
@@ -454,12 +483,20 @@ async def execute_bulk_write(
         comment=comment,
         let=let,
         bypass_document_validation=bypass_document_validation,
+        acknowledged=acknowledged,
     ):
         if stop:
             break
-        batch_comment, normalized_bulk_let, batch_bypass, frame_ordered = (
-            _admit_bulk_batch(collection, batch, encoded)
-        )
+        try:
+            batch_comment, normalized_bulk_let, batch_bypass, frame_ordered = (
+                _admit_bulk_batch(collection, batch, encoded)
+            )
+        except OperationFailure:
+            if acknowledged:
+                raise
+            if ordered:
+                break
+            continue
         batch_context = None
         command_failure = None
         for prepared in batch:
@@ -609,10 +646,15 @@ async def execute_bulk_write(
                     break
 
         if command_failure is not None:
-            raise command_failure
+            if acknowledged:
+                raise command_failure
+            if ordered:
+                break
         if stop:
             break
 
+    if not acknowledged:
+        return BulkWriteResult(0, 0, 0, 0, 0, {}, acknowledged=False)
     result = BulkWriteResult(
         inserted_count=inserted_count,
         matched_count=matched_count,

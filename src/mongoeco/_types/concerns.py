@@ -7,6 +7,9 @@ from enum import Enum, IntEnum
 from typing import TYPE_CHECKING, Callable, Self, Sequence
 
 
+from mongoeco.errors import ConfigurationError
+
+
 def _require_non_bool_int(value: object, field_name: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool):
         raise TypeError(f"{field_name} must be an int")
@@ -39,6 +42,9 @@ class WriteConcern:
                 raise TypeError("w must be an int, string, or None")
         if j is not None and not isinstance(j, bool):
             raise TypeError("j must be a bool or None")
+        if w == 0 and j:
+            message = "Cannot set w to 0 and j to True"
+            raise ConfigurationError(message)
         if wtimeout is not None:
             wtimeout = _require_non_bool_int(wtimeout, "wtimeout")
             if wtimeout < 0:

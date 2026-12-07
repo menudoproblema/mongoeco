@@ -373,12 +373,22 @@ def encode_operation_bson(options, *, codec_options):
 
 
 def encode_write_operation_bson(  # noqa: PLR0913 - command grammar and codec boundary
-    options, *, codec_options, database, collection, change, find_modify=False
+    options,
+    *,
+    codec_options,
+    database,
+    collection,
+    change,
+    find_modify=False,
+    write_concern=None,
 ):
     """Encode the actual command header and entry, preserving client error order."""
     modifying = change in {"update", "update_many", "replacement"}
     name = "findAndModify" if find_modify else "update" if modifying else "delete"
-    header = {name: collection}
+    header = {
+        name: collection,
+        **({"writeConcern": write_concern} if write_concern is not None else {}),
+    }
     if find_modify:
         header["query"] = options["filter_spec"]
         header["new"] = options.get("return_document", False)
@@ -428,7 +438,10 @@ def encode_write_operation_bson(  # noqa: PLR0913 - command grammar and codec bo
     if not find_modify:
         header[_WRITE_SEQUENCES[name]] = [item]
     encoded = encode_bson_request(
-        header, codec_options=codec_options, command_database=database
+        header,
+        codec_options=codec_options,
+        command_database=database,
+        acknowledged=write_concern is None,
     )
     entry = encoded if find_modify else encoded[_WRITE_SEQUENCES[name]][0]
     result = dict(options)

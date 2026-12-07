@@ -3,6 +3,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
+from mongoeco.api._async._write_concern import (
+    validate_unacknowledged_options,
+    write_acknowledged,
+)
 from mongoeco.api._async._write_errors import (
     find_modify_errors,
     validate_classic_update_sort,
@@ -97,6 +101,18 @@ def _index_document(value, *, hint=False):
     return dict(normalize_sort_spec(value))
 
 
+def _operation_write_concern(collection, options, *, find_modify):
+    acknowledged = write_acknowledged(collection, options.get("session"))
+    if not acknowledged:
+        validate_unacknowledged_options(
+            collection._mongodb_dialect,
+            collation=options.get("collation"),
+            array_filters=options.get("array_filters"),
+            sort=None if find_modify else options.get("sort"),
+        )
+    return None if acknowledged else collection.write_concern.document
+
+
 def _admit_write_options(  # noqa: PLR0912 - native validation/session phases
     collection,
     options,
@@ -176,6 +192,9 @@ def _admit_write_options(  # noqa: PLR0912 - native validation/session phases
         collection=collection.name,
         change=change,
         find_modify=find_modify,
+        write_concern=_operation_write_concern(
+            collection, options, find_modify=find_modify
+        ),
     )
     if "bypass_document_validation" in encoded:
         value = encoded["bypass_document_validation"]
@@ -324,7 +343,8 @@ async def update_one(
     if server_command:
         collection._ensure_session_active(session)
     operation = _compile_write_statement(
-        collection, session,
+        collection,
+        session,
         filter_spec,
         collation=options.get("collation"),
         sort=options.get("sort"),
@@ -419,7 +439,8 @@ async def update_many(
     if server_command:
         collection._ensure_session_active(session)
     operation = _compile_write_statement(
-        collection, session,
+        collection,
+        session,
         filter_spec,
         collation=options.get("collation"),
         array_filters=options.get("array_filters"),
@@ -545,7 +566,8 @@ async def replace_one(
     if server_command:
         collection._ensure_session_active(session)
     operation = _compile_write_statement(
-        collection, session,
+        collection,
+        session,
         filter_spec,
         collation=options.get("collation"),
         sort=options.get("sort"),
@@ -663,7 +685,8 @@ async def find_one_and_update_outcome(
     if server_command:
         collection._ensure_session_active(session)
     operation = _compile_write_statement(
-        collection, session,
+        collection,
+        session,
         filter_spec,
         collation=options.get("collation"),
         sort=options.get("sort"),
@@ -775,7 +798,8 @@ async def find_one_and_replace_outcome(
     if server_command:
         collection._ensure_session_active(session)
     operation = _compile_write_statement(
-        collection, session,
+        collection,
+        session,
         filter_spec,
         collation=options.get("collation"),
         sort=options.get("sort"),
@@ -877,7 +901,8 @@ async def find_one_and_delete(
     if server_command:
         collection._ensure_session_active(session)
     operation = _compile_write_statement(
-        collection, session,
+        collection,
+        session,
         filter_spec,
         collation=options.get("collation"),
         sort=options.get("sort"),
@@ -946,7 +971,8 @@ async def delete_one(
     if server_command:
         collection._ensure_session_active(session)
     operation = _compile_write_statement(
-        collection, session,
+        collection,
+        session,
         filter_spec,
         collation=options.get("collation"),
         hint=options.get("hint"),
@@ -1014,7 +1040,8 @@ async def delete_many(
     if server_command:
         collection._ensure_session_active(session)
     operation = _compile_write_statement(
-        collection, session,
+        collection,
+        session,
         filter_spec,
         collation=options.get("collation"),
         hint=options.get("hint"),

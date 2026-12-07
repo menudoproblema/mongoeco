@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any
 
 from mongoeco._types.documents import BulkWriteErrorDetails, UpsertedWriteEntry
+from mongoeco.errors import InvalidOperation
 
 
 type Document = dict[str, Any]
@@ -93,8 +94,42 @@ class InsertManyResult[T]:
     acknowledged: bool = True
 
 
-@dataclass(frozen=True, slots=True)
-class UpdateResult[T]:
+class _WriteResult:
+    __slots__ = ()
+    acknowledged: bool
+
+    def __getattribute__(self, name: str):
+        if name in _REPLY_FIELDS and not object.__getattribute__(self, "acknowledged"):
+            message = f"A value for {name} is unavailable for an unacknowledged write"
+            raise InvalidOperation(message)
+        return object.__getattribute__(self, name)
+
+    def __repr__(self):
+        if self.acknowledged:
+            values = ", ".join(
+                f"{f.name}={getattr(self, f.name)!r}" for f in fields(self)
+            )
+        else:
+            values = "acknowledged=False"
+        return f"{type(self).__name__}({values})"
+
+
+_REPLY_FIELDS = frozenset(
+    {
+        "inserted_count",
+        "matched_count",
+        "modified_count",
+        "upserted_id",
+        "did_upsert",
+        "deleted_count",
+        "upserted_count",
+        "upserted_ids",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class UpdateResult[T](_WriteResult):
     matched_count: int
     modified_count: int
     upserted_id: T | None = None
@@ -104,18 +139,18 @@ class UpdateResult[T]:
     def __post_init__(self) -> None:
         # Older SPI v2 engines express an upsert by its non-null ID alone.
         # A null ID needs the explicit flag while preserving those constructors.
-        if self.upserted_id is not None:
+        if self.acknowledged and self.upserted_id is not None:
             object.__setattr__(self, "did_upsert", True)
 
 
-@dataclass(frozen=True, slots=True)
-class DeleteResult:
+@dataclass(frozen=True, slots=True, repr=False)
+class DeleteResult(_WriteResult):
     deleted_count: int
     acknowledged: bool = True
 
 
-@dataclass(frozen=True, slots=True)
-class BulkWriteResult[T]:
+@dataclass(frozen=True, slots=True, repr=False)
+class BulkWriteResult[T](_WriteResult):
     inserted_count: int
     matched_count: int
     modified_count: int
@@ -126,6 +161,8 @@ class BulkWriteResult[T]:
 
     @property
     def bulk_api_result(self) -> dict[str, object]:
+        if not self.acknowledged:
+            return {}
         return BulkWriteErrorDetails(
             write_errors=[],
             inserted_count=self.inserted_count,
