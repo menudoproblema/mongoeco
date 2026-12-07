@@ -15,7 +15,7 @@ from mongoeco.core.aggregation.spill import AggregationGroupSpool
 from mongoeco.core.codec import DocumentCodec
 from mongoeco.engines import MemoryEngine, SQLiteEngine
 
-from tests.differential._real_parity_base import _normalize
+from tests.differential._real_parity_base import _assert_native_observation, _normalize
 from tests.differential.semantic_bson_consumer_cases import (
     COLLATION,
     VALUES,
@@ -63,7 +63,7 @@ def test_native_groups_and_physical_representatives_with_forced_spill(
                     )
 
             actual = asyncio.run(run())
-        assert _normalize(actual) == _normalize(expected)
+        _assert_native_observation(actual, expected, corpus="bson_consumer", name=name)
         assert bool(opened.call_count) == (threshold is not None)
 
 
