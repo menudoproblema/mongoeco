@@ -54,6 +54,7 @@ from mongoeco.errors import (
 from mongoeco.session import ClientSession  # noqa: TC001
 from mongoeco.session_guards import (
     check_transaction_command,
+    check_transaction_pipeline,
     ensure_session_can_use_engine,
     transaction_statement,
 )
@@ -1679,27 +1680,23 @@ class AsyncDatabaseCommandService:
         cursor_response=None,
     ):
         prepared = isinstance(command, self.AdminCommand)
-        statement_session = None
+        statement_session = session
+        pipeline = None
         if session is not None and session.in_transaction:
             self._ensure_session_can_use_engine(session)
-            name = (
-                command.command_name
-                if prepared
-                else next(
-                    iter(normalize_command_document(command, command_options or {}))
-                )
+            spec = command.spec if prepared else normalize_command_document(
+                command, command_options or {}
             )
+            name = command.command_name if prepared else next(iter(spec))
             check_transaction_command(name, in_transaction=True)
-            if name in {
-                "find",
-                "aggregate",
-                "update",
-                "delete",
-                "findAndModify",
-                "createIndexes",
-            }:
-                statement_session = session
+            if name == "aggregate":
+                pipeline = spec.get("pipeline")
+            elif name == "insert":
+                # Insert owns its statement boundary after frame admission.
+                statement_session = None
         with transaction_statement(self._engine, statement_session):
+            if pipeline is not None:
+                check_transaction_pipeline(pipeline, session)
             parsed = (
                 command
                 if prepared

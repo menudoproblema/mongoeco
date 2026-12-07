@@ -48,7 +48,7 @@ def transaction_statement(engine, session):
 
 
 def check_transaction_command(command: str, *, in_transaction: bool) -> None:
-    if in_transaction and command in {"explain", "count"}:
+    if in_transaction and command in {"explain", "count", "drop", "renameCollection"}:
         message = f"Cannot run '{command}' in a multi-document transaction."
         if command == "count":
             message += (
@@ -56,3 +56,12 @@ def check_transaction_command(command: str, *, in_transaction: bool) -> None:
                 "for a recommended alternative."
             )
         raise server_error(message, code=263, scope=ErrorScope.COMMAND)
+
+
+def check_transaction_pipeline(pipeline, session) -> None:
+    if getattr(session, "in_transaction", False) and isinstance(pipeline, list):
+        for stage in pipeline:
+            if isinstance(stage, dict) and ("$out" in stage or "$merge" in stage):
+                operator = next(iter(stage))
+                message = f"{operator} is not allowed in a transaction"
+                raise server_error(message, code=263, scope=ErrorScope.COMMAND)

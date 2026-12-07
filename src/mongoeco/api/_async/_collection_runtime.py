@@ -582,7 +582,11 @@ class CollectionRuntimeCoordinator:
             for item in documents
         ]
         try:
-            with self._engine_change_delivery_scope(operation_context):
+            # Batch preflight may reject an untouched frame. Its caller owns
+            # statement failure once it can identify the first failed item.
+            with change_delivery_scope(
+                self._engine_spi, self._collection._change_hub, session=session
+            ):
                 return await self._engine_spi.insert_many_outcomes(
                     self._collection._db_name,
                     self._collection._collection_name,

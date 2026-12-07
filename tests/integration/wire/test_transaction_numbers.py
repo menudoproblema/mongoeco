@@ -13,6 +13,7 @@ from mongoeco.wire.connections import WireConnectionContext
 
 from tests.differential._real_parity_base import _decode_capture
 from tests.differential.transaction_failure_cases import transaction_failure_states
+from tests.differential.transaction_statement_cases import transaction_statement_effects
 
 
 pymongo = pytest.importorskip("pymongo")
@@ -305,16 +306,19 @@ async def test_explain_rejection_leaves_transaction_participation_intact(engine)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("engine", [MemoryEngine, SQLiteEngine])
-async def test_statement_errors_match_replica_set_over_wire(engine):
+@pytest.mark.parametrize(
+    "observe", [transaction_failure_states, transaction_statement_effects]
+)
+async def test_statement_errors_match_replica_set_over_wire(engine, observe):
     async with AsyncMongoEcoProxyServer(engine=engine()) as proxy:
 
         def exercise():
             expected = _decode_capture(
                 Path("tests/fixtures/differential_replay_golden.json").read_text()
-            )["cases"]["transaction_failure_states"]
+            )["cases"][observe.__name__]
             with pymongo.MongoClient(proxy.address.uri) as client:
                 coll = client.txn.states
                 coll.insert_one({"_id": "seed"})
-                assert transaction_failure_states(coll) == expected
+                assert observe(coll) == expected
 
         await asyncio.to_thread(exercise)

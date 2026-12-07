@@ -581,13 +581,14 @@ async def replace_one(
     operation = await _bind_execution_context(
         operation, collection, session=session, change_operation_type="replace"
     )
-    upsert_seed = (
-        collection._build_upsert_replacement_document(
-            operation.filter_spec, replacement
+    with transaction_statement(collection._engine, session):
+        upsert_seed = (
+            collection._build_upsert_replacement_document(
+                operation.filter_spec, replacement
+            )
+            if upsert
+            else None
         )
-        if upsert
-        else None
-    )
     captured = await collection._engine_update_with_operation(
         operation,
         upsert=upsert,
@@ -815,13 +816,14 @@ async def find_one_and_replace_outcome(
         operation, collection, session=session, change_operation_type="replace"
     )
 
-    upsert_seed = (
-        collection._build_upsert_replacement_document(
-            operation.filter_spec, replacement
+    with transaction_statement(collection._engine, session):
+        upsert_seed = (
+            collection._build_upsert_replacement_document(
+                operation.filter_spec, replacement
+            )
+            if upsert
+            else None
         )
-        if upsert
-        else None
-    )
     captured = await collection._engine_update_with_operation(
         operation,
         upsert=upsert,
