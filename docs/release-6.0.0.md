@@ -28,7 +28,7 @@ fechas BSON en cálculos intermedios incluso fuera del rango de `datetime`.
 
 En SQLite, `count_documents({"_id": 7})` aprovecha el índice de identidad
 BSON desde el primer conteo. Las claves antiguas y las posibles colisiones
-se comprueban con la igualdad de la colección (`fd8838b8`). En agregación,
+se comprueban con la igualdad de la colección (`edcafd54`). En agregación,
 `$push` y `$addToSet` omiten un valor ausente y conservan un nulo explícito.
 Una expresión `$$REMOVE` produce un valor ausente en ambos acumuladores
-(`3752f621`).
+(`5f3e87bc`).

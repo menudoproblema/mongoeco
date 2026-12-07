@@ -1134,18 +1134,18 @@ al push. El resultado histórico corresponde al rango indicado arriba.
 
 ## Correcciones sobre fc721f3b antes de 6.0
 
-El candidato de código `0972d09f` incorpora las correcciones siguientes.
+Las revisiones siguientes forman el historial local preparado para integración.
 Las capturas de servidor se hicieron con PyMongo 4.20.2 y procesos locales de
 MongoDB 7.0.43, 8.0.32 y 9.0.2. El corpus diferencial conserva los casos y
 la captura reproducible del dialecto 8.0.
 
 | Área | Reproducción y resultado local |
 |---|---|
-| Transacciones | En `b5a4f0ef`, 15 secuencias cubren la ejecución de la sentencia, la admisión del comando, DDL, la operación siguiente y el commit. El focal de reintento inyecta la pérdida de respuesta antes y después del commit físico. |
-| Selección y lotes | `8e998591` distingue «a1b» de «adb» en lectura, modificación y borrado. `ec5c770f`, `bee8c6f0` y `0972d09f` cubren 90 IDs con 64 parámetros, 1.001 predicados y una conexión que limita la profundidad a 10. |
-| TTL y concurrencia | `43621579` conserva la propiedad del escritor después de una mutación sin filas. `db17f098` permite leer durante la contención por TTL. `5eec2e1d` evita el 112 espurio tras una purga concurrente. En `f29eb342`, cuatro clientes Memory aplican 200 incrementos a cada uno de 300 documentos. |
-| Fachada y agregación | `9242dbfd` coincide con las 19 observaciones nativas de resultados y efectos de `w=0`. `880609c0` cubre el lenguaje local de `$where`. `a1938b3b` conserva los extremos de fecha BSON, los ausentes y la validación de ventanas vacías. `4f8be618` corrige el consumo directo del cursor con `next`. |
-| Trabajo de SQLite | `e64caacf` reduce de tres a uno los escaneos de tipos al abrir tres cursores sobre una vista reutilizable. `a216593f` usa un parámetro para el conjunto de un `$in` escalar ancho. `4de2fda0` evita consultas de catálogo y limpieza de índices por fila en lotes sin índices secundarios. `e53eded0` reutiliza la validación de los documentos anidados. |
+| Transacciones | En `ecad21bd`, 15 secuencias cubren la ejecución de la sentencia, la admisión del comando, DDL, la operación siguiente y el commit. El focal de reintento inyecta la pérdida de respuesta antes y después del commit físico. |
+| Selección y lotes | `f8327234` distingue «a1b» de «adb» en lectura, modificación y borrado. `a07effea`, `f8556277` y `a5e153e0` cubren 90 IDs con 64 parámetros, 1.001 predicados y una conexión que limita la profundidad a 10. |
+| TTL y concurrencia | `f3c1d6a3` conserva la propiedad del escritor después de una mutación sin filas. `62766f88` permite leer durante la contención por TTL. `e3ac80ec` evita el 112 espurio tras una purga concurrente. En `4ba6aa6c`, cuatro clientes Memory aplican 200 incrementos a cada uno de 300 documentos. |
+| Fachada y agregación | `8579591e` coincide con las 19 observaciones nativas de resultados y efectos de `w=0`. `f734114e` cubre el lenguaje local de `$where`. `265f56dd` conserva los extremos de fecha BSON, los ausentes y la validación de ventanas vacías. `4c3ecc6d` corrige el consumo directo del cursor con `next`. |
+| Trabajo de SQLite | `1a4a11b5` reduce de tres a uno los escaneos de tipos al abrir tres cursores sobre una vista reutilizable. `f3ad3bf7` usa un parámetro para el conjunto de un `$in` escalar ancho. `677acfc3` evita consultas de catálogo y limpieza de índices por fila en lotes sin índices secundarios. `07ed6b2a` reutiliza la validación de los documentos anidados. |
 | Reapertura | Un fichero escrito por 5.2 con un UUID estándar y un índice secundario único se abrió dos veces en 6.0. Se comprobó el índice, el subtipo 4, la igualdad por UUID y la identidad de las filas físicas antes y después. El focal de identidad cubre interrupción y reintento del backfill, filas antiguas y escritura externa. |
 
 La prueba de UUID con longitudes irregulares presentó 24 fallos en el entorno
@@ -1153,3 +1153,18 @@ de desarrollo con PyMongo 4.19.0. Las 24 combinaciones pasaron con 4.20.2.
 En la misma instalación de Python y de herramientas, seleccionar solo los
 módulos del SDK 4.19.0 volvió a producir el fallo en la primera combinación.
 La captura del corpus corresponde al SDK fijado en CI.
+
+La actualización de una fila que ya contiene el valor solicitado conserva
+su instantánea de lectura. En `2bbdc5da`, SQLite comprueba la disponibilidad
+del escritor desde la conexión principal cuando una transacción ha intentado
+una escritura sin cambiar filas. La prueba incluye un escritor externo que
+termina mientras la sesión de solo lectura permanece abierta. El ensayo de
+catálogo `b780a7b2` comprueba la publicación del índice en una colección nueva
+y su ausencia tras abortar. El corpus de los tres servidores cubre el error
+263 al crear un índice nuevo en una colección existente.
+
+En dos pasadas de SQLite en fichero con 8.000 documentos, el primer conteo
+por identidad tras abrir un cursor tuvo una mediana de 18,86 ms en 5.2,
+25,12 ms en la base auditada y 0,38 ms con `edcafd54`. Los p95 fueron
+19,71, 25,69 y 0,39 ms. El focal de trabajo cuenta dos deserializaciones
+en tres consultas que antes deserializaban 1.200 documentos.
