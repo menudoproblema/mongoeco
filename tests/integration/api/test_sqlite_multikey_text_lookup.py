@@ -87,13 +87,8 @@ def test_query_returns_same_ids_with_index_without_index_and_without_pushdown(
             reference, reference_steps, _ = engine.observed(coll)
         assert reference == expected
         assert not any("multikey_entries" in step for step in reference_steps)
-        if dialect == "9.0":
-            assert not any("multikey_entries" in step for step in indexed_steps)
-        else:
-            assert any(
-                "type_score=? AND element_key=?" in step for step in indexed_steps
-            )
-            assert not any("CORRELATED" in step for step in indexed_steps)
+        assert any("type_score=? AND element_key=?" in step for step in indexed_steps)
+        assert not any("CORRELATED" in step for step in indexed_steps)
 
 
 def test_doubling_indexed_corpus_does_linear_sqlite_work(tmp_path):

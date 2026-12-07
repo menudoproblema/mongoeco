@@ -80,7 +80,7 @@ def test_type_queries_reach_exact_sql_or_declared_dialect_fallback(
             actual = [d["_id"] for d in collection.find(query, sort=[("_id", 1)])]
         engine._connection.set_trace_callback(None)
         assert actual == expected
-        assert (matcher.call_count == 0) == (dialect in {"7.0", "8.0"})
+        assert matcher.call_count == 0
         assert any(
             sql.lstrip().startswith("SELECT")
             and re.search(r"\b(?:documents\.)?document\b", sql.partition("FROM")[0])

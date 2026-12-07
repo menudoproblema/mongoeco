@@ -128,3 +128,25 @@ def test_first_match_respects_budget_and_explicit_order(dialect):
             assert coll.find_one(50)["k"] == -1
         finally:
             conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, old)
+
+
+@pytest.mark.parametrize("array", [False, True])
+def test_regex_suffix_checks_bytes_after_embedded_nul(array):
+    values = ["foo\0tail", "foo\n\0tail", "\0foo", "\0foo\n", "foo\n"]
+    with MongoClient(SQLiteEngine()) as client:
+        coll = client.db.items
+        coll.insert_many(
+            [
+                {"_id": i, "v": [value] if array else value}
+                for i, value in enumerate(values)
+            ]
+        )
+        regex = {"$regex": "foo$"}
+        query = {"v": {"$elemMatch": regex} if array else regex}
+        expected = [2, 3, 4]
+        assert [row["_id"] for row in coll.find(query).sort("_id")] == expected
+        assert coll.update_many(query, {"$set": {"seen": True}}).modified_count == len(
+            expected
+        )
+        assert coll.delete_many(query).deleted_count == len(expected)
+        assert [row["_id"] for row in coll.find().sort("_id")] == [0, 1]

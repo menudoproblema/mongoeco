@@ -562,6 +562,11 @@ def _translate_all_condition(
     return array_clause, params
 
 
+def _regex_suffix_sql(value_expr: str) -> str:
+    # SQLite's text substr stops at NUL. BSON strings may contain NUL.
+    return f"substr(CAST({value_expr} AS BLOB), -length(?)) = ?"
+
+
 def _translate_json_each_value_plan(plan: QueryNode) -> SqlFragment | None:
     match plan:
         case EqualsCondition(field='value', value=value):
@@ -599,17 +604,16 @@ def _translate_json_each_value_plan(plan: QueryNode) -> SqlFragment | None:
                 )
             if mode == 'prefix':
                 return (
-                    f"json_each.type = 'text' AND substr({value_expr}, 1, length(?)) = ?",
-                    [literal_param, literal_param],
+                    f"json_each.type = 'text' AND instr({value_expr}, ?) = 1",
+                    [literal_param],
                 )
             if mode == 'suffix':
+                ending = literal.encode()
+                final_lf = ending + b"\n"
+                suffix = _regex_suffix_sql(value_expr)
                 return (
-                    (
-                        "json_each.type = 'text' AND "
-                        f"(substr({value_expr}, -length(?)) = ? "
-                        f"OR substr({value_expr}, -length(?)) = ?)"
-                    ),
-                    [literal, literal, literal + "\n", literal + "\n"],
+                    f"json_each.type = 'text' AND ({suffix} OR {suffix})",
+                    [ending, ending, final_lf, final_lf],
                 )
             if mode == 'contains':
                 return (

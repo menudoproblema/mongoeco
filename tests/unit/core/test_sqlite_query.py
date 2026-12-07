@@ -249,8 +249,8 @@ class SQLiteQueryTranslationTests(unittest.TestCase):
                 RegexCondition('value', '^Ada', '')
             ),
             (
-                "json_each.type = 'text' AND substr(json_each.value, 1, length(?)) = ?",
-                ['Ada', 'Ada'],
+                "json_each.type = 'text' AND instr(json_each.value, ?) = 1",
+                ['Ada'],
             ),
         )
         self.assertEqual(
@@ -259,11 +259,11 @@ class SQLiteQueryTranslationTests(unittest.TestCase):
             ),
             (
                 (
-                     "json_each.type = 'text' AND "
-                    "(substr(json_each.value, -length(?)) = ? "
-                    "OR substr(json_each.value, -length(?)) = ?)"
+                    "json_each.type = 'text' AND "
+                    "(substr(CAST(json_each.value AS BLOB), -length(?)) = ? "
+                    "OR substr(CAST(json_each.value AS BLOB), -length(?)) = ?)"
                 ),
-                ['Ada', 'Ada', 'Ada\n', 'Ada\n'],
+                [b'Ada', b'Ada', b'Ada\n', b'Ada\n'],
             ),
         )
         self.assertEqual(

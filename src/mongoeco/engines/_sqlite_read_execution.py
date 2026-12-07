@@ -16,7 +16,11 @@ from mongoeco.engines.sqlite_planner import (
     SQLiteReadExecutionPlan,
     compile_sqlite_read_execution_plan,
 )
-from mongoeco.engines.sqlite_query import json_path_for_field, parse_safe_literal_regex
+from mongoeco.engines.sqlite_query import (
+    _regex_suffix_sql,
+    json_path_for_field,
+    parse_safe_literal_regex,
+)
 
 if TYPE_CHECKING:
     from mongoeco.compat import MongoDialect
@@ -280,23 +284,18 @@ def plan_find_semantics_sync(
                         literal_param, literal_param + "\n"
                     )
                 elif mode == "suffix":
+                    ending = literal_param.encode()
+                    final_lf = ending + b"\n"
+                    suffix = _regex_suffix_sql(value_expr)
                     sql = (
                         "SELECT document FROM documents "
                         "WHERE db_name = ? AND coll_name = ? "
                         "AND json_type(document, ?) = 'text' "
-                        f"AND (substr({value_expr}, -length(?)) = ? "
-                        f"OR substr({value_expr}, -length(?)) = ?)"
+                        f"AND ({suffix} OR {suffix})"
                     )
                     params = (
-                        db_name,
-                        coll_name,
-                        path,
-                        path,
-                        literal_param,
-                        literal_param,
-                        path,
-                        literal_param + "\n",
-                        literal_param + "\n",
+                        db_name, coll_name, path, path, ending, ending,
+                        path, final_lf, final_lf,
                     )
                 elif mode == "contains":
                     sql = (
@@ -311,16 +310,9 @@ def plan_find_semantics_sync(
                         "SELECT document FROM documents "
                         "WHERE db_name = ? AND coll_name = ? "
                         "AND json_type(document, ?) = 'text' "
-                        f"AND substr({value_expr}, 1, length(?)) = ?"
+                        f"AND instr({value_expr}, ?) = 1"
                     )
-                    params = (
-                        db_name,
-                        coll_name,
-                        path,
-                        path,
-                        literal_param,
-                        literal_param,
-                    )
+                    params = (db_name, coll_name, path, path, literal_param)
                 if semantics.limit is not None:
                     sql += f" LIMIT {int(semantics.limit)}"
                 return SQLiteReadExecutionPlan(
