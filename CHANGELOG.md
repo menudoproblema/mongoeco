@@ -12,9 +12,9 @@ usa Semantic Versioning.
 
 ### Changed
 
-- **Breaking change.** Local `$where` predicates now run in a bounded interpreter. Python callables are rejected.
-  Replace `{"$where": lambda doc: doc["age"] < 18}` with
-  `{"age": {"$lt": 18}}` for numeric ages. See the [6.0 migration guide](docs/migrating-to-6.0.md).
+- **Breaking change.** Local `$where` predicates now run in a bounded interpreter. The evaluator rejects Python callables and
+  expressions using list membership. For a numeric scalar field, replace
+  `{"$where": "this.age in [12, 15]"}` with `{"age": {"$in": [12, 15]}}`. See the [6.0 migration guide](docs/migrating-to-6.0.md).
 - File-backed SQLite transactions use separate WAL connections. Readers can
   retain their snapshot while a writer commits. Ordinary writes on the same
   engine wait for the active writer, including writes to a different record.

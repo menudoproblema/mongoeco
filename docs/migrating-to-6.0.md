@@ -2,19 +2,24 @@
 
 ## Consultas con predicados Python
 
-En 5.2, la API directa aceptaba funciones Python como valor de `$where`.
-En 6.0 se rechazan al preparar el filtro. Si los documentos tienen un campo
-numérico `age`, esta consulta de 5.2
+En 5.2, una colección admitía expresiones de texto como la pertenencia
+a una lista. En 6.0, el intérprete de `$where` rechaza esa sintaxis. Para
+documentos con un campo numérico escalar `age`, esta consulta de 5.2
 
 ```python
-users.find({"$where": lambda doc: doc["age"] < 18})
+users.find({"$where": "this.age in [12, 15]"})
 ```
 
-se puede escribir así en 6.0
+se escribe así en 6.0
 
 ```python
-users.find({"age": {"$lt": 18}})
+users.find({"age": {"$in": [12, 15]}})
 ```
+
+El evaluador local de 5.2 también admitía funciones Python. Al pasar una
+función a una colección con el SDK instalado, la codificación BSON ya podía
+rechazarla antes de llegar al evaluador. En 6.0 el propio evaluador exige
+texto incluso cuando se invoca directamente.
 
 Para comparar dos campos numéricos, se puede usar un filtro como
 `{"$expr": {"$lt": ["$used", "$quota"]}}`. Si conservas un predicado en
