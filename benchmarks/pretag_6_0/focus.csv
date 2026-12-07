@@ -1,0 +1,9 @@
+revision,case,phase,size,samples,first_median_ms,first_p95_ms,total_median_ms,total_p95_ms,decoded,statements,vm_callbacks_100,first_ms_by_round,total_ms_by_round,cold_plan_details
+base60,in_400_missing,cold,396,7,439.501,564.860,3505.998,3876.127,8000,25,2324,439.135/209.184/388.338/520.314/564.860/469.479/439.501,3487.477/1626.683/3876.127/3749.915/3855.695/3499.416/3505.998,SEARCH documents USING INDEX sqlite_autoindex_documents_1 (db_name=? AND coll_name=?)
+base60,in_400_missing,warm,396,7,464.631,509.647,3515.453,3712.095,8000,15,482,440.299/207.006/509.647/458.702/474.526/464.631/492.191,3479.377/1602.692/3611.194/3515.453/3581.966/3463.079/3712.095,
+base60,replace_id_7,cold,1,7,,,4.041,6.082,1,21,2,,4.296/1.781/2.474/4.041/6.082/4.740/3.445,SEARCH documents USING INDEX sqlite_autoindex_documents_1 (db_name=? AND coll_name=? AND storage_key=?)
+base60,replace_id_7,warm,1,7,,,1.699,3.250,1,10,0,,2.105/0.789/1.139/1.699/3.250/1.742/1.419,
+enmienda,in_400_missing,cold,396,7,458.581,504.512,3568.192,3696.377,8000,14,2322,455.777/211.107/474.260/470.774/504.512/458.581/443.785,3494.557/1627.339/3584.882/3555.416/3624.056/3568.192/3696.377,SEARCH documents USING INDEX sqlite_autoindex_documents_1 (db_name=? AND coll_name=?)
+enmienda,in_400_missing,warm,396,7,436.766,527.478,3529.628,3807.984,8000,14,482,433.313/207.966/455.840/431.732/484.746/436.766/527.478,3126.876/1597.185/3701.412/3529.628/3658.092/3485.351/3807.984,
+enmienda,replace_id_7,cold,1,7,,,4.387,6.760,1,22,2,,6.760/1.939/4.387/3.744/6.520/5.622/3.370,SEARCH documents USING INDEX sqlite_autoindex_documents_1 (db_name=? AND coll_name=? AND storage_key=?)
+enmienda,replace_id_7,warm,1,7,,,2.106,4.830,1,10,0,,4.830/0.802/2.106/1.806/3.418/2.854/1.462,
