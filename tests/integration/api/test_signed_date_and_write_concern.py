@@ -141,6 +141,30 @@ def test_signed_dates_in_sort_group_conversion_and_type(backend, tmp_path):
                 coll.find_one(i)
 
 
+@pytest.mark.parametrize("backend", _BACKENDS)
+def test_four_digit_years_across_python_datetime_boundary(backend, tmp_path):
+    with _database(backend, str(tmp_path / "calendar.sqlite")) as db:
+        coll = db.calendar
+        coll.insert_one({"_id": 0})
+        year_zero = -62167219200000
+        day_millis = 86_400_000
+        for ms, iso in (
+            (year_zero, "0000-01-01T00:00:00.000Z"),
+            (year_zero + 59 * day_millis, "0000-02-29T00:00:00.000Z"),
+            (-62135596800001, "0000-12-31T23:59:59.999Z"),
+            (-62135596800000, "0001-01-01T00:00:00.000Z"),
+        ):
+            expression = {"$toString": {"$toDate": Decimal128(str(ms))}}
+            assert list(coll.aggregate([{"$project": {"text": expression}}])) == [
+                {"_id": 0, "text": iso}
+            ]
+        for ms in (year_zero - 1, 253402300800000):
+            expression = {"$toString": {"$toDate": Decimal128(str(ms))}}
+            with pytest.raises(OperationFailure) as error:
+                list(coll.aggregate([{"$project": {"text": expression}}]))
+            assert error.value.code == _DATE_STRING_RANGE_ERROR
+
+
 def test_reopened_extreme_dates_project_to_original_signed_integer(tmp_path):
     path = str(tmp_path / "dates.sqlite")
     with _database("sqlite", path) as db:

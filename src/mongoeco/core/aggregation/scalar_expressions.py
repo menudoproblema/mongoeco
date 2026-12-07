@@ -61,6 +61,8 @@ from mongoeco.types import (
 
 
 _DATE_STRING_RANGE_ERROR = 18537
+_YEAR_ONE_MILLIS = bson_datetime_milliseconds(datetime.datetime.min)
+_YEAR_ZERO_MILLIS = _YEAR_ONE_MILLIS - 366 * 86_400_000
 
 
 type ExpressionEvaluator = Callable[[Document, object, dict[str, Any] | None], Any]
@@ -500,10 +502,18 @@ def stringify_bson_value(value: Any) -> str:  # noqa: PLR0911 - distinct BSON fo
 
 def _date_string(value: BsonDateMillis | datetime.datetime) -> str:
     if isinstance(value, BsonDateMillis):
+        if _YEAR_ZERO_MILLIS <= value.milliseconds < _YEAR_ONE_MILLIS:
+            # Years 0 and 2000 share a leap-year calendar. datetime starts at 1.
+            offset = datetime.timedelta(
+                milliseconds=value.milliseconds - _YEAR_ZERO_MILLIS
+            )
+            surrogate = datetime.datetime(2000, 1, 1, tzinfo=datetime.UTC) + offset
+            iso = surrogate.replace(tzinfo=None).isoformat(timespec="milliseconds")
+            return "0000" + iso[4:] + "Z"
         message = "Could not format date outside the supported calendar range"
         raise server_error(message, code=_DATE_STRING_RANGE_ERROR)
     normalized = value.astimezone(datetime.UTC) if value.tzinfo is not None else value
-    return normalized.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    return normalized.replace(tzinfo=None).isoformat(timespec="milliseconds") + "Z"
 
 
 def _extended_string(value: Any, *, stringify_value: Stringifier) -> str:
