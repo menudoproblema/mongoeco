@@ -717,6 +717,57 @@ _AGGREGATION_STAGE_DOCUMENTS = [
 ]
 
 
+def _aggregation_set_and_fill_paths(collection):
+    conflict = [{"$set": {"m": 1, "m.c": 2}}]
+    return {
+        "empty_set": list(collection.aggregate([{"$set": {}}])),
+        "fill": list(collection.aggregate([{"$fill": {"sortBy": {"_id": 1}, "output": {"k": {}}}}])),
+        "siblings": list(collection.aggregate([{"$set": {"m": {"b": 1}, "m.c": 2}}])),
+        "conflict": list(_write_error_code(lambda: list(collection.aggregate(conflict)))),
+    }
+
+
+def _aggregation_date_range(collection):
+    extrema = ("9223372036854775807", "-9223372036854775808")
+    fields = {
+        str(index): {"$toDate": {"$toDecimal": text}}
+        for index, text in enumerate(extrema)
+    }
+    out = list(collection.aggregate([
+        {"$set": fields},
+        {"$project": {"_id": 0, "max": {"$toLong": "$0"}, "min": {"$toLong": "$1"},
+                      "type": {"$type": "$0"}}},
+    ]))
+    invalid = [{"$project": {"d": {"$toDate": {"$toDecimal": "9223372036854775808"}}}}]
+    try:
+        list(collection.aggregate([{"$set": fields}]))
+    except Exception as error:
+        decode_error = type(error).__name__
+    else:
+        decode_error = None
+    return {"round_trip": out, "decode_error": decode_error,
+            "invalid": list(_write_error_code(lambda: list(collection.aggregate(invalid))))}
+
+
+def _aggregation_absence_and_window(collection):
+    invalid_window = {
+        "$setWindowFields": {
+            "sortBy": {"_id": 1},
+            "output": {"avg": {"$expMovingAvg": {"input": "$v", "N": 0}}},
+        }
+    }
+    empty = [{"$match": {"_id": "missing"}}, invalid_window]
+    return {
+        "bucket": list(collection.aggregate([
+            {"$bucketAuto": {"groupBy": "$absent", "buckets": 2}}
+        ])),
+        "push": list(collection.aggregate([
+            {"$group": {"_id": None, "values": {"$push": "$v"}}}
+        ])),
+        "window_empty": list(_write_error_code(lambda: list(collection.aggregate(empty)))),
+    }
+
+
 def _wide_predicate_ids(collection):
     misses = [{"v": -n} for n in range(1001)]
     selectors = {
@@ -744,6 +795,21 @@ def _array_regex_selection(collection):
 
 
 REAL_PARITY_CASES: tuple[RealParityCase, ...] = (
+    RealParityCase(
+        name="aggregation_set_and_fill_paths",
+        seed_documents=[{"_id": "row", "k": 4}],
+        action=_aggregation_set_and_fill_paths,
+    ),
+    RealParityCase(
+        name="aggregation_date_range",
+        seed_documents=[{"_id": "row"}],
+        action=_aggregation_date_range,
+    ),
+    RealParityCase(
+        name="aggregation_absence_and_window",
+        seed_documents=[{"_id": "a"}, {"_id": "b", "v": None}],
+        action=_aggregation_absence_and_window,
+    ),
     RealParityCase(
         name="wide_predicate_ids",
         seed_documents=[

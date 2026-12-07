@@ -243,6 +243,9 @@ def materialize_public_value(data: Any) -> Any:
 
 def _decode_dbrefs(value, *, root_document=False):
     """SDK response decoding converts nested DBRef shapes, never document roots."""
+    if codec.BsonDatetimeMS is not None and isinstance(value, codec.BsonDatetimeMS):
+        message = f"BSON date {int(value)} is outside Python datetime range"
+        raise _InvalidBSON(message)
     if codec.BsonObjectId is None:
         return value
     if codec.BsonCode is not None and isinstance(value, codec.BsonCode):

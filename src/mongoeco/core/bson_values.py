@@ -8,7 +8,7 @@ import uuid
 from collections.abc import Mapping
 from typing import Any, TypeGuard
 
-from mongoeco.core.bson_scalars import bson_numeric_alias
+from mongoeco.core.bson_scalars import BsonDateMillis, bson_numeric_alias
 from mongoeco.types import (
     Binary,
     DBRef,
@@ -117,7 +117,7 @@ def matches_bson_type(candidate: Any, alias: str) -> bool:  # noqa: PLR0911, PLR
     if alias == "bool":
         return isinstance(candidate, bool)
     if alias == "date":
-        return isinstance(candidate, datetime.datetime)
+        return isinstance(candidate, (datetime.datetime, BsonDateMillis))
     if alias == "timestamp":
         return isinstance(candidate, (Timestamp, DriverTimestamp))
     if alias == "null":

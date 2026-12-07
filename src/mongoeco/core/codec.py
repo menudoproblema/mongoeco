@@ -16,6 +16,7 @@ from mongoeco.core.runtime_metadata import _RuntimeReadDocument
 try:
     from bson.binary import Binary as BsonBinary
     from bson.code import Code as BsonCode
+    from bson.datetime_ms import DatetimeMS as BsonDatetimeMS
     from bson.dbref import DBRef as BsonDBRef
     from bson.decimal128 import Decimal128 as BsonDecimal128Public
     from bson.errors import InvalidBSON as BsonInvalidBSON
@@ -29,6 +30,7 @@ try:
 except Exception:  # pragma: no cover - optional dependency
     BsonBinary = None
     BsonCode = None
+    BsonDatetimeMS = None
     BsonDBRef = None
     BsonDecimal128Public = None
     BsonInvalidBSON = None
@@ -41,6 +43,7 @@ except Exception:  # pragma: no cover - optional dependency
     BsonTimestamp = None
 
 from mongoeco.core.bson_scalars import (
+    BsonDateMillis,
     BsonDecimal128,
     BsonDouble,
     BsonInt32,
@@ -175,6 +178,12 @@ def _materialize_public_int64(data: Any) -> Any:
     return BsonInt64Public(data.value)
 
 
+def _materialize_public_scalar(data: Any) -> Any:
+    if isinstance(data, BsonDateMillis) and BsonDatetimeMS is not None:
+        return BsonDatetimeMS(data.milliseconds)
+    return _materialize_public_int64(data)
+
+
 class DocumentCodec:
     """
     Normaliza documentos usando un formato interno reversible (Extended JSON style).
@@ -260,6 +269,9 @@ class DocumentCodec:
             raise TypeError("set values are not BSON-serializable")
 
         validate_bson_value(data)
+
+        if isinstance(data, BsonDateMillis):
+            return DocumentCodec._tagged_value("datetime_ms", data.milliseconds)
 
         if isinstance(data, datetime.datetime):
             data = normalize_utc_bson_datetime(data)
@@ -411,6 +423,8 @@ class DocumentCodec:
             value_type = payload[DocumentCodec._TYPE]
             value = payload[DocumentCodec._VALUE]
 
+            if value_type == "datetime_ms":
+                return BsonDateMillis(value)
             if value_type == "datetime":
                 return datetime.datetime.fromisoformat(value)
             if value_type == "minkey":
@@ -612,6 +626,13 @@ class DocumentCodec:
         codec_options: CodecOptions,
     ) -> Any:
         transformed = value
+        if isinstance(value, BsonDateMillis):
+            from mongoeco.core._public_materialization import (  # noqa: PLC0415 - avoids module cycle
+                _InvalidBSON,
+            )
+
+            message = f"BSON date {value.milliseconds} is outside Python datetime range"
+            raise _InvalidBSON(message)
         if isinstance(transformed, datetime.datetime):
             transformed = DocumentCodec._apply_datetime_codec_options(
                 transformed,
@@ -725,7 +746,7 @@ class DocumentCodec:
         Decoded responses use bytes for subtype zero. Locally assigned values,
         such as insert IDs, retain their Binary wrapper unless requested here.
         """
-        data = _materialize_public_int64(data)
+        data = _materialize_public_scalar(data)
         if BsonObjectId is None:
             return data
         if (

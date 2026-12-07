@@ -24,6 +24,7 @@ from mongoeco.core.bson_scalars import (
     INT32_MIN,
     INT64_MAX,
     INT64_MIN,
+    BsonDateMillis,
     BsonDecimal128,
     BsonDouble,
     BsonInt32,
@@ -383,15 +384,23 @@ def _aggregation_type_name(value: Any, *, missing_sentinel: object) -> str:
         return "objectId"
     if isinstance(value, Timestamp):
         return "timestamp"
-    if isinstance(value, datetime.datetime):
+    if isinstance(value, (datetime.datetime, BsonDateMillis)):
         return "date"
     if isinstance(value, (re.Pattern, Regex)):
         return "regex"
     return type(value).__name__
 
 
-def _datetime_to_epoch_millis(value: datetime.datetime) -> int:
-    return bson_datetime_milliseconds(value)
+def _convert_date_millis(
+    operator: str, milliseconds: int
+) -> datetime.datetime | BsonDateMillis:
+    if not INT64_MIN <= milliseconds <= INT64_MAX:
+        message = f"{operator} date exceeds the BSON range"
+        raise server_error(message, code=241)
+    try:
+        return bson_datetime_from_milliseconds(milliseconds)
+    except OverflowError:
+        return BsonDateMillis(milliseconds)
 
 
 def _parse_base10_int_string(operator: str, value: str) -> int:
@@ -606,7 +615,7 @@ def _convert_aggregation_scalar(
             message = f"{operator} cannot convert decimal to {target}"
             raise server_error(message, code=241)
         if target == "date":
-            return bson_datetime_from_milliseconds(integer)
+            return _convert_date_millis(operator, integer)
         value = integer
     if isinstance(value, decimal.Decimal) and target == "double":
         if value.is_snan():
@@ -638,6 +647,7 @@ def _convert_aggregation_scalar(
                 Binary,
                 ObjectId,
                 datetime.datetime,
+                BsonDateMillis,
                 Timestamp,
             ),
         ):
@@ -684,8 +694,8 @@ def _convert_aggregation_scalar(
             if integer < INT64_MIN or integer > INT64_MAX:
                 raise OperationFailure(f"{operator} overflow")
             return BsonInt64(integer) if preserve_numeric_wrappers else integer
-        if isinstance(value, datetime.datetime):
-            integer = _datetime_to_epoch_millis(value)
+        if isinstance(value, (datetime.datetime, BsonDateMillis)):
+            integer = bson_datetime_milliseconds(value)
             return BsonInt64(integer) if preserve_numeric_wrappers else integer
         raise OperationFailure(f"{operator} cannot convert the value")
 
@@ -707,12 +717,14 @@ def _convert_aggregation_scalar(
                 raise OperationFailure(
                     f"{operator} cannot convert the string value"
                 ) from exc
-        if isinstance(value, datetime.datetime):
-            result = float(_datetime_to_epoch_millis(value))
+        if isinstance(value, (datetime.datetime, BsonDateMillis)):
+            result = float(bson_datetime_milliseconds(value))
             return BsonDouble(result) if preserve_numeric_wrappers else result
         raise OperationFailure(f"{operator} cannot convert the value")
 
     if target == "date":
+        if isinstance(value, BsonDateMillis):
+            return value
         if isinstance(value, datetime.datetime):
             return _to_utc_naive(value)
         if isinstance(value, ObjectId):
@@ -722,7 +734,7 @@ def _convert_aggregation_scalar(
                 raise server_error(f"{operator} cannot convert int to date", code=241)
             if not math.isfinite(value):
                 raise OperationFailure(f"{operator} cannot convert the value")
-            return bson_datetime_from_milliseconds(int(value))
+            return _convert_date_millis(operator, int(value))
         if isinstance(value, str):
             try:
                 return _to_utc_naive(
@@ -811,7 +823,7 @@ def _decimal_conversion_value(operator: str, value: Any) -> decimal.Decimal:
         result = value.to_decimal()
     elif isinstance(value, decimal.Decimal):
         result = value
-    elif isinstance(value, datetime.datetime):
+    elif isinstance(value, (datetime.datetime, BsonDateMillis)):
         result = decimal.Decimal(bson_datetime_milliseconds(value))
     elif is_bson_string(value):
         return _parse_decimal128_string(operator, value)

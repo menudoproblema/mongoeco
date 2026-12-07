@@ -49,8 +49,17 @@ def normalize_utc_bson_datetime(value: datetime) -> datetime:
     return value if microsecond == value.microsecond else value.replace(microsecond=microsecond)
 
 
-def bson_datetime_milliseconds(value: datetime) -> int:
+@dataclass(frozen=True, slots=True)
+class BsonDateMillis:
+    """A signed BSON UTC date outside Python's datetime range."""
+
+    milliseconds: int
+
+
+def bson_datetime_milliseconds(value: datetime | BsonDateMillis) -> int:
     """Exact epoch coordinate after UTC/BSON millisecond normalization."""
+    if isinstance(value, BsonDateMillis):
+        return value.milliseconds
     delta = normalize_utc_bson_datetime(value) - _BSON_EPOCH
     return (delta.days * 86400 + delta.seconds) * 1000 + delta.microseconds // 1000
 

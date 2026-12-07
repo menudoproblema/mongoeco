@@ -573,6 +573,93 @@
         "itemIndex": null
       }
     ],
+    "aggregation_absence_and_window": {
+      "bucket": [
+        {
+          "_id": {
+            "min": null,
+            "max": null
+          },
+          "count": {
+            "$numberInt": "2"
+          }
+        }
+      ],
+      "push": [
+        {
+          "_id": null,
+          "values": [
+            null
+          ]
+        }
+      ],
+      "window_empty": [
+        "error",
+        {
+          "$numberInt": "9"
+        }
+      ]
+    },
+    "aggregation_date_range": {
+      "round_trip": [
+        {
+          "max": {
+            "$numberLong": "9223372036854775807"
+          },
+          "min": {
+            "$numberLong": "-9223372036854775808"
+          },
+          "type": "date"
+        }
+      ],
+      "decode_error": "InvalidBSON",
+      "invalid": [
+        "error",
+        {
+          "$numberInt": "241"
+        }
+      ]
+    },
+    "aggregation_set_and_fill_paths": {
+      "empty_set": [
+        {
+          "_id": "row",
+          "k": {
+            "$numberInt": "4"
+          }
+        }
+      ],
+      "fill": [
+        {
+          "_id": "row",
+          "k": {
+            "$numberInt": "4"
+          }
+        }
+      ],
+      "siblings": [
+        {
+          "_id": "row",
+          "k": {
+            "$numberInt": "4"
+          },
+          "m": {
+            "b": {
+              "$numberInt": "1"
+            },
+            "c": {
+              "$numberInt": "2"
+            }
+          }
+        }
+      ],
+      "conflict": [
+        "error",
+        {
+          "$numberInt": "40176"
+        }
+      ]
+    },
     "array_regex_selection": {
       "selected": [
         "digit"

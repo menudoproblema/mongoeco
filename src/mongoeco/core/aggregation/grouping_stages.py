@@ -450,6 +450,8 @@ def validate_window_fill_sort(spec: object) -> None:
                 if operator in output:
                     message = f"'window' field is not allowed in {operator}"
                     raise server_error(message, code=9)
+        if "$expMovingAvg" in output:
+            _exp_moving_avg_alpha(output["$expMovingAvg"])
         if "$shift" in output and not sort:
             message = "'$shift' requires a sortBy"
             raise server_error(message, code=9)
@@ -956,7 +958,11 @@ def _apply_bucket_auto(  # noqa: PLR0912, PLR0913 - preserve the existing path w
 
     evaluated = [
         (
-            evaluate_expression(document, spec["groupBy"], variables, dialect=dialect),
+            null_if_missing(
+                evaluate_expression(
+                    document, spec["groupBy"], variables, dialect=dialect
+                )
+            ),
             document,
         )
         for document in iter_with_deadline(documents, deadline)
