@@ -147,6 +147,7 @@ class SQLiteSessionRuntime:
                     conn.execute("PRAGMA busy_timeout = 0")
                 self._ensure_write_state_usable(conn)
                 conn.execute("BEGIN")
+                conn.transaction_created_namespaces = set()
             except BaseException:
                 if dedicated:
                     conn.close()
@@ -207,6 +208,7 @@ class SQLiteSessionRuntime:
             self.sync_session_state(session, transaction_active=False)
 
     def _finish_transaction(self, txn: _Transaction) -> None:
+        txn.connection.transaction_created_namespaces = None
         self._write_states.pop(txn.connection, None)
         del self._transactions[txn.session.session_id]
         if txn.dedicated:

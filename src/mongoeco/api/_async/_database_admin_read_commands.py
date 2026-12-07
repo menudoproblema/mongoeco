@@ -127,7 +127,10 @@ class DatabaseAdminReadCommandService:
         session: ClientSession | None = None,
         execution_context=None,
     ) -> object:
-        collection_name, operation = self._admin._command_compiler.compile_count_operation(spec)
+        check_transaction_command("count", in_transaction=session is not None and session.in_transaction)
+        collection_name, operation = (
+            self._admin._command_compiler.compile_count_operation(spec)
+        )
         if execution_context is not None:
             operation = operation.with_overrides(
                 let=execution_context.with_command_let(

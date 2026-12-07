@@ -109,7 +109,7 @@ from mongoeco.core.search_models import (
     SearchExecutionTrace,
     SearchExplainVerbosity,
 )
-from mongoeco.core.server_errors import ErrorScope, server_error
+from mongoeco.core.server_errors import ErrorScope, server_error, transaction_index_error
 from mongoeco.core.sorting import natural_scan_direction
 from mongoeco.engines._active_operations import LocalActiveOperationRegistry
 from mongoeco.engines._change_dispatch import ConsumerDispatchCoordinator
@@ -4965,7 +4965,7 @@ class SQLiteEngine(AsyncStorageEngine):
         *,
         options: dict[str, object] | None = None,
     ) -> None:
-        conn.execute(
+        inserted = conn.execute(
             """
             INSERT OR IGNORE INTO collections (db_name, coll_name, options_json)
             VALUES (?, ?, ?)
@@ -4976,6 +4976,8 @@ class SQLiteEngine(AsyncStorageEngine):
                 json_dumps_compact(DocumentCodec.encode(options or {})),
             ),
         )
+        if inserted.rowcount and conn.transaction_created_namespaces is not None:
+            conn.transaction_created_namespaces.add((db_name, coll_name))
         self._lookup_collection_id(conn, db_name, coll_name, create=True)
 
     def _collection_exists_sync(
@@ -6388,6 +6390,15 @@ class SQLiteEngine(AsyncStorageEngine):
         deadline = operation_deadline(max_time_ms)
         with self._lock:
             conn = self._session_runtime.connection_for_write(context)
+            def admit_new_index():
+                if not self._collection_exists_sync(conn, db_name, coll_name):
+                    return
+                if (db_name, coll_name) not in conn.transaction_created_namespaces or conn.execute(
+                    "SELECT 1 FROM documents WHERE db_name=? AND coll_name=? LIMIT 1",
+                    (db_name, coll_name),
+                ).fetchone():
+                    raise transaction_index_error(db_name, coll_name)
+
             def ensure_collection():
                 if not self._collection_exists_sync(conn, db_name, coll_name):
                     self._create_collection_sync(db_name, coll_name, context=context)
@@ -6396,6 +6407,7 @@ class SQLiteEngine(AsyncStorageEngine):
                 return _sqlite_create_index(
                     conn,
                     ensure_collection=ensure_collection,
+                    admit_new_index=admit_new_index if self._session_owns_transaction(context) else None,
                     db_name=db_name,
                     coll_name=coll_name,
                     keys=keys,

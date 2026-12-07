@@ -86,6 +86,14 @@ def server_error(message, *, code, scope=ErrorScope.ITEM, context=None, reason=N
     return error
 
 
+def transaction_index_error(db_name, coll_name):
+    message = (
+        f"Cannot create new indexes on existing collection {db_name}.{coll_name} "
+        "in a multi-document transaction."
+    )
+    return server_error(message, code=263, scope=ErrorScope.COMMAND)
+
+
 def transaction_write_conflict() -> OperationFailure:
     return server_error(
         "Write conflict during transaction",

@@ -29,6 +29,7 @@ class MemoryMvccState:
     search_indexes: dict[str, dict[str, list[SearchIndexDefinition]]]
     collections: dict[str, set[str]]
     collection_options: dict[str, dict[str, Document]]
+    initial_namespaces: frozenset[tuple[str, str]] = frozenset()
     pending_changes: list[Document | None] = field(default_factory=list)
     touched_namespaces: set[tuple[str, str]] = field(default_factory=set)
     touched_databases: set[str] = field(default_factory=set)
@@ -42,7 +43,11 @@ class MemoryMvccState:
 
     def current_expirations(self) -> MemoryMvccState:
         """Only publish maintenance that still owns its original record."""
-        if not (self.concurrent_records or self.concurrent_catalog or self.concurrent_databases):
+        if not (
+            self.concurrent_records
+            or self.concurrent_catalog
+            or self.concurrent_databases
+        ):
             return self
         obsolete_events = {
             write.expiration_event
@@ -56,9 +61,15 @@ class MemoryMvccState:
         }
         if not obsolete_events:
             return self
-        writes = [write for write in self.record_writes if write.expiration_event not in obsolete_events]
+        writes = [
+            write
+            for write in self.record_writes
+            if write.expiration_event not in obsolete_events
+        ]
         stale_scopes = {
-            write.namespace for write in self.record_writes if write.expiration_event in obsolete_events
+            write.namespace
+            for write in self.record_writes
+            if write.expiration_event in obsolete_events
         }
         stale_scopes.difference_update(write.namespace for write in writes)
         stale_scopes.difference_update(self.catalog_namespaces)
@@ -67,7 +78,11 @@ class MemoryMvccState:
             self,
             record_writes=writes,
             touched_namespaces=scopes,
-            pending_changes=[event for i, event in enumerate(self.pending_changes) if i not in obsolete_events],
+            pending_changes=[
+                event
+                for i, event in enumerate(self.pending_changes)
+                if i not in obsolete_events
+            ],
             has_writes=bool(scopes or self.touched_databases),
         )
 
@@ -98,6 +113,9 @@ class MemoryMvccState:
         # porque el motor los trata como inmutables al reemplazarlos siempre.
         return cls(
             snapshot_version=snapshot_version,
+            initial_namespaces=frozenset(
+                (db, coll) for db, names in collections.items() for coll in names
+            ),
             storage={
                 db: {coll: docs.copy() for coll, docs in db_colls.items()}
                 for db, db_colls in storage.items()

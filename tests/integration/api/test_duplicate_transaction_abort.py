@@ -101,3 +101,58 @@ async def test_async_duplicate_id_releases_transaction_before_explicit_abort(eng
                 doc["_id"] async for doc in coll.find(session=session).sort("_id")
             ] == [0, 1]
             session.commit_transaction()
+
+
+@pytest.mark.parametrize("backend", ["memory", "sqlite-memory", "sqlite-file"])
+@pytest.mark.parametrize("route", ["inc", "find_one", "find", "index", "preflight"])
+def test_failed_statement_visibility_and_client_preflight(tmp_path, backend, route):
+    engine = (
+        MemoryEngine()
+        if backend == "memory"
+        else SQLiteEngine(
+            str(tmp_path / "transactions.db")
+            if backend == "sqlite-file"
+            else ":memory:"
+        )
+    )
+    with MongoClient(engine) as client, client.start_session() as session:
+        coll = client.test.docs
+        coll.insert_one({"_id": 0, "v": "text"})
+        with coll.watch(max_await_time_ms=1) as stream:
+            session.start_transaction()
+            coll.insert_one({"_id": 1}, session=session)
+            if route == "preflight":
+                with pytest.raises((ValueError, TypeError)):
+                    coll.update_one({}, {}, session=session)
+                session.commit_transaction()
+                assert stream.try_next()["documentKey"] == {"_id": 1}
+            else:
+                where = {"v": {"$bogus": 1}}
+                # Constructing the cursor leaves the transaction available.
+                cursor = coll.find(where, session=session)
+                assert coll.find_one(1, session=session) == {"_id": 1}
+                action, code = {
+                    "find": (lambda: next(cursor), 2),
+                    "find_one": (lambda: coll.find_one(where, session=session), 2),
+                    "inc": (
+                        lambda: coll.update_one(
+                            {"_id": 0}, {"$inc": {"v": 1}}, session=session
+                        ),
+                        14,
+                    ),
+                    "index": (lambda: coll.create_index("v", session=session), 263),
+                }[route]
+                with pytest.raises(OperationFailure) as first:
+                    action()
+                assert first.value.code == code
+                for attempt in (
+                    lambda: coll.find_one(0, session=session),
+                    session.commit_transaction,
+                ):
+                    with pytest.raises(OperationFailure) as rejected:
+                        attempt()
+                    assert rejected.value.code == _NO_SUCH_TRANSACTION
+                    assert rejected.value.has_error_label("TransientTransactionError")
+                assert list(coll.find()) == [{"_id": 0, "v": "text"}]
+                assert set(coll.index_information()) == {"_id_"}
+            assert stream.try_next() is None

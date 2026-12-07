@@ -52,7 +52,11 @@ from mongoeco.errors import (
     OperationFailure,
 )
 from mongoeco.session import ClientSession  # noqa: TC001
-from mongoeco.session_guards import ensure_session_can_use_engine
+from mongoeco.session_guards import (
+    check_transaction_command,
+    ensure_session_can_use_engine,
+    transaction_statement,
+)
 from mongoeco.types import (
     BuildInfoDocument,
     CmdLineOptsDocument,
@@ -1647,26 +1651,66 @@ class AsyncDatabaseCommandService:
         execution_context: ExpressionExecutionContext | None = None,
         **kwargs: object,
     ) -> dict[str, object]:
-        parsed = (
-            command
-            if isinstance(command, self.AdminCommand)
-            else self.parse_raw_command(command, **kwargs)
-        )
-        return await self._execute_prepared_document(
-            parsed, session=session, execution_context=execution_context
+        return await self._execute_admitted_command(
+            command,
+            session=session,
+            execution_context=execution_context,
+            command_options=kwargs,
         )
 
     @command_errors
     async def execute_cursor_document(
         self, command, *, cursor_response, session=None, execution_context=None
     ):
-        parsed = self.parse_raw_command(command)
-        return await self._execute_prepared_document(
-            parsed,
+        return await self._execute_admitted_command(
+            command,
             session=session,
             execution_context=execution_context,
             cursor_response=cursor_response,
         )
+
+    async def _execute_admitted_command(
+        self,
+        command,
+        *,
+        session,
+        execution_context,
+        command_options=None,
+        cursor_response=None,
+    ):
+        prepared = isinstance(command, self.AdminCommand)
+        statement_session = None
+        if session is not None and session.in_transaction:
+            self._ensure_session_can_use_engine(session)
+            name = (
+                command.command_name
+                if prepared
+                else next(
+                    iter(normalize_command_document(command, command_options or {}))
+                )
+            )
+            check_transaction_command(name, in_transaction=True)
+            if name in {
+                "find",
+                "aggregate",
+                "update",
+                "delete",
+                "findAndModify",
+                "createIndexes",
+            }:
+                statement_session = session
+        with transaction_statement(self._engine, statement_session):
+            parsed = (
+                command
+                if prepared
+                else self.parse_raw_command(command, **(command_options or {}))
+            )
+            return await self._execute_prepared_document(
+                parsed,
+                session=session,
+                execution_context=execution_context,
+                cursor_response=cursor_response,
+            )
 
     async def _execute_prepared_document(
         self, parsed, *, session, execution_context, cursor_response=None

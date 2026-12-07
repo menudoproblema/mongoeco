@@ -28,8 +28,9 @@ from mongoeco.core.identity import (
 )
 from mongoeco.core.operation_context import OperationContext, resolve_operation_session
 from mongoeco.engines.adapter import EngineSpiAdapter
-from mongoeco.errors import DuplicateKeyError, OperationFailure, WriteError
+from mongoeco.errors import OperationFailure, WriteError
 from mongoeco.session import ClientSession, EngineTransactionContext
+from mongoeco.session_guards import transaction_statement
 from mongoeco.types import (
     CollationDocument,
     Document,
@@ -112,15 +113,13 @@ class CollectionRuntimeCoordinator:
     ) -> Iterator[None]:
         if operation_context is not None:
             session = operation_context.session
-        with change_delivery_scope(
-            self._engine_spi, self._collection._change_hub, session=session
+        with (
+            change_delivery_scope(
+                self._engine_spi, self._collection._change_hub, session=session
+            ),
+            transaction_statement(self._collection._engine, session),
         ):
-            try:
-                yield
-            except DuplicateKeyError:
-                if session is not None:
-                    session._abort_server_transaction()
-                raise
+            yield
 
     def _dispatch_engine_changes(
         self,

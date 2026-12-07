@@ -97,6 +97,7 @@ def create_index(
     max_value: float | None = None,
     bucket_size: float | None = None,
     ensure_collection: Callable[[], None] | None = None,
+    admit_new_index: Callable[[], None] | None = None,
 ) -> str:
     normalized_keys = normalize_index_keys(keys)
     partial_filter_expression = normalize_partial_filter_expression(
@@ -208,6 +209,8 @@ def create_index(
             existing_name = existing_index_for_definition(definition, indexes)
             if existing_name is not None:
                 return existing_name
+            if admit_new_index is not None:
+                admit_new_index()
             if validate_ttl_index_candidates is not None:
                 ttl_indexes = [
                     index for index in indexes if index.expire_after_seconds is not None

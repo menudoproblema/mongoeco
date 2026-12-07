@@ -42,6 +42,7 @@ from mongoeco.engines.semantic_core import (
 from mongoeco.engines.virtual_indexes import query_can_use_index_order
 from mongoeco.errors import InvalidOperation, OperationFailure
 from mongoeco.session import ClientSession
+from mongoeco.session_guards import transaction_statement
 from mongoeco.types import (
     CollationDocument,
     Document,
@@ -214,17 +215,20 @@ class _AsyncCursorIterator:
                 continue
             if self._source is not None or self._source_factory is not None:
                 try:
-                    await self._open_source()
-                    try:
-                        document = await self._response_reader.next_document(
-                            self._source.__anext__
-                        )
-                    except StopAsyncIteration:
-                        self._cursor._exhausted = True
-                        await self._release_source()
-                        if not items:
-                            await self.close()
-                        break
+                    with transaction_statement(
+                        self._cursor._collection._engine, self._cursor._session
+                    ):
+                        await self._open_source()
+                        try:
+                            document = await self._response_reader.next_document(
+                                self._source.__anext__
+                            )
+                        except StopAsyncIteration:
+                            self._cursor._exhausted = True
+                            await self._release_source()
+                            if not items:
+                                await self.close()
+                            break
                     if self._cursor._apply_codec_options:
                         document = self._cursor._materialize_document(document)
                     items.append(document)
@@ -254,28 +258,33 @@ class _AsyncCursorIterator:
         if maximum == 0:
             return []
         try:
-            if self._source is not None or self._source_factory is not None:
-                await self._open_source()
+            with transaction_statement(
+                self._cursor._collection._engine, self._cursor._session
+            ):
+                if self._source is not None or self._source_factory is not None:
+                    await self._open_source()
 
-                async def pull(_remaining):
-                    try:
-                        return await self._source.__anext__()
-                    except StopAsyncIteration:
+                    async def pull(_remaining):
+                        try:
+                            return await self._source.__anext__()
+                        except StopAsyncIteration:
+                            self._cursor._exhausted = True
+                            await self._release_source()
+                            raise
+
+                    raw = await self._response_reader.read(
+                        pull, maximum, initial=initial
+                    )
+                    if (
+                        self._cursor._limit is not None
+                        and self._position + len(raw) >= self._cursor._limit
+                        and not self._cursor._defer_bounded_sort_eof
+                    ):
                         self._cursor._exhausted = True
-                        await self._release_source()
-                        raise
-
-                raw = await self._response_reader.read(pull, maximum, initial=initial)
-                if (
-                    self._cursor._limit is not None
-                    and self._position + len(raw) >= self._cursor._limit
-                    and not self._cursor._defer_bounded_sort_eof
-                ):
-                    self._cursor._exhausted = True
-            else:
-                raw = await self._cursor._fetch_raw_batch(
-                    self._position, maximum, initial=initial
-                )
+                else:
+                    raw = await self._cursor._fetch_raw_batch(
+                        self._position, maximum, initial=initial
+                    )
             page, count = self._cursor._materialize_response(raw, initial=initial)
             self._retrieved += count
             if (

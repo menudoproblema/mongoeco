@@ -27,6 +27,7 @@ class SQLiteConnection(sqlite3.Connection):
         self.collection_features: dict[tuple[str, str, str], bool | str] = {}
         self.vector_backends: dict[tuple[str, str], SQLiteVectorBackendState] = {}
         self._vector_data_version: int | None = None
+        self.transaction_created_namespaces: set[tuple[str, str]] | None = None
         self.transaction_cache: SQLiteCacheState | None = None
         self.index_bson_identities = False
         self._catalog_data_version: int | None = None

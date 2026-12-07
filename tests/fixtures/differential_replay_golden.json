@@ -731,6 +731,368 @@
       "ordered"
     ],
     "insert_rejects_root_array_id": "error",
+    "transaction_failure_states": {
+      "inc": {
+        "first": [
+          {
+            "$numberInt": "14"
+          },
+          false
+        ],
+        "next": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "commit": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "visible": {
+          "$numberInt": "0"
+        },
+        "index": false
+      },
+      "modifier": {
+        "first": [
+          {
+            "$numberInt": "9"
+          },
+          false
+        ],
+        "next": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "commit": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "visible": {
+          "$numberInt": "0"
+        },
+        "index": false
+      },
+      "filter": {
+        "first": [
+          {
+            "$numberInt": "2"
+          },
+          false
+        ],
+        "next": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "commit": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "visible": {
+          "$numberInt": "0"
+        },
+        "index": false
+      },
+      "duplicate": {
+        "first": [
+          {
+            "$numberInt": "11000"
+          },
+          false
+        ],
+        "next": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "commit": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "visible": {
+          "$numberInt": "0"
+        },
+        "index": false
+      },
+      "count": {
+        "first": [
+          {
+            "$numberInt": "263"
+          },
+          false
+        ],
+        "next": [
+          {
+            "$numberInt": "0"
+          },
+          false
+        ],
+        "commit": [
+          {
+            "$numberInt": "0"
+          },
+          false
+        ],
+        "visible": {
+          "$numberInt": "2"
+        },
+        "index": false
+      },
+      "count_documents": {
+        "first": [
+          {
+            "$numberInt": "0"
+          },
+          false
+        ],
+        "next": [
+          {
+            "$numberInt": "0"
+          },
+          false
+        ],
+        "commit": [
+          {
+            "$numberInt": "0"
+          },
+          false
+        ],
+        "visible": {
+          "$numberInt": "2"
+        },
+        "index": false
+      },
+      "index": {
+        "first": [
+          {
+            "$numberInt": "263"
+          },
+          false
+        ],
+        "next": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "commit": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "visible": {
+          "$numberInt": "0"
+        },
+        "index": false
+      },
+      "repeat_index": {
+        "first": [
+          {
+            "$numberInt": "0"
+          },
+          false
+        ],
+        "next": [
+          {
+            "$numberInt": "0"
+          },
+          false
+        ],
+        "commit": [
+          {
+            "$numberInt": "0"
+          },
+          false
+        ],
+        "visible": {
+          "$numberInt": "2"
+        },
+        "index": true
+      },
+      "empty_index": {
+        "first": [
+          {
+            "$numberInt": "263"
+          },
+          false
+        ],
+        "next": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "commit": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "visible": {
+          "$numberInt": "0"
+        },
+        "index": false
+      },
+      "new_index": {
+        "first": [
+          {
+            "$numberInt": "0"
+          },
+          false
+        ],
+        "next": [
+          {
+            "$numberInt": "0"
+          },
+          false
+        ],
+        "commit": [
+          {
+            "$numberInt": "0"
+          },
+          false
+        ],
+        "visible": {
+          "$numberInt": "2"
+        },
+        "index": true
+      },
+      "staged_index": {
+        "first": [
+          {
+            "$numberInt": "263"
+          },
+          false
+        ],
+        "next": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "commit": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "visible": {
+          "$numberInt": "0"
+        },
+        "index": false
+      },
+      "command_update": {
+        "first": [
+          {
+            "$numberInt": "14"
+          },
+          false
+        ],
+        "next": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "commit": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "visible": {
+          "$numberInt": "0"
+        },
+        "index": false
+      },
+      "command_find": {
+        "first": [
+          {
+            "$numberInt": "2"
+          },
+          false
+        ],
+        "next": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "commit": [
+          {
+            "$numberInt": "251"
+          },
+          true
+        ],
+        "visible": {
+          "$numberInt": "0"
+        },
+        "index": false
+      },
+      "new_empty": {
+        "first": [
+          {
+            "$numberInt": "0"
+          },
+          false
+        ],
+        "next": [
+          {
+            "$numberInt": "0"
+          },
+          false
+        ],
+        "commit": [
+          {
+            "$numberInt": "0"
+          },
+          false
+        ],
+        "visible": {
+          "$numberInt": "2"
+        },
+        "index": true
+      },
+      "new_twice": {
+        "first": [
+          {
+            "$numberInt": "0"
+          },
+          false
+        ],
+        "next": [
+          {
+            "$numberInt": "0"
+          },
+          false
+        ],
+        "commit": [
+          {
+            "$numberInt": "0"
+          },
+          false
+        ],
+        "visible": {
+          "$numberInt": "2"
+        },
+        "index": true
+      }
+    },
     "update_add_to_set_document_order_sensitive": [
       {
         "$numberInt": "1"

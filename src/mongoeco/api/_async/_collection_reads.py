@@ -24,6 +24,7 @@ from mongoeco.core.collation import index_value_equality_key
 from mongoeco.core.error_documents import command_errors, error_message
 from mongoeco.core.filtering import QueryEngine
 from mongoeco.core.server_errors import response_operation_error
+from mongoeco.session_guards import transaction_statement
 
 
 if TYPE_CHECKING:
@@ -66,32 +67,33 @@ async def find_one(
     if query is not None and not isinstance(query, Mapping):
         options["filter_spec"] = {"_id": query}
     options = encode_operation_bson(options, codec_options=collection._codec_options)
-    operation = compile_find_operation(
-        collection._normalize_filter(options.get("filter_spec")),
-        projection=collection._normalize_projection(options.get("projection")),
-        collation=options.get("collation"),
-        sort=options.get("sort"),
-        skip=options.get("skip", 0),
-        limit=1,
-        hint=options.get("hint"),
-        comment=options.get("comment"),
-        max_time_ms=options.get("max_time_ms"),
-        variables=collection._normalize_let(options.get("let")),
-        dialect=collection._mongodb_dialect,
-        planning_mode=collection._planning_mode,
-    )
-    expressions = collection._new_execution_context().with_command_let(
-        operation.let, dialect=collection._mongodb_dialect
-    )
-    operation_context = collection._new_operation_context(
-        session=options.get("session"),
-        collation=operation.collation,
-        expressions=expressions,
-    )
-    operation = operation.bind(
-        await collection._resolve_operation_context(operation_context)
-    )
-    document = None
+    with transaction_statement(collection._engine, session):
+        operation = compile_find_operation(
+            collection._normalize_filter(options.get("filter_spec")),
+            projection=collection._normalize_projection(options.get("projection")),
+            collation=options.get("collation"),
+            sort=options.get("sort"),
+            skip=options.get("skip", 0),
+            limit=1,
+            hint=options.get("hint"),
+            comment=options.get("comment"),
+            max_time_ms=options.get("max_time_ms"),
+            variables=collection._normalize_let(options.get("let")),
+            dialect=collection._mongodb_dialect,
+            planning_mode=collection._planning_mode,
+        )
+        expressions = collection._new_execution_context().with_command_let(
+            operation.let, dialect=collection._mongodb_dialect
+        )
+        operation_context = collection._new_operation_context(
+            session=options.get("session"),
+            collation=operation.collation,
+            expressions=expressions,
+        )
+        operation = operation.bind(
+            await collection._resolve_operation_context(operation_context)
+        )
+        document = None
     started_at = time.perf_counter_ns()
     record_runtime_opcounter = getattr(
         collection._engine, "_record_runtime_opcounter", None
@@ -99,7 +101,7 @@ async def find_one(
     if callable(record_runtime_opcounter):
         record_runtime_opcounter("query")
     try:
-        with track_active_operation(
+        with transaction_statement(collection._engine, session), track_active_operation(
             collection._engine,
             command_name="find",
             operation_type="read",
@@ -204,28 +206,29 @@ async def count_documents(
         profile=collection._pymongo_profile,
     )
     options = encode_operation_bson(options, codec_options=collection._codec_options)
-    operation = compile_find_operation(
-        collection._normalize_filter(options["filter_spec"]),
-        projection={"_id": 1},
-        collation=options.get("collation"),
-        skip=options.get("skip", 0),
-        limit=options.get("limit"),
-        hint=options.get("hint"),
-        comment=options.get("comment"),
-        max_time_ms=options.get("max_time_ms"),
-        variables=collection._normalize_let(options.get("let")),
-        dialect=collection._mongodb_dialect,
-        planning_mode=collection._planning_mode,
-    )
-    operation_context = collection._new_operation_context(
-        session=options.get("session"),
-        collation=operation.collation,
-        bindings=operation.let,
-    )
-    operation = operation.bind(
-        await collection._resolve_operation_context(operation_context)
-    )
-    with track_active_operation(
+    with transaction_statement(collection._engine, session):
+        operation = compile_find_operation(
+            collection._normalize_filter(options["filter_spec"]),
+            projection={"_id": 1},
+            collation=options.get("collation"),
+            skip=options.get("skip", 0),
+            limit=options.get("limit"),
+            hint=options.get("hint"),
+            comment=options.get("comment"),
+            max_time_ms=options.get("max_time_ms"),
+            variables=collection._normalize_let(options.get("let")),
+            dialect=collection._mongodb_dialect,
+            planning_mode=collection._planning_mode,
+        )
+        operation_context = collection._new_operation_context(
+            session=options.get("session"),
+            collation=operation.collation,
+            bindings=operation.let,
+        )
+        operation = operation.bind(
+            await collection._resolve_operation_context(operation_context)
+        )
+    with transaction_statement(collection._engine, session), track_active_operation(
         collection._engine,
         command_name="count",
         operation_type="read",
@@ -260,7 +263,7 @@ async def estimated_document_count(
         {}, comment=comment, max_time_ms=max_time_ms,
         dialect=collection._mongodb_dialect, planning_mode=collection._planning_mode,
     )
-    with track_active_operation(
+    with transaction_statement(collection._engine, session), track_active_operation(
         collection._engine, command_name="count", operation_type="read",
         namespace=f"{collection._db_name}.{collection._collection_name}",
         session=session, comment=comment, max_time_ms=max_time_ms,
@@ -314,7 +317,7 @@ async def distinct(
         )
     )
     normalized_collation = operation_context.collation
-    with track_active_operation(
+    with transaction_statement(collection._engine, session), track_active_operation(
         collection._engine,
         command_name="distinct",
         operation_type="read",

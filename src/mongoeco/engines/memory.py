@@ -91,7 +91,7 @@ from mongoeco.core.search_models import (
     SearchExecutionTrace,
     SearchExplainVerbosity,
 )
-from mongoeco.core.server_errors import server_error, transaction_write_conflict
+from mongoeco.core.server_errors import server_error, transaction_index_error, transaction_write_conflict
 from mongoeco.core.sorting import natural_scan_direction, sort_documents
 from mongoeco.engines._active_operations import LocalActiveOperationRegistry
 from mongoeco.engines._change_dispatch import ConsumerDispatchCoordinator
@@ -105,7 +105,7 @@ from mongoeco.engines._memory_search_runtime import (
 from mongoeco.engines._memory_vector_runtime import (
     MaterializedVectorIndex as _MaterializedVectorIndex,
     build_materialized_vector_index as _build_memory_vector_index,
-    candidate_positions_for_vector_filter as _memory_candidate_positions_for_vector_filter,
+    candidate_positions_for_vector_filter as _memory_vector_filter_candidates,
     vector_scores_for_positions as _memory_vector_scores_for_positions,
     vector_scores_for_rows as _memory_vector_scores_for_rows,
 )
@@ -456,7 +456,7 @@ def _candidate_positions_for_vector_filter(
     filter_spec: dict[str, object] | None,
     candidate_positions: tuple[int, ...] | list[int] | None = None,
 ) -> tuple[list[int] | None, dict[str, object] | None]:
-    return _memory_candidate_positions_for_vector_filter(
+    return _memory_vector_filter_candidates(
         vector_index,
         filter_spec=filter_spec,
         candidate_positions=candidate_positions,
@@ -2424,7 +2424,9 @@ class MemoryEngine(AsyncStorageEngine):
             previous = collection.get(storage_key, _MISSING)
             journal.storage_changes[storage_key] = (previous, _MISSING)
 
-    def _record_transaction_row(self, collection, source, target, after, *, expiration=False) -> None:
+    def _record_transaction_row(
+        self, collection, source, target, after, *, expiration=False
+    ) -> None:
         if not self._mvcc_states or not self._publication_stack:
             return
         publication = self._publication_stack[-1]
@@ -2444,12 +2446,19 @@ class MemoryEngine(AsyncStorageEngine):
         # A TTL deletion records its event immediately after deleting the row.
         # Save its journal position even when change recording has a null payload.
         event = (
-            len(state.pending_changes) + sum(len(frame.changes) for frame in self._publication_stack)
-            if expiration else None
+            len(state.pending_changes)
+            + sum(len(frame.changes) for frame in self._publication_stack)
+            if expiration
+            else None
         )
         publication.record_writes.append(
             MemoryRecordWrite(
-                namespace, source, target, collection.get(source, _MISSING), after, event
+                namespace,
+                source,
+                target,
+                collection.get(source, _MISSING),
+                after,
+                event,
             )
         )
 
@@ -2479,7 +2488,9 @@ class MemoryEngine(AsyncStorageEngine):
         *,
         expiration: bool = False,
     ) -> None:
-        self._record_transaction_row(collection, storage_key, storage_key, _MISSING, expiration=expiration)
+        self._record_transaction_row(
+            collection, storage_key, storage_key, _MISSING, expiration=expiration
+        )
         self._record_storage_undo_locked(collection, storage_key)
         del collection[storage_key]
 
@@ -4855,6 +4866,13 @@ class MemoryEngine(AsyncStorageEngine):
                 existing_name = existing_index_for_definition(index_definition, coll_indexes)
                 if existing_name is not None:
                     return existing_name
+
+                transaction = self._active_mvcc_state(context)
+                if transaction is not None and (
+                    (db_name, coll_name) in transaction.initial_namespaces
+                    or storage_view.get(db_name, {}).get(coll_name)
+                ):
+                    raise transaction_index_error(db_name, coll_name)
 
                 new_index = EngineIndexRecord(
                     name=index_name,

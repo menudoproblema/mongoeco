@@ -50,6 +50,7 @@ from mongoeco.engines.results import (
     FindAndModifyOutcome,
     MutationOutcome,
 )
+from mongoeco.session_guards import transaction_statement
 from mongoeco.types import (
     ArrayFilters,
     CollationDocument,
@@ -182,6 +183,11 @@ def _admit_write_options(  # noqa: PLR0912 - native validation/session phases
             value, "bypassDocumentValidation", numeric=True
         )
     return encoded
+
+
+def _compile_write_statement(collection, session, *args, **kwargs):
+    with transaction_statement(collection._engine, session):
+        return compile_update_operation(*args, **kwargs)
 
 
 async def _bind_execution_context(
@@ -317,7 +323,8 @@ async def update_one(
     session = options.get("session")
     if server_command:
         collection._ensure_session_active(session)
-    operation = compile_update_operation(
+    operation = _compile_write_statement(
+        collection, session,
         filter_spec,
         collation=options.get("collation"),
         sort=options.get("sort"),
@@ -411,7 +418,8 @@ async def update_many(
     session = options.get("session")
     if server_command:
         collection._ensure_session_active(session)
-    operation = compile_update_operation(
+    operation = _compile_write_statement(
+        collection, session,
         filter_spec,
         collation=options.get("collation"),
         array_filters=options.get("array_filters"),
@@ -536,7 +544,8 @@ async def replace_one(
     session = options.get("session")
     if server_command:
         collection._ensure_session_active(session)
-    operation = compile_update_operation(
+    operation = _compile_write_statement(
+        collection, session,
         filter_spec,
         collation=options.get("collation"),
         sort=options.get("sort"),
@@ -653,7 +662,8 @@ async def find_one_and_update_outcome(
     session = options.get("session")
     if server_command:
         collection._ensure_session_active(session)
-    operation = compile_update_operation(
+    operation = _compile_write_statement(
+        collection, session,
         filter_spec,
         collation=options.get("collation"),
         sort=options.get("sort"),
@@ -764,7 +774,8 @@ async def find_one_and_replace_outcome(
     session = options.get("session")
     if server_command:
         collection._ensure_session_active(session)
-    operation = compile_update_operation(
+    operation = _compile_write_statement(
+        collection, session,
         filter_spec,
         collation=options.get("collation"),
         sort=options.get("sort"),
@@ -865,7 +876,8 @@ async def find_one_and_delete(
     session = options.get("session")
     if server_command:
         collection._ensure_session_active(session)
-    operation = compile_update_operation(
+    operation = _compile_write_statement(
+        collection, session,
         filter_spec,
         collation=options.get("collation"),
         sort=options.get("sort"),
@@ -933,7 +945,8 @@ async def delete_one(
     session = options.get("session")
     if server_command:
         collection._ensure_session_active(session)
-    operation = compile_update_operation(
+    operation = _compile_write_statement(
+        collection, session,
         filter_spec,
         collation=options.get("collation"),
         hint=options.get("hint"),
@@ -1000,7 +1013,8 @@ async def delete_many(
     session = options.get("session")
     if server_command:
         collection._ensure_session_active(session)
-    operation = compile_update_operation(
+    operation = _compile_write_statement(
+        collection, session,
         filter_spec,
         collation=options.get("collation"),
         hint=options.get("hint"),

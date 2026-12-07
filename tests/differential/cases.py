@@ -5,6 +5,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from tests.differential.transaction_failure_cases import transaction_failure_states
+
 
 RealParityAction = Callable[[Any], Any]
 
@@ -795,6 +797,12 @@ def _array_regex_selection(collection):
 
 
 REAL_PARITY_CASES: tuple[RealParityCase, ...] = (
+    RealParityCase(
+        name="transaction_failure_states",
+        seed_documents=[{"_id": "seed"}],
+        action=transaction_failure_states,
+        requires_replica_set=True,
+    ),
     RealParityCase(
         name="aggregation_set_and_fill_paths",
         seed_documents=[{"_id": "row", "k": 4}],

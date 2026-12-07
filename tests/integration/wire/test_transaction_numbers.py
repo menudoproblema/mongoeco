@@ -2,12 +2,17 @@
 
 import asyncio
 
+from pathlib import Path
+
 import pytest
 
 from mongoeco.core.bson_scalars import BsonInt64
 from mongoeco.engines import MemoryEngine, SQLiteEngine
 from mongoeco.wire import AsyncMongoEcoProxyServer
 from mongoeco.wire.connections import WireConnectionContext
+
+from tests.differential._real_parity_base import _decode_capture
+from tests.differential.transaction_failure_cases import transaction_failure_states
 
 
 pymongo = pytest.importorskip("pymongo")
@@ -294,5 +299,22 @@ async def test_explain_rejection_leaves_transaction_participation_intact(engine)
                                 251, "NoSuchTransaction", transient=True,
                             )
                 assert [doc["_id"] for doc in coll.find().sort("_id")] == [0, 1]
+
+        await asyncio.to_thread(exercise)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", [MemoryEngine, SQLiteEngine])
+async def test_statement_errors_match_replica_set_over_wire(engine):
+    async with AsyncMongoEcoProxyServer(engine=engine()) as proxy:
+
+        def exercise():
+            expected = _decode_capture(
+                Path("tests/fixtures/differential_replay_golden.json").read_text()
+            )["cases"]["transaction_failure_states"]
+            with pymongo.MongoClient(proxy.address.uri) as client:
+                coll = client.txn.states
+                coll.insert_one({"_id": "seed"})
+                assert transaction_failure_states(coll) == expected
 
         await asyncio.to_thread(exercise)

@@ -87,16 +87,17 @@ def test_one_client_keeps_file_transactions_and_catalogs_isolated(tmp_path, comm
         coll.insert_one({"_id": 0, "v": 0})
         writer.start_transaction()
         coll.insert_one({"_id": 1, "v": 1}, session=writer)
-        coll.create_index("v", unique=True, session=writer)
+        catalog = client.txn.new_catalog
+        catalog.create_index("v", unique=True, session=writer)
         reader.start_transaction()
 
         def view(session=None):
             return (
                 [doc["_id"] for doc in coll.find(session=session).sort("_id", 1)],
-                {idx["name"] for idx in coll.list_indexes(session=session)},
+                {idx["name"] for idx in catalog.list_indexes(session=session)},
             )
 
-        initial = ([0], {"_id_"})
+        initial = ([0], set())
         staged = ([0, 1], {"_id_", "v_1"})
         assert view(writer) == staged
         assert view() == view(reader) == initial
@@ -307,7 +308,9 @@ def test_failed_begin_closes_dedicated_connection_and_allows_next_transaction(
 
 
 @pytest.mark.asyncio
-async def test_no_change_writer_can_abort_while_a_peer_is_waiting(tmp_path, monkeypatch):
+async def test_no_change_writer_can_abort_while_a_peer_is_waiting(
+    tmp_path, monkeypatch
+):
     path = str(tmp_path / "zero-changes.db")
     engine = SQLiteEngine(path)
     async with AsyncMongoClient(engine) as client:
