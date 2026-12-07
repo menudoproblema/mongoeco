@@ -167,3 +167,34 @@ class SyncSQLitePushdownEquivalenceTests(unittest.TestCase):
                     )
                 finally:
                     conn.setlimit(category, old_limit)
+
+    def test_wide_predicates_respect_sqlite_expression_depth(self):
+        with MongoClient(SQLiteEngine()) as client:
+            coll = client.db.items
+            coll.insert_many(
+                [
+                    {"_id": 1, "v": 1, "tags": ["a"]},
+                    {"_id": 2, "v": 2, "tags": ["b"]},
+                ]
+            )
+            misses = [{"v": -n} for n in range(1001)]
+            for spec, expected in (
+                ({"$or": [*misses, {"v": 1}]}, [1]),
+                ({"$nor": [*misses, {"v": 1}]}, [2]),
+                ({"$and": [{"v": {"$gte": -n}} for n in range(1001)]}, [1, 2]),
+                ({"tags": {"$all": list(range(1001))}}, []),
+                ({f"k{n}": None for n in range(1001)}, [1, 2]),
+            ):
+                with self.subTest(operator=next(iter(spec))):
+                    self.assertEqual(coll.count_documents(spec), len(expected))
+                    self.assertEqual(
+                        [r["_id"] for r in coll.find(spec).sort("_id")], expected
+                    )
+                    self.assertEqual(
+                        coll.update_many(spec, {"$set": {"seen": True}}).matched_count,
+                        len(expected),
+                    )
+            self.assertEqual(
+                coll.delete_many({"$or": [*misses, {"v": 1}]}).deleted_count, 1
+            )
+            self.assertEqual([r["_id"] for r in coll.find()], [2])

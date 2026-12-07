@@ -8,7 +8,9 @@ from mongoeco.compat.base import uses_builtin_comparison
 from mongoeco.core.identity import is_valid_root_document_id
 from mongoeco.core.operation_limits import enforce_deadline
 from mongoeco.core.query_plan import (
+    AllCondition,
     AndCondition,
+    ElemMatchCondition,
     InCondition,
     ModCondition,
     NotCondition,
@@ -145,14 +147,24 @@ def _python_text_execution_plan(
     )
 
 
-def _membership_operand_count(plan: QueryNode) -> int:
+def _predicate_expansion(plan: QueryNode) -> tuple[int, int]:
+    """Count predicate terms and the membership operands expanded in SQL."""
     if isinstance(plan, (InCondition, NotInCondition)):
-        return len(plan.values)
+        return 1, len(plan.values)
+    if isinstance(plan, AllCondition):
+        return max(1, len(plan.values)), 0
     if isinstance(plan, (AndCondition, OrCondition)):
-        return sum(_membership_operand_count(clause) for clause in plan.clauses)
+        terms = operands = 0
+        for clause in plan.clauses:
+            child_terms, child_operands = _predicate_expansion(clause)
+            terms += child_terms
+            operands += child_operands
+        return terms, operands
     if isinstance(plan, NotCondition):
-        return _membership_operand_count(plan.clause)
-    return 0
+        return _predicate_expansion(plan.clause)
+    if isinstance(plan, ElemMatchCondition) and plan.compiled_plan is not None:
+        return _predicate_expansion(plan.compiled_plan)
+    return 1, 0
 
 
 def compile_read_execution_plan(
@@ -188,11 +200,16 @@ def compile_read_execution_plan(
             return SQLiteReadExecutionPlan.identity_prefilter(
                 semantics, statement, params
             )
-    operands = _membership_operand_count(semantics.query_plan)
-    if operands:
+    terms, operands = _predicate_expansion(node)
+    if terms > 1 or operands:
         conn = engine._require_connection()
         depth = conn.getlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH)
         variables = conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+        # Reserve space for the outer query and the type checks in each term.
+        if terms > 1 and (terms * 8 + 8 > variables or (depth and terms * 2 + 16 > depth)):
+            return SQLiteReadExecutionPlan.python_fallback(
+                semantics, "Predicate expansion exceeds SQL budget", "predicate"
+            )
         # Each value expands to scalar + array branches and, for multikey,
         # additional index parameters. Reserve room for the enclosing SELECT.
         budget = min(32, (variables - 8) // 8)

@@ -699,6 +699,23 @@
         "_id": "seed",
         "state": "new"
       }
-    ]
+    ],
+    "wide_predicate_ids": {
+      "any": [
+        "one"
+      ],
+      "none": [
+        "two"
+      ],
+      "every": [
+        "one",
+        "two"
+      ],
+      "all": [],
+      "fields": [
+        "one",
+        "two"
+      ]
+    }
   }
 }

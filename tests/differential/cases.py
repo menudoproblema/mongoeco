@@ -717,6 +717,21 @@ _AGGREGATION_STAGE_DOCUMENTS = [
 ]
 
 
+def _wide_predicate_ids(collection):
+    misses = [{"v": -n} for n in range(1001)]
+    selectors = {
+        "any": {"$or": [*misses, {"v": 1}]},
+        "none": {"$nor": [*misses, {"v": 1}]},
+        "every": {"$and": [{"v": {"$gte": -n}} for n in range(1001)]},
+        "all": {"tags": {"$all": list(range(1001))}},
+        "fields": {f"k{n}": None for n in range(1001)},
+    }
+    return {
+        label: sorted(doc["_id"] for doc in collection.find(selector))
+        for label, selector in selectors.items()
+    }
+
+
 def _array_regex_selection(collection):
     collection.create_index("tags")
     selector = {"tags": {"$elemMatch": {"$regex": r"^a\db"}}}
@@ -729,6 +744,14 @@ def _array_regex_selection(collection):
 
 
 REAL_PARITY_CASES: tuple[RealParityCase, ...] = (
+    RealParityCase(
+        name="wide_predicate_ids",
+        seed_documents=[
+            {"_id": "one", "v": 1, "tags": ["a"]},
+            {"_id": "two", "v": 2, "tags": ["b"]},
+        ],
+        action=_wide_predicate_ids,
+    ),
     RealParityCase(
         name="array_regex_selection",
         seed_documents=[
