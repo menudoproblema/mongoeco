@@ -429,3 +429,49 @@ def test_text_limits_count_live_matches_after_expired_prefix(tmp_path, remaining
         assert metadata["count"]["lowerBound"] == min(remaining, threshold)
         (hit,) = coll.aggregate([{"$search": _TEXT}, {"$limit": 1}])
         assert hit["_id"] == expired
+
+
+def test_readonly_wal_error_preserves_pending_expiration(tmp_path):
+    epoch = datetime(2025, 1, 1, tzinfo=UTC)
+    now = [epoch]
+    engine = SQLiteEngine(str(tmp_path / "readonly-maintenance.db"))
+    with MongoClient(engine, now_factory=lambda: now[0]) as client:
+        coll = client.test.items
+        populate(coll, epoch)
+        with (
+            coll.watch(max_await_time_ms=1) as stream,
+            client.start_session() as session,
+        ):
+            now[0] += timedelta(days=1)
+            session.start_transaction()
+            assert coll.count_documents({}, session=session) == 1
+            engine._require_connection(session).execute("PRAGMA query_only = ON")
+            with pytest.raises(sqlite3.OperationalError) as failure:
+                session.commit_transaction()
+            assert failure.value.sqlite_errorcode == sqlite3.SQLITE_READONLY
+            session.abort_transaction()
+            now[0] = epoch
+            assert coll.find_one(1)["_id"] == 1
+            assert stream.try_next() is None
+            now[0] += timedelta(days=1)
+            assert coll.count_documents({}) == 1
+            assert stream.try_next()["documentKey"] == {"_id": 1}
+            assert stream.try_next() is None
+
+
+def test_incomplete_ann_fallback_skips_expired_winner(tmp_path, monkeypatch):
+    epoch = datetime(2025, 1, 1, tzinfo=UTC)
+    now = [epoch]
+    with MongoClient(
+        SQLiteEngine(str(tmp_path / "incomplete.db")), now_factory=lambda: now[0]
+    ) as client:
+        coll = client.test.items
+        populate(coll, epoch)
+        now[0] += timedelta(days=1)
+        # Force an incomplete ANN batch. The regex requires a residual exact scan.
+        monkeypatch.setattr(search, "search_sqlite_vector_backend", lambda *a, **k: [])
+        stage = {"$vectorSearch": {
+            **_VECTOR["$vectorSearch"],
+            "filter": {"title": {"$regex": "^blue$"}},
+        }}
+        assert [doc["_id"] for doc in coll.aggregate([stage])] == [_LIVE_ID]
