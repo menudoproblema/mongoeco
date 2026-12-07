@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, cast
 
 from mongoeco.engines._memory_collection import MemoryIndexMap
@@ -17,6 +17,7 @@ class MemoryRecordWrite:
     target: Any
     before: object
     after: object
+    expiration_event: int | None = None
 
 
 @dataclass(slots=True)
@@ -38,6 +39,37 @@ class MemoryMvccState:
     concurrent_records: set[tuple[tuple[str, str], Any]] = field(default_factory=set)
     record_writes: list[MemoryRecordWrite] = field(default_factory=list)
     has_writes: bool = False
+
+    def current_expirations(self) -> MemoryMvccState:
+        """Only publish maintenance that still owns its original record."""
+        if not (self.concurrent_records or self.concurrent_catalog or self.concurrent_databases):
+            return self
+        obsolete_events = {
+            write.expiration_event
+            for write in self.record_writes
+            if write.expiration_event is not None
+            and (
+                (write.namespace, write.source) in self.concurrent_records
+                or write.namespace in self.concurrent_catalog
+                or write.namespace[0] in self.concurrent_databases
+            )
+        }
+        if not obsolete_events:
+            return self
+        writes = [write for write in self.record_writes if write.expiration_event not in obsolete_events]
+        stale_scopes = {
+            write.namespace for write in self.record_writes if write.expiration_event in obsolete_events
+        }
+        stale_scopes.difference_update(write.namespace for write in writes)
+        stale_scopes.difference_update(self.catalog_namespaces)
+        scopes = self.touched_namespaces - stale_scopes
+        return replace(
+            self,
+            record_writes=writes,
+            touched_namespaces=scopes,
+            pending_changes=[event for i, event in enumerate(self.pending_changes) if i not in obsolete_events],
+            has_writes=bool(scopes or self.touched_databases),
+        )
 
     def has_write_conflict(self) -> bool:
         return (

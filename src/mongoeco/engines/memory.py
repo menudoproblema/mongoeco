@@ -970,7 +970,7 @@ class MemoryEngine(AsyncStorageEngine):
                     index_data_view=index_data_source,
                     indexes_view=indexes_source,
                 )
-                self._delete_storage_document_locked(coll, storage_key)
+                self._delete_storage_document_locked(coll, storage_key, expiration=True)
                 self._record_committed_payload(
                     context,
                     self._change_payload(
@@ -1192,6 +1192,7 @@ class MemoryEngine(AsyncStorageEngine):
             self._ensure_publication_boundary()
             snapshot = self._mvcc_states.get(session.session_id)
             if snapshot is not None:
+                snapshot = snapshot.current_expirations()
                 if not snapshot.has_writes:
                     self._mvcc_states.pop(session.session_id)
                     self._sync_session_state(
@@ -2423,7 +2424,7 @@ class MemoryEngine(AsyncStorageEngine):
             previous = collection.get(storage_key, _MISSING)
             journal.storage_changes[storage_key] = (previous, _MISSING)
 
-    def _record_transaction_row(self, collection, source, target, after) -> None:
+    def _record_transaction_row(self, collection, source, target, after, *, expiration=False) -> None:
         if not self._mvcc_states or not self._publication_stack:
             return
         publication = self._publication_stack[-1]
@@ -2434,15 +2435,21 @@ class MemoryEngine(AsyncStorageEngine):
         if state is None:
             publication.record_keys.update(keys)
             return
-        if (
+        if not expiration and (
             journal.db_name in state.concurrent_databases
             or namespace in state.concurrent_catalog
             or not state.concurrent_records.isdisjoint(keys)
         ):
             raise transaction_write_conflict()
+        # A TTL deletion records its event immediately after deleting the row.
+        # Save its journal position even when change recording has a null payload.
+        event = (
+            len(state.pending_changes) + sum(len(frame.changes) for frame in self._publication_stack)
+            if expiration else None
+        )
         publication.record_writes.append(
             MemoryRecordWrite(
-                namespace, source, target, collection.get(source, _MISSING), after
+                namespace, source, target, collection.get(source, _MISSING), after, event
             )
         )
 
@@ -2469,8 +2476,10 @@ class MemoryEngine(AsyncStorageEngine):
         self,
         collection: dict[Any, Any],
         storage_key: Any,
+        *,
+        expiration: bool = False,
     ) -> None:
-        self._record_transaction_row(collection, storage_key, storage_key, _MISSING)
+        self._record_transaction_row(collection, storage_key, storage_key, _MISSING, expiration=expiration)
         self._record_storage_undo_locked(collection, storage_key)
         del collection[storage_key]
 

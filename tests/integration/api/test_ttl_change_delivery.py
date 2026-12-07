@@ -243,3 +243,56 @@ def test_waiting_watcher_receives_purge_while_read_cursor_stays_open(backend, tm
                 stream.close()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("peer_first", [False, True])
+async def test_memory_ttl_readers_share_one_committed_expiration(peer_first):
+    now = [datetime(2025, 1, 1, tzinfo=UTC)]
+    async with AsyncMongoClient(MemoryEngine(), now_factory=lambda: now[0]) as client:
+        coll = client.test.records
+        expiry = now[0] + timedelta(days=1)
+        await _seed(coll, expiry)
+        stream = coll.watch(max_await_time_ms=1)
+        try:
+            with client.start_session() as session:
+                session.start_transaction()
+                assert await coll.count_documents({}, session=session) == 2
+                now[0] = expiry
+                if peer_first:
+                    assert await coll.count_documents({}) == 0
+                assert await coll.count_documents({}, session=session) == 0
+                if not peer_first:
+                    assert await coll.count_documents({}) == 0
+                session.commit_transaction()
+            await _assert_deletes(stream)
+            assert await coll.find().to_list() == []
+        finally:
+            stream.close()
+
+
+@pytest.mark.asyncio
+async def test_memory_ttl_skips_an_obsolete_delete_and_keeps_transaction_writes():
+    now = [datetime(2025, 1, 1, tzinfo=UTC)]
+    async with AsyncMongoClient(MemoryEngine(), now_factory=lambda: now[0]) as client:
+        coll = client.test.records
+        expiry = now[0] + timedelta(days=1)
+        await _seed(coll, expiry)
+        stream = coll.watch(max_await_time_ms=1)
+        try:
+            with client.start_session() as session:
+                session.start_transaction()
+                now[0] = expiry
+                assert await coll.count_documents({}, session=session) == 0
+                await coll.insert_one({"_id": 3}, session=session)
+                now[0] -= timedelta(seconds=1)
+                await coll.update_one({"_id": 1}, {"$unset": {"expires": ""}})
+                session.commit_transaction()
+            assert [doc["_id"] async for doc in coll.find().sort("_id", 1)] == [1, 3]
+            events = [await stream.try_next() for _ in range(3)]
+            assert [(e["operationType"], e["documentKey"]["_id"]) for e in events] == [
+                ("update", 1), ("delete", 2), ("insert", 3)
+            ]
+            assert await stream.try_next() is None
+        finally:
+            stream.close()
