@@ -341,6 +341,8 @@ def test_attach_watcher_before_transaction_rollback(tmp_path):
         session.start_transaction()
         coll.insert_one({"_id": 1}, session=session)
         with coll.watch(max_await_time_ms=1) as stream:
+            assert coll.find_one(1, session=session) == {"_id": 1}
+            assert stream.try_next() is None
             session.abort_transaction()
             coll.insert_one({"_id": 2})
             assert stream.try_next()["documentKey"] == {"_id": 2}
@@ -395,7 +397,7 @@ def test_vector_cache_tracks_current_visible_population(tmp_path, monkeypatch):
         assert populations[-1] == [2, 3]
 
 
-@pytest.mark.parametrize("remaining", [1, 3])
+@pytest.mark.parametrize("remaining", [1, 5])
 def test_text_limits_count_live_matches_after_expired_prefix(tmp_path, remaining):
     epoch = datetime(2025, 1, 1, tzinfo=UTC)
     now = [epoch]
@@ -407,7 +409,7 @@ def test_text_limits_count_live_matches_after_expired_prefix(tmp_path, remaining
         threshold = 2
         coll.insert_many([
             {
-                "_id": i,
+                "_id": f"{i:02}",
                 "title": "blue",
                 "expires": epoch + timedelta(days=(1 if i < expired else 3)),
             }
@@ -415,7 +417,13 @@ def test_text_limits_count_live_matches_after_expired_prefix(tmp_path, remaining
         ])
         coll.create_index("expires", expireAfterSeconds=0)
         coll.create_search_index(
-            SearchIndexModel({"mappings": {"dynamic": True}}, name="by_text")
+            SearchIndexModel(
+                {"mappings": {
+                    "dynamic": False,
+                    "fields": {"title": {"type": "string"}},
+                }},
+                name="by_text",
+            )
         )
         now[0] += timedelta(days=2)
         stage = {"$searchMeta": {
@@ -423,12 +431,15 @@ def test_text_limits_count_live_matches_after_expired_prefix(tmp_path, remaining
             "count": {"type": "lowerBound", "threshold": threshold},
         }}
         cursor = coll.aggregate([stage])
-        stats = cursor.explain()["engine_plan"]["details"]["executionStats"]
-        assert stats["queryMatchedCount"] == remaining
+        details = cursor.explain()["engine_plan"]["details"]
+        assert details["collectorPlan"]["pushedDown"] is True
+        assert details["executionStats"]["queryMatchedCount"] == min(
+            remaining, threshold + 1
+        )
         (metadata,) = cursor
         assert metadata["count"]["lowerBound"] == min(remaining, threshold)
         (hit,) = coll.aggregate([{"$search": _TEXT}, {"$limit": 1}])
-        assert hit["_id"] == expired
+        assert hit["_id"] == f"{expired:02}"
 
 
 def test_readonly_wal_error_preserves_pending_expiration(tmp_path):
