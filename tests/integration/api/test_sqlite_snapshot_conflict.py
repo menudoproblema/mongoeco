@@ -304,3 +304,39 @@ def test_failed_begin_closes_dedicated_connection_and_allows_next_transaction(
             coll.insert_one({"_id": 1}, session=retry)
             retry.commit_transaction()
         assert list(coll.find().sort("_id", 1)) == [{"_id": 0}, {"_id": 1}]
+
+
+@pytest.mark.asyncio
+async def test_no_change_writer_can_abort_while_a_peer_is_waiting(tmp_path, monkeypatch):
+    path = str(tmp_path / "zero-changes.db")
+    engine = SQLiteEngine(path)
+    async with AsyncMongoClient(engine) as client:
+        coll = client.db.docs
+        await coll.insert_one({"_id": 0})
+        engine._connection.execute("PRAGMA busy_timeout=350")
+        session = client.start_session()
+        try:
+            session.start_transaction()
+            await engine.insert_documents("db", "docs", [{"_id": 0}], context=session)
+            txn = engine._session_runtime._transactions[session.session_id]
+            assert txn.connection.total_changes == 0
+            started = threading.Event()
+            insert = engine._insert_documents_sync
+
+            def observe_wait(*args, **kwargs):
+                with engine._lock:
+                    started.set()
+                    return insert(*args, **kwargs)
+
+            monkeypatch.setattr(engine, "_insert_documents_sync", observe_wait)
+            peer = asyncio.create_task(coll.insert_many([{"_id": 1}]))
+            try:
+                assert await asyncio.to_thread(started.wait, 2)
+                session.abort_transaction()
+                assert (await asyncio.wait_for(peer, 2)).inserted_ids == [1]
+            finally:
+                await asyncio.gather(peer, return_exceptions=True)
+        finally:
+            session.close()
+    with MongoClient(SQLiteEngine(path)) as reopened:
+        assert sorted(doc["_id"] for doc in reopened.db.docs.find()) == [0, 1]

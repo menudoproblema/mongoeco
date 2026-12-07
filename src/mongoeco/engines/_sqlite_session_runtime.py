@@ -33,6 +33,7 @@ class _Transaction:
     session: ClientSession
     connection: sqlite3.Connection
     dedicated: bool
+    owns_writer: bool = False
     finished: Future[None] = field(default_factory=Future)
 
 
@@ -299,7 +300,7 @@ class SQLiteSessionRuntime:
             return conn
 
         for txn in self._transactions.values():
-            if txn.dedicated and txn.connection.total_changes:
+            if txn.owns_writer:
                 timeout_ms = conn.execute("PRAGMA busy_timeout").fetchone()[0]
                 raise SQLiteWriterPendingError(txn.finished, timeout_ms)
         return conn
@@ -309,6 +310,15 @@ class SQLiteSessionRuntime:
     ) -> None:
         self._ensure_transaction_session_can_use_engine(context)
         self._ensure_write_state_usable(conn)
+        if context is not None and self.session_owns_transaction(context):
+            txn = self._transactions[context.session_id]
+            if txn.dedicated and not txn.owns_writer:
+                # Promote the deferred snapshot before opening the savepoint.
+                # A zero-row DML acquires SQLite's writer slot without firing
+                # row triggers or changing data. Rollback to a savepoint keeps
+                # the outer transaction's reservation until commit or abort.
+                conn.execute("DELETE FROM documents WHERE 0")
+                txn.owns_writer = True
         savepoint_name = None
         if self.session_owns_transaction(context) or conn.in_transaction is True:
             savepoint_name = self._next_write_savepoint_name()
