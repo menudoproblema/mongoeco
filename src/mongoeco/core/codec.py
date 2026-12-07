@@ -242,34 +242,40 @@ class DocumentCodec:
         return _own_internal_bson(data)
 
     @staticmethod
-    def encode(data: Any) -> Any:
-        if BsonSON is not None and isinstance(data, BsonSON):
-            validate_bson_value(data)
-            return DocumentCodec._tagged_value(
-                "son",
-                [[key, DocumentCodec.encode(value)] for key, value in data.items()],
-            )
-        if isinstance(data, SON):
-            validate_bson_value(data)
-            return DocumentCodec._tagged_value(
-                "son",
-                [[key, DocumentCodec.encode(value)] for key, value in data.items()],
-            )
+    def _encode_document_values(data: Any) -> Any:
+        """Encode previously validated container contents, retaining BSON tags."""
+        if type(data) in (str, int, bool, type(None)):
+            return data
         if isinstance(data, dict):
-            validate_bson_value(data)
-            encoded = {k: DocumentCodec.encode(v) for k, v in data.items()}
+            if isinstance(data, SON) or (
+                BsonSON is not None and isinstance(data, BsonSON)
+            ):
+                entries = [
+                    [key, DocumentCodec._encode_document_values(value)]
+                    for key, value in data.items()
+                ]
+                return DocumentCodec._tagged_value("son", entries)
+            encoded = {
+                k: DocumentCodec._encode_document_values(v) for k, v in data.items()
+            }
             if DocumentCodec._is_tagged_value(encoded):
                 return DocumentCodec._tagged_value("dict", encoded)
             return encoded
         if isinstance(data, (list, tuple)):
+            return [DocumentCodec._encode_document_values(item) for item in data]
+        # Scalar wrappers can themselves own documents, such as a Code scope.
+        return DocumentCodec.encode(data)
+
+    @staticmethod
+    def encode(data: Any) -> Any:
+        if isinstance(data, dict):
+            validate_bson_value(data)
+            return DocumentCodec._encode_document_values(data)
+        if isinstance(data, (list, tuple)):
             return [DocumentCodec.encode(v) for v in data]
         if isinstance(data, bytearray):
             data = bytes(data)
-        if isinstance(data, (set, frozenset)):
-            raise TypeError("set values are not BSON-serializable")
-
         validate_bson_value(data)
-
         if isinstance(data, BsonDateMillis):
             return DocumentCodec._tagged_value("datetime_ms", data.milliseconds)
 

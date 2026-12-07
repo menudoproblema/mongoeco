@@ -26,6 +26,7 @@ except Exception:  # pragma: no cover - optional dependency
     BsonObjectId = None
     BsonRegex = None
 
+from mongoeco.core import codec
 from mongoeco.core.bson_scalars import (
     BsonDecimal128,
     BsonDouble,
@@ -571,3 +572,17 @@ class DocumentCodecTests(unittest.TestCase):
             materialized["items"][0],
             datetime.datetime(2026, 4, 8, 9, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=1))),
         )
+
+
+def test_encode_validates_each_document_tree_once(monkeypatch):
+    validated = []
+    validate = codec.validate_bson_value
+
+    def counted(value):
+        validated.append(value)
+        validate(value)
+
+    monkeypatch.setattr(codec, "validate_bson_value", counted)
+    tree = {"rows": [{"x": n, "flags": [True, None]} for n in range(10)]}
+    assert codec.DocumentCodec.encode(tree) == tree
+    assert validated == [tree]
