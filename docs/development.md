@@ -40,6 +40,23 @@ an explicit byte limit can be reviewed in the check script and count toward the 
 The checkout limit for `docs/evidence` is 70 MiB. Run the same check locally on
 candidate commits with `python scripts/check_repository_size.py --base origin/main`.
 
+To check direct updates to an existing `main` before Git sends them, install
+the project's pre-push hook from the checkout root in a clone using Git's
+default hooks directory:
+
+```bash
+ln -s "$PWD/scripts/pre-push" "$(git rev-parse --git-path hooks)/pre-push"
+```
+
+The hook checks the old SHA advertised by the remote and the proposed SHA,
+including when pushing a named commit or several refs. If a pre-push hook
+already exists, integrate this check into it and pass it the original stdin.
+Local hooks are optional for each clone. For repository-wide enforcement,
+protect `main` on GitHub, require pull requests, require the **Repository size**
+status check against the up-to-date base, and apply the rule to administrators
+without bypasses. This lets the existing PR workflow evaluate each proposed
+range before it reaches `main`.
+
 To track history growth, record `size-pack` from `git count-objects -vH` monthly
 in a fresh mirror with the same set of references. Review growth beyond 10 MiB
 in 30 days.
