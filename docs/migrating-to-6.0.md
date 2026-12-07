@@ -133,5 +133,12 @@ row = next(iter(records.aggregate([
 ```
 
 Una lectura directa de una fecha fuera del rango de `datetime` produce
-`InvalidBSON` con el códec predeterminado. Las operaciones de calendario
-y formato tienen sus propios dominios de conversión.
+`InvalidBSON` con el códec predeterminado. En una proyección, `$toString`
+admite años UTC de cuatro cifras, incluido el año bisiesto `0000`. Fuera
+de ese intervalo, el formato de fecha produce el error 18537. Ese error
+también llega al llamador si se utiliza `$convert` con `onError`.
+
+Para una fecha fuera del calendario de Python, MongoEco admite aritmética en
+milisegundos, segundos, minutos y horas UTC dentro del intervalo BSON. Las
+operaciones que necesitan un calendario fuera del dominio admitido, como
+sumar meses, producen el error 241.
