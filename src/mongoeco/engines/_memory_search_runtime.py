@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 
+from datetime import UTC
 from copy import deepcopy
 from dataclasses import replace
 from functools import partial
@@ -55,6 +56,7 @@ if TYPE_CHECKING:
 
 class _MemorySearchRuntimeEngine(Protocol):
     async def _get_lock(self, db_name: str, coll_name: str): ...
+    def _purge_expired_documents_locked(self, db_name, coll_name, *, context, now): ...
     def _search_indexes_view(self, context: ClientSession | None): ...
     def _search_index_is_ready(
         self,
@@ -408,6 +410,11 @@ async def execute_search_documents(
         else None
     )
     async with engine._get_lock(db_name, coll_name):
+        if operation_context is not None:
+            engine._purge_expired_documents_locked(
+                db_name, coll_name, context=context,
+                now=operation_context.expressions.now.replace(tzinfo=UTC),
+            )
         indexes = deepcopy(
             engine._search_indexes_view(context).get(db_name, {}).get(coll_name, []),
         )
@@ -676,6 +683,11 @@ async def explain_search_documents(
     if operation_context is not None:
         context = operation_context.session
     async with engine._get_lock(db_name, coll_name):
+        if operation_context is not None:
+            engine._purge_expired_documents_locked(
+                db_name, coll_name, context=context,
+                now=operation_context.expressions.now.replace(tzinfo=UTC),
+            )
         indexes = deepcopy(
             engine._search_indexes_view(context).get(db_name, {}).get(coll_name, []),
         )

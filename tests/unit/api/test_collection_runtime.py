@@ -22,7 +22,8 @@ class CollectionRuntimeCoordinatorTests(unittest.TestCase):
     def test_runtime_defers_change_registration_failures_until_a_write(self):
         class AdapterStub:
             @staticmethod
-            def prepare_change_delivery(_sink):
+            def _prepare_change_delivery(_sink, *, read_only):
+                assert read_only
                 message = "engine is not connected"
                 raise RuntimeError(message)
 

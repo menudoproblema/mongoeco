@@ -980,6 +980,8 @@ class MemoryEngine(AsyncStorageEngine):
                         document_key={"_id": document["_id"]},
                     ) if "_id" in document else None,
                 )
+        if context is None:
+            self._invalidate_search_runtime_cache(db_name, coll_name)
         return len(expired_storage_keys)
 
     def _assert_expired_documents_have_stable_identity_locked(

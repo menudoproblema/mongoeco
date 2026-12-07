@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from mongoeco._async_lifecycle import finish_cleanup
-from mongoeco.api._change_delivery import change_delivery_scope
+from mongoeco.api._change_delivery import change_delivery_scope, prepare_change_watch
 from mongoeco.api._async._collection_watch import lookup_change_document
 from mongoeco.api._async.collection import AsyncCollection
 from mongoeco.api._async.database_admin import AsyncDatabaseAdminService
@@ -399,6 +399,10 @@ class AsyncDatabase:
         session: ClientSession | None = None,
     ) -> AsyncChangeStreamCursor:
         _validate_watch_session(session)
+        prepare_change_watch(
+            self._validated_engine_spi or EngineSpiAdapter(self._engine),
+            self._change_hub,
+        )
         return AsyncChangeStreamCursor(
             self._change_hub,
             scope=ChangeStreamScope(db_name=self._db_name),
@@ -950,6 +954,10 @@ class AsyncMongoClient:
         session: ClientSession | None = None,
     ) -> AsyncChangeStreamCursor:
         _validate_watch_session(session)
+        prepare_change_watch(
+            self._validated_engine_spi or EngineSpiAdapter(self._engine),
+            self._change_hub,
+        )
         return AsyncChangeStreamCursor(
             self._change_hub,
             scope=ChangeStreamScope(),

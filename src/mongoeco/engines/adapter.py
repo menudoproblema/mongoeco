@@ -319,42 +319,93 @@ class EngineSpiAdapter:
         return replace(explanation, details=details)
 
     def prepare_change_delivery(self, sink: object | None) -> None:
+        self._prepare_change_delivery(sink, read_only=False)
+
+    def _prepare_change_delivery(
+        self, sink: object | None, *, read_only: bool,
+        session: ClientSession | None = None,
+    ) -> bool:
+        if self.capabilities.change_delivery not in {
+            "commit-sequence", "transactional-outbox",
+        } or sink is None:
+            return True
+        with self._change_delivery_lock:
+            if self._prepared_change_sink is sink:
+                return True
+            return self._register_change_sink(
+                sink, read_only=read_only, session=session
+            )
+
+    def _register_change_sink(self, sink, *, read_only, session):
+        journal_path = getattr(sink, "journal_path", None)
+        initial_checkpoint = None
+        if journal_path is not None:
+            state = getattr(sink, "state", None)
+            next_token = getattr(state, "next_token", None)
+            if isinstance(next_token, int):
+                initial_checkpoint = next_token - 1
+        options = {
+            "initial_checkpoint": initial_checkpoint,
+            "durable": journal_path is not None,
+        }
+        consumer_id = self._change_consumer_id(sink)
+        transactional = getattr(
+            self.engine, "_register_transaction_change_consumer", None
+        )
         if (
-            self.capabilities.change_delivery
-            not in {
-                "commit-sequence",
-                "transactional-outbox",
-            }
-            or sink is None
+            not read_only and session is not None
+            and session.in_transaction and transactional
         ):
-            return
+            transactional(session, consumer_id, **options)
+            session.register_transaction_hooks(
+                f"change_outbox_registration:{id(self)}:{id(sink)}",
+                commit=lambda _session: self.prepare_change_delivery(sink),
+                abort=lambda _session: self._prepare_subscribed_sink(sink),
+            )
+            return True
+        register = _require_callable(
+            self.engine, "register_change_consumer",
+            message=(
+                "transactional-outbox engine must implement register_change_consumer"
+            ),
+        )
+        interested = getattr(sink, "should_publish_events", None)
+        if (
+            read_only and callable(interested) and not interested()
+            and journal_path is None
+        ):
+            register = getattr(self.engine, "_registered_read_consumer", register)
+        elif read_only and self._align_provisional_consumer(sink, consumer_id):
+            return False
+        checkpoint = register(consumer_id, **options)
+        if checkpoint is None:
+            return False
+        align = getattr(sink, "align_commit_sequence", None)
+        if callable(align):
+            align(int(checkpoint) + 1)
+        self._prepared_change_sink = sink
+        return True
+
+    def _align_provisional_consumer(self, sink, consumer_id) -> bool:
+        lookup = getattr(self.engine, "_provisional_change_checkpoint", None)
+        checkpoint = lookup(consumer_id) if callable(lookup) else None
+        if checkpoint is None:
+            return False
+        sink.align_commit_sequence(checkpoint + 1)
+        return True
+
+    def _prepare_subscribed_sink(self, sink) -> None:
+        interested = getattr(sink, "should_publish_events", None)
+        if callable(interested) and interested():
+            self.prepare_change_delivery(sink)
+
+    def _prepare_change_watch(self, sink) -> None:
         with self._change_delivery_lock:
             if self._prepared_change_sink is sink:
                 return
-            register = _require_callable(
-                self.engine,
-                "register_change_consumer",
-                message=(
-                    "transactional-outbox engine must implement "
-                    "register_change_consumer"
-                ),
-            )
-            journal_path = getattr(sink, "journal_path", None)
-            initial_checkpoint = None
-            if journal_path is not None:
-                state = getattr(sink, "state", None)
-                next_token = getattr(state, "next_token", None)
-                if isinstance(next_token, int):
-                    initial_checkpoint = next_token - 1
-            checkpoint = register(
-                self._change_consumer_id(sink),
-                initial_checkpoint=initial_checkpoint,
-                durable=journal_path is not None,
-            )
-            align = getattr(sink, "align_commit_sequence", None)
-            if callable(align):
-                align(int(checkpoint) + 1)
-            self._prepared_change_sink = sink
+            consumer_id = self._change_consumer_id(sink)
+            if not self._align_provisional_consumer(sink, consumer_id):
+                self.prepare_change_delivery(sink)
 
     def dispatch_committed_changes(self, sink: object | None) -> None:
         if (
