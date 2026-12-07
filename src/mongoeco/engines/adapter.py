@@ -316,13 +316,6 @@ class EngineSpiAdapter:
                 operation_id=request.operation_context.operation_id,
                 execution_state=SearchExecutionState.PLANNED,
             ).to_document()
-        elif isinstance(details.get("executionStats"), dict):
-            execution_stats = dict(details["executionStats"])
-            execution_stats.setdefault(
-                "operationId",
-                request.operation_context.operation_id,
-            )
-            details["executionStats"] = execution_stats
         return replace(explanation, details=details)
 
     def prepare_change_delivery(self, sink: object | None) -> None:

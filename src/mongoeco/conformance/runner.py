@@ -987,6 +987,8 @@ async def _check_search(  # noqa: PLR0912, PLR0915 - capability matrix
         ]:
             msg = "Search facet collectors must preserve bucket semantics"
             raise AssertionError(msg)
+        if search_capabilities.explain_verbosity:
+            await _check_search_explain(adapter, db, coll, metadata_request)
     if search_capabilities.highlight:
         highlight_specification = {
             **specification,
@@ -1019,28 +1021,68 @@ async def _check_search(  # noqa: PLR0912, PLR0915 - capability matrix
             msg = "Search runtime metadata must not cross persistence boundaries"
             raise AssertionError(msg)
     if search_capabilities.explain_verbosity:
-        planner = await adapter.explain_search(
-            db,
-            coll,
-            request,
-            SearchExplainVerbosity.QUERY_PLANNER,
+        explain_spec = dict(specification)
+        if search_capabilities.metadata_collectors:
+            explain_spec.update(count={"type": "total"}, facet={"path": "kind"})
+        if search_capabilities.highlight:
+            explain_spec["highlight"] = {"path": "title"}
+        explain_request = SearchRequest(
+            operator="$search",
+            specification=explain_spec,
+            query=compile_search_stage("$search", explain_spec),
+            mode=SearchExecutionMode.HITS,
+            operation_context=context,
         )
-        execution = await adapter.explain_search(
-            db,
-            coll,
-            request,
-            SearchExplainVerbosity.EXECUTION_STATS,
-        )
-        if planner.details.get("executionStats") is not None:
-            msg = "queryPlanner must not execute Search"
-            raise AssertionError(msg)
-        if execution.details.get("executionStats") is None:
-            msg = "executionStats must expose Search runtime evidence"
-            raise AssertionError(msg)
-        execution_stats = execution.details["executionStats"]
-        if (
-            not isinstance(execution_stats, dict)
-            or execution_stats.get("queryMatchedCount") != 1
-        ):
-            msg = "executionStats must expose the observed Search match count"
-            raise AssertionError(msg)
+        await _check_search_explain(adapter, db, coll, explain_request)
+
+
+async def _check_search_explain(
+    adapter: EngineSpiAdapter, db: str, coll: str, request: SearchRequest
+) -> None:
+    planner = await adapter.explain_search(
+        db, coll, request, SearchExplainVerbosity.QUERY_PLANNER
+    )
+    execution = await adapter.explain_search(
+        db, coll, request, SearchExplainVerbosity.EXECUTION_STATS
+    )
+    for explanation in (planner, execution):
+        for field in ("countPreview", "facetPreview", "highlightPreview"):
+            if field in explanation.details:
+                msg = f"Search explain contains the retired {field} field"
+                raise AssertionError(msg)
+    if planner.details.get("executionStats") is not None:
+        msg = "queryPlanner must not execute Search"
+        raise AssertionError(msg)
+    if execution.details.get("executionStats") is None:
+        msg = "executionStats must expose Search runtime evidence"
+        raise AssertionError(msg)
+    execution_stats = execution.details["executionStats"]
+    if (
+        not isinstance(execution_stats, dict)
+        or execution_stats.get("queryMatchedCount") != 1
+    ):
+        msg = "executionStats must expose the observed Search match count"
+        raise AssertionError(msg)
+    _check_executed_search_evidence(
+        execution_stats, request.operation_context.operation_id
+    )
+
+
+def _check_executed_search_evidence(stats: dict, operation_id: str) -> None:
+    if "matchedCount" in stats:
+        msg = "Search executionStats contains the retired matchedCount field"
+        raise AssertionError(msg)
+    if stats.get("operationId") != operation_id:
+        msg = "Search executionStats.operationId must identify the request"
+        raise AssertionError(msg)
+    if stats.get("executed") is not True or stats.get("state") != "executed":
+        msg = "Search executionStats must declare executed and the executed state"
+        raise AssertionError(msg)
+    evidence = stats.get("executionContext")
+    if (
+        not isinstance(evidence, dict)
+        or evidence.get("bound") is not True
+        or evidence.get("snapshotCaptured") is not True
+    ):
+        msg = "Search executionContext requires a bound context and captured snapshot"
+        raise AssertionError(msg)
