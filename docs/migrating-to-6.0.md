@@ -26,6 +26,12 @@ Para comparar dos campos numéricos, se puede usar un filtro como
 texto, comprueba los operadores admitidos y los límites de longitud y
 complejidad. [Sintaxis de los predicados locales](../COMPATIBILITY.md#predicados-locales-con-where)
 
+Una ruta ausente en un documento heterogéneo deja de interrumpir una
+comparación como `this.saldo < -5`. El signo del literal se admite. Para
+seleccionar específicamente los documentos sin ese campo, usa
+`{"saldo": {"$exists": False}}`. Los decimales BSON se comparan con su
+precisión original y `and` y `or` conservan el valor del operando elegido.
+
 ## SQLite en fichero
 
 Al abrir una base existente, el motor actualiza las entradas auxiliares de

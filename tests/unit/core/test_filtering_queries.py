@@ -507,7 +507,7 @@ class QueryEngineTests(unittest.TestCase):
         with self.assertRaisesRegex(
             OperationFailure, '\\$where evaluation failed'
         ):
-            QueryEngine.match({'age': 21}, {'$where': 'this.missing > 0'})
+            QueryEngine.match({'age': 21}, {'$where': "this.age > 'text'"})
 
     def test_query_engine_supports_top_level_and(self):
         document = {'a': 1, 'b': 3}

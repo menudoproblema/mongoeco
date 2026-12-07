@@ -1622,6 +1622,17 @@ Los nombres `this` y `doc` representan el documento. Se admiten campos por
 nombre o por clave de texto literal, índices de array enteros no negativos,
 comparaciones simples de escalares y los conectores `and`, `or` y `not`.
 Los literales admitidos son texto, números, `True`, `False` y `None`.
+El signo se admite en un literal numérico, por ejemplo `this.saldo < -5`.
+Los enteros BSON se comparan sin truncar y Decimal128 conserva su precisión.
+Los conectores cortocircuitan y devuelven el operando seleccionado. Por ejemplo,
+`(this.a or this.b) == 5` coincide con `{"a": 0, "b": 5}`. Las
+comparaciones usan escalares de Python, incluido `True == 1`.
+Una ruta ausente o un índice fuera del array es falso como predicado. En una
+comparación con un ausente, tanto `==` como `!=` dan falso. Así se distingue
+un nulo explícito al comparar con `None`. `not this.ausente` da verdadero.
+La sintaxis fuera del subconjunto se rechaza con `ValueError`. Una operación
+imposible sobre valores presentes, como ordenar texto frente a un entero,
+produce `OperationFailure` durante la evaluación.
 El intérprete limita cada expresión a 4.096 caracteres y 128 nodos sintácticos.
 Las funciones Python, las llamadas, la aritmética y el JavaScript quedan fuera
 del subconjunto. Para cálculos sobre campos se puede usar `$expr`.

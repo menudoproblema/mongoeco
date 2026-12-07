@@ -159,6 +159,18 @@ def truncate_bson_int64(value: object) -> int | None:
     return integer if INT64_MIN <= integer <= INT64_MAX else None
 
 
+def bounded_numeric_scalar(value: object) -> object:
+    """Expose scalar data only from the known BSON classes used by local predicates."""
+    kind = type(value)
+    if kind in (BsonInt32, BsonInt64, BsonDouble, BsonDecimal128):
+        return value.value
+    if kind is _PublicInt64:
+        return int(value)
+    if kind is Decimal128 or kind is _PublicDecimal128:
+        return value.to_decimal()
+    return value
+
+
 def unwrap_bson_numeric(value: object) -> object:
     if isinstance(value, BsonInt32 | BsonInt64 | BsonDouble | BsonDecimal128):
         return value.value
