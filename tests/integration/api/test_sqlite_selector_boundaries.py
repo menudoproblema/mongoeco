@@ -150,3 +150,26 @@ def test_regex_suffix_checks_bytes_after_embedded_nul(array):
         )
         assert coll.delete_many(query).deleted_count == len(expected)
         assert [row["_id"] for row in coll.find().sort("_id")] == [0, 1]
+
+
+@pytest.mark.parametrize(
+    ["budget", "query"],
+    [(5, {"k": "alpha"}), (8, {"k": {"$regex": "ha$"}})],
+)
+def test_cold_selector_and_explain_respect_the_complete_statement_budget(budget, query):
+    engine = SQLiteEngine()
+    with MongoClient(engine) as client:
+        coll = client.db.items
+        coll.insert_many([{"_id": 1, "k": "alpha"}, {"_id": 2, "k": "beta"}])
+        coll.create_index("k")
+        conn = engine._connection
+        old = conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, budget)
+        try:
+            plan = coll.find(query).explain()["details"]["pushdown"]
+            assert plan["mode"] == "python"
+            assert plan["usesSqlRuntime"] is False
+            assert coll.find_one(query) == {"_id": 1, "k": "alpha"}
+            assert coll.find_one({"k": "missing"}) is None
+            assert list(coll.find(query)) == [{"_id": 1, "k": "alpha"}]
+        finally:
+            conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, old)
