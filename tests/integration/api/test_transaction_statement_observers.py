@@ -9,6 +9,7 @@ from mongoeco.types import InsertOne
 
 
 _NO_SUCH_TRANSACTION = 251
+_TYPE_MISMATCH = 14
 
 
 @pytest.mark.parametrize("backend", ["memory", "sqlite"])
@@ -64,3 +65,39 @@ def test_failed_batch_reports_the_error_and_the_observable_prefix(
                 stream.try_next()["documentKey"]["_id"] for _ in expected
             ] == expected
             assert stream.try_next() is None
+
+
+@pytest.mark.parametrize("backend", ["memory", "sqlite"])
+@pytest.mark.parametrize("raw_command", [False, True])
+def test_non_document_pipeline_stage_keeps_the_transaction_usable(
+    tmp_path, backend, raw_command
+):
+    path = str(tmp_path / "observer.db")
+    engine = MemoryEngine() if backend == "memory" else SQLiteEngine(path)
+    peer = engine if backend == "memory" else SQLiteEngine(path)
+    with (
+        MongoClient(engine) as client,
+        MongoClient(peer) as reader,
+        client.start_session() as session,
+    ):
+        coll = client.db.items
+        coll.insert_one({"_id": 0})
+        session.start_transaction()
+        coll.insert_one({"_id": 1}, session=session)
+
+        def aggregate():
+            pipeline = ["bad stage"]
+            if raw_command:
+                return client.db.command(
+                    {"aggregate": coll.name, "pipeline": pipeline, "cursor": {}},
+                    session=session,
+                )
+            return list(coll.aggregate(pipeline, session=session))
+
+        with pytest.raises(OperationFailure) as invalid:
+            aggregate()
+        assert invalid.value.code == _TYPE_MISMATCH
+        assert reader.db.items.find_one(1) is None
+        coll.insert_one({"_id": 2}, session=session)
+        session.commit_transaction()
+        assert [row["_id"] for row in reader.db.items.find().sort("_id")] == [0, 1, 2]
