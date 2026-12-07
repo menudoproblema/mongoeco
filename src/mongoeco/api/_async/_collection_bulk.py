@@ -11,6 +11,7 @@ from mongoeco.api._async._write_command_validation import (
     validate_update_command_shapes,
 )
 from mongoeco.api._async._write_concern import (
+    validate_unacknowledged_bypass,
     validate_unacknowledged_options,
     write_acknowledged,
 )
@@ -460,12 +461,7 @@ async def execute_bulk_write(
                 array_filters=getattr(request, "array_filters", None),
                 sort=getattr(request, "sort", None),
             )
-        if bypass_document_validation:
-            message = (
-                "Cannot set bypass_document_validation with "
-                "unacknowledged write concern"
-            )
-            raise OperationFailure(message, code=None)
+        validate_unacknowledged_bypass(bypass_document_validation)
     normalized_bulk_let = let
 
     inserted_count = 0

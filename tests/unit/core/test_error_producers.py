@@ -59,12 +59,12 @@ def test_new_internal_operation_failures_cannot_omit_server_codes():
         actual.update(uncoded_emitters(path.read_text(), str(path.relative_to(ROOT))))
     baseline = Counter(json.loads(BASELINE.read_text())["emitters"])
     # The driver's bulk preflight has no server reply and therefore no server
-    # code. Recognize exactly that diagnostic at the collection entry point.
+    # code. Recognize exactly that diagnostic in the shared bulk preflight.
     sdk_preflight = uncoded_emitters(
-        'async def execute_insert_many():\n'
+        'def validate_unacknowledged_bypass():\n'
         '    raise OperationFailure("Cannot set bypass_document_validation with '
         'unacknowledged write concern", code=None)',
-        "src/mongoeco/api/_async/_collection_insert.py",
+        "src/mongoeco/api/_async/_write_concern.py",
     )
     assert sdk_preflight <= actual
     actual.subtract(sdk_preflight)

@@ -9,7 +9,10 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from mongoeco.api._async._active_operations import track_active_operation
-from mongoeco.api._async._write_concern import write_acknowledged
+from mongoeco.api._async._write_concern import (
+    validate_unacknowledged_bypass,
+    write_acknowledged,
+)
 from mongoeco.api.bson_input import (
     MAX_WRITE_BATCH_COUNT,
     MAX_WRITE_MESSAGE_BYTES,
@@ -71,12 +74,8 @@ async def execute_insert_many(  # noqa: PLR0913 - collection options
         raise TypeError(message)
     originals = collection._prepare_insert_documents(documents)
     acknowledged = write_acknowledged(collection, session)
-    if not acknowledged and bypass_document_validation:
-        # PyMongo raises this locally, before sending a bulk command.
-        raise OperationFailure(
-            "Cannot set bypass_document_validation with unacknowledged write concern",  # noqa: EM101
-            code=None,
-        )
+    if not acknowledged:
+        validate_unacknowledged_bypass(bypass_document_validation)
     header = {"insert": collection.name, "ordered": ordered}
     if comment is not None:
         header["comment"] = comment
