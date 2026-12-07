@@ -200,8 +200,16 @@ afecte coste o exactitud es observable; no existe fallback silencioso.
 Las salidas públicas de los collectors mantienen el formato de 5.2. Se
 obtienen con `$searchMeta` tanto para facets simples como nombradas.
 `queryMatchedCount` representa las coincidencias de la consulta. Su valor
-permanece desconocido cuando el motor solo ha contado el resultado de un
-filtro posterior. [Migración de los seis usos de 5.2](../migrating-to-6.0.md#search-en-60)
+permanece desconocido si el motor solo ha contado los hits después de un filtro
+o de alcanzar un límite. Si observa todas las coincidencias, puede publicar el
+total incluso cuando devuelve menos hits.
+
+En SQLite, si el contador se detiene al observar `threshold + 1` coincidencias,
+la métrica `queryMatchedCount` declara `exactness="lower-bound"`. El collector
+devuelve el umbral solicitado en `count.lowerBound`. Si la consulta también
+pide facets, el recuento y los buckets se leen en el mismo snapshot, incluso
+si otro cliente confirma una escritura entre ambas lecturas.
+[Migración de los seis usos de 5.2](../migrating-to-6.0.md#search-en-60)
 
 ## Matriz normativa
 

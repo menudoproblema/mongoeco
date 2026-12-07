@@ -33,6 +33,10 @@ usa Semantic Versioning.
 
 ### Fixed
 
+- Search traces distinguish a limited hit window from the full query count
+  and mark early-stopped SQLite counts as lower bounds. SQLite reads counts
+  and facet buckets from the same snapshot. The Search conformance kit checks
+  for retired explain fields and verifies the operation and snapshot evidence.
 - A failed transaction statement rolls back prior writes, indexes and pending
   events. The next operation reports 251. Command admission and uncertain
   commit outcomes retain their separate retry rules.
