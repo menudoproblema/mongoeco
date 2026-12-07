@@ -352,6 +352,15 @@ deployment. The owner contract and deprecation record are
 [`search-contract-v1.md`](architecture/search-contract-v1.md) and
 [`deprecations-v1.json`](../src/mongoeco/compat/resources/deprecations-v1.json).
 
+## Catalog 3.0.0 adoption
+
+When upgrading to MongoEco 6.0, load the catalog, declared snapshot and profiles
+from the same distribution. Pin consumers of the Search subset to
+`org.mongoeco:mongodb@3.0.0` and update their expected catalog hash together.
+Counts and facets come from `$searchMeta` and passages from an explicit
+`$meta` projection. Explain retains `contractVersion="search-v1"`.
+[Migration examples](migrating-to-6.0.md#search-en-60)
+
 ## Catalog 2.1.0 adoption
 
 Catalog 2.1.0 adds `$graphLookup` to the closed aggregation stage domain and to

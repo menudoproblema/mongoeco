@@ -67,7 +67,7 @@
       "subject": "Executed SearchExecutionTrace without bound context or captured snapshot",
       "deprecatedSince": "4.5.0",
       "plannedRemoval": "5.0.0",
-      "replacement": "Executed traces with operation_id, execution_context_bound and snapshot_captured evidence.",
+      "replacement": "Executed traces with operation_id, context_bound and snapshot_captured evidence.",
       "impact": "A trace without causal evidence cannot prove which execution it describes.",
       "migration": "Construct traces from SearchRequest and the snapshot used by the engine.",
       "status": "removed",

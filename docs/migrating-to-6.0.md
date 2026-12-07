@@ -99,3 +99,6 @@ if result.acknowledged:
 Para recibir el documento de `find_one_and_update`, usa una colección con
 `WriteConcern(w=1)`. Con `w=0` el retorno público es `None` incluso cuando se
 ha realizado el cambio. [Contrato de escritura](../COMPATIBILITY.md#frontera-bson-publica)
+
+Para actualizar el catálogo, el snapshot y los perfiles juntos, consulta la
+[adopción del catálogo CXP 3.0.0](cxp-exchange.md#catalog-300-adoption).

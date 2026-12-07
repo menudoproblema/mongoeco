@@ -460,59 +460,27 @@ def main() -> None:
             score_range_explain["engine_plan"]["details"]["range"],
             score_range_explain["engine_plan"]["details"]["pathSummary"],
         )
-        advanced_search_results = collection.aggregate(
+        text_query = {"query": "Ada", "path": ["title", "body"]}
+        hits = collection.aggregate(
             [
-                {
-                    "$search": {
-                        "index": "content_search",
-                        "text": {
-                            "query": "Ada",
-                            "path": ["title", "body"],
-                        },
-                        "count": {"type": "total"},
-                        "highlight": {
-                            "path": ["title", "body"],
-                            "maxChars": 40,
-                        },
-                        "facet": {
-                            "path": "metadata.series",
-                            "numBuckets": 5,
-                        },
-                    }
-                },
-                {"$project": {"_id": 1, "title": 1, "searchHighlights": 1}},
+                {"$search": {
+                    "index": "content_search",
+                    "text": text_query,
+                    "highlight": {"path": ["title", "body"], "maxChars": 40},
+                }},
+                {"$project": {"title": 1, "highlights": {"$meta": "searchHighlights"}}},
             ]
         ).to_list()
-        print("$search count/highlight/facet results:", advanced_search_results)
-        advanced_search_explain = collection.aggregate(
-            [
-                {
-                    "$search": {
-                        "index": "content_search",
-                        "text": {
-                            "query": "Ada",
-                            "path": ["title", "body"],
-                        },
-                        "count": {"type": "total"},
-                        "highlight": {
-                            "path": ["title", "body"],
-                            "maxChars": 40,
-                        },
-                        "facet": {
-                            "path": "metadata.series",
-                            "numBuckets": 5,
-                        },
-                    }
-                }
-            ]
-        ).explain()
-        print(
-            "$search count/highlight/facet explain:",
-            advanced_search_explain["engine_plan"]["details"]["stageOptions"],
-            advanced_search_explain["engine_plan"]["details"]["countPreview"],
-            advanced_search_explain["engine_plan"]["details"]["facetPreview"],
-            advanced_search_explain["engine_plan"]["details"]["highlightPreview"],
+        (metadata,) = collection.aggregate(
+            [{"$searchMeta": {
+                "index": "content_search",
+                "text": text_query,
+                "count": {"type": "total"},
+                "facet": {"path": "metadata.series", "numBuckets": 5},
+            }}]
         )
+        print("$search highlight passages:", hits)
+        print("$searchMeta total and buckets:", metadata)
 
         search_results = collection.aggregate(
             [
