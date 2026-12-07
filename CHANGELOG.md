@@ -33,6 +33,16 @@ usa Semantic Versioning.
 
 ### Fixed
 
+- A transactional insert batch reports the failing document. An execution
+  error raised while consuming an aggregation cursor can abort the transaction,
+  with code 251 on the next operation. Code 263 reports operations prohibited
+  in a transaction. Applications using unacknowledged writes must check
+  `acknowledged` before reading server counters.
+- SQLite and Memory exclude expired Search candidates before ranking, counting
+  or grouping buckets. Reading a file-backed SQLite collection can retain its
+  snapshot while another connection writes.
+- SQLite preserves multiline regex semantics for array predicates and honors
+  the connection parameter budget when loading Search hits.
 - Search traces distinguish a limited hit window from the full query count
   and mark early-stopped SQLite counts as lower bounds. SQLite reads counts
   and facet buckets from the same snapshot. The Search conformance kit checks
@@ -49,8 +59,8 @@ usa Semantic Versioning.
   snapshots and avoid repeated BSON validation during batch inserts.
 - File-backed TTL readers can finish while another WAL writer is active.
   Memory clients coordinate across threads, including overlapping TTL reads.
-- Preserve missing values in grouping and full signed BSON dates in
-  aggregation conversions. Validate window arguments even on empty input.
+- Preserve missing values in grouping and signed 64-bit date milliseconds in
+  aggregation. The default BSON decoder requires Python-representable dates. Validate window arguments even on empty input.
 
 - Authenticate wire requests before admitting session or transaction state.
   Enforce the BSON size limit on the stored document and roll back staged
