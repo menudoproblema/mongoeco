@@ -31,6 +31,8 @@ from mongoeco.compat.catalog import (
 )
 from mongoeco.core.bson_ordering import bson_type_rank, compare_bson_documents
 from mongoeco.core.bson_scalars import (
+    BsonDateMillis,
+    bson_datetime_milliseconds,
     compare_bson_numeric,
     unwrap_bson_numeric,
     wrap_bson_numeric,
@@ -160,6 +162,13 @@ def _compare_values_default(
     type_right = bson_type_rank(right, bson_type_order)
     if type_left != type_right:
         return -1 if type_left < type_right else 1
+
+    if isinstance(left, (datetime.datetime, BsonDateMillis)) and isinstance(
+        right, (datetime.datetime, BsonDateMillis)
+    ):
+        left_ms = bson_datetime_milliseconds(left)
+        right_ms = bson_datetime_milliseconds(right)
+        return (left_ms > right_ms) - (left_ms < right_ms)
 
     normalized_left = normalize_object_id(comparable_left)
     normalized_right = normalize_object_id(comparable_right)

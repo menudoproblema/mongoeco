@@ -524,7 +524,7 @@ class SQLiteQueryTranslationTests(unittest.TestCase):
         self.assertIn(
             "json_type(document, '$.value') IN ('true', 'false')", sql
         )
-        self.assertIn("= 'datetime'", sql)
+        self.assertIn("IN ('datetime', 'datetime_ms')", sql)
         self.assertIn("json_type(document, '$.value') = 'null'", sql)
         self.assertIn('BETWEEN -2147483648 AND 2147483647', sql)
         self.assertIn('> 2147483647', sql)

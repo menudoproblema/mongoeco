@@ -7200,6 +7200,9 @@
      ],
      "kind": "class",
      "members": {
+      "acknowledged": {
+       "kind": "property"
+      },
       "document": {
        "kind": "property"
       },

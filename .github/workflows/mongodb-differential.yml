@@ -152,7 +152,8 @@ jobs:
             --output "artifacts/${{ matrix.target }}/unacknowledged.json" \
             --check "tests/fixtures/unacknowledged_mongodb_${TARGET_SUFFIX}.json"
           python -m pytest tests/integration/wire/test_unacknowledged.py \
-            tests/integration/api/test_write_preflight_parity.py -q \
+            tests/integration/api/test_write_preflight_parity.py \
+            tests/integration/api/test_signed_date_and_write_concern.py -q \
             2>&1 | tee "artifacts/${{ matrix.target }}/unacknowledged.log"
 
       - name: Verify ordinary and mirrored read reply suppression

@@ -860,7 +860,7 @@ def _type_alias_predicate(alias, *, json_type_sql, value_sql, tag_sql):
     tagged = {
         'binData': "IN ('bytes', 'binary', 'uuid')",
         'objectId': "= 'objectid'",
-        'date': "= 'datetime'",
+        'date': "IN ('datetime', 'datetime_ms')",
         'undefined': "= 'undefined'",
         'decimal': "IN ('decimal', 'decimal128', 'decimal128_public')",
     }

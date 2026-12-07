@@ -290,6 +290,11 @@ def iter_bson_write_frames(  # noqa: PLR0913 - physical frame and negotiated lim
             size += length
         # Invalid BSON elsewhere in the unsent frame wins over server-side size errors.
         if server_error_message is not None:
+            if not acknowledged:
+                # The driver received a server rejection for an intermediate
+                # ordered frame. Signal the end of the entire logical bulk.
+                yield header, None
+                return
             raise server_error(
                 server_error_message,
                 code=BSON_OBJECT_TOO_LARGE,

@@ -53,9 +53,8 @@ async def receive_write_reply(collection, session, operation):
         return await operation
     try:
         await operation
-    except OperationFailure as error:
-        # A local rejection, e.g. bypass_document_validation in a bulk, has no
-        # server code and still reaches the caller. Server replies are discarded.
-        if error.code is None:
-            raise
+    except OperationFailure:
+        # Client argument, encoding, session and transport exceptions retain
+        # their own types. A server execution failure may have no numeric code.
+        return None
     return None

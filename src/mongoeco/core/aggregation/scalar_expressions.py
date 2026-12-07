@@ -60,6 +60,9 @@ from mongoeco.types import (
 )
 
 
+_DATE_STRING_RANGE_ERROR = 18537
+
+
 type ExpressionEvaluator = Callable[[Document, object, dict[str, Any] | None], Any]
 type ExpressionArgValidator = Callable[[str, object, int, int | None], list[Any]]
 type Stringifier = Callable[[Any], str]
@@ -156,7 +159,13 @@ def evaluate_scalar_expression(
                     operator, value, aliases[target], stringify_value=stringify_value
                 )
             return _typed_conversion_result(converted, aliases[target], variables)
-        except Exception:
+        except Exception as error:
+            if (
+                isinstance(error, OperationFailure)
+                and error.code == _DATE_STRING_RANGE_ERROR
+            ):
+                # Calendar formatting falls outside ConversionFailure.
+                raise
             if "onError" in spec:
                 return evaluate_expression(document, spec["onError"], variables)
             raise
@@ -474,11 +483,8 @@ def stringify_bson_value(value: Any) -> str:  # noqa: PLR0911 - distinct BSON fo
             return "Infinity" if value > 0 else "-Infinity"
         text = repr(value)
         return text.removesuffix(".0")
-    if isinstance(value, datetime.datetime):
-        normalized = (
-            value.astimezone(datetime.UTC) if value.tzinfo is not None else value
-        )
-        return normalized.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    if isinstance(value, (BsonDateMillis, datetime.datetime)):
+        return _date_string(value)
     binary = binary_parts(value)
     if binary is not None:
         subtype, payload = binary
@@ -490,6 +496,14 @@ def stringify_bson_value(value: Any) -> str:  # noqa: PLR0911 - distinct BSON fo
     if isinstance(value, Timestamp):
         return f"Timestamp({value.time}, {value.inc})"
     return str(value)
+
+
+def _date_string(value: BsonDateMillis | datetime.datetime) -> str:
+    if isinstance(value, BsonDateMillis):
+        message = "Could not format date outside the supported calendar range"
+        raise server_error(message, code=_DATE_STRING_RANGE_ERROR)
+    normalized = value.astimezone(datetime.UTC) if value.tzinfo is not None else value
+    return normalized.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
 def _extended_string(value: Any, *, stringify_value: Stringifier) -> str:

@@ -98,12 +98,14 @@ async def execute_insert_many(  # noqa: PLR0913 - collection options
     errors = []
     offset = 0
     result_ids = [doc["_id"] for doc in originals]
-    try:
-        for encoded, frame in frames:
-            originals_in_frame = deepcopy(originals[offset : offset + len(frame)])
-            result_ids[offset : offset + len(frame)] = [
-                doc["_id"] for doc in originals_in_frame
-            ]
+    for encoded, frame in frames:
+        if frame is None:
+            break
+        originals_in_frame = deepcopy(originals[offset : offset + len(frame)])
+        result_ids[offset : offset + len(frame)] = [
+            doc["_id"] for doc in originals_in_frame
+        ]
+        try:
             result = await _execute_collection_frame(
                 collection,
                 frame,
@@ -113,18 +115,23 @@ async def execute_insert_many(  # noqa: PLR0913 - collection options
                 comment=encoded.get("comment"),
                 public_documents=originals_in_frame,
             )
-            inserted_count += result.count
-            if result.write_errors:
-                errors.extend(
-                    replace(error, index=offset + error.index)
-                    for error in result.write_errors
-                )
-                if ordered or (session is not None and session._transaction_aborted):
-                    break
+        except OperationFailure:
+            # Ordered frames stop at the first rejection, even for w=0.
+            if acknowledged:
+                raise
+            if ordered:
+                break
             offset += len(frame)
-    except OperationFailure:
-        if acknowledged or not ordered:
-            raise
+            continue
+        inserted_count += result.count
+        if result.write_errors:
+            errors.extend(
+                replace(error, index=offset + error.index)
+                for error in result.write_errors
+            )
+            if ordered or (session is not None and session._transaction_aborted):
+                break
+        offset += len(frame)
     if acknowledged and errors:
         message = "batch insert failed"
         raise BulkWriteError(

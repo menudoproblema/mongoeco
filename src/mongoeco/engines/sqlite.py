@@ -2966,7 +2966,7 @@ class SQLiteEngine(AsyncStorageEngine):
                     field,
                     (
                         "int32", "int64", "double", "decimal",
-                        "decimal128", "decimal128_public",
+                        "decimal128", "decimal128_public", "datetime_ms",
                     ),
                 )
                 for field in self._plan_fields(plan)

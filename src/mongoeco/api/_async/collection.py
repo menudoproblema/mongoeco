@@ -883,6 +883,9 @@ class AsyncCollection:
                 raise materialize_write_error(
                     error, codec_options=self._codec_options
                 ) from error
+        except OperationFailure:
+            if acknowledged:
+                raise
         return InsertOneResult(
             inserted_id=DocumentCodec.to_pymongo(original["_id"]),
             acknowledged=acknowledged,
