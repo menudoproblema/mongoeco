@@ -788,6 +788,11 @@ def _aggregation_absence_and_window(collection):
         "push": list(
             collection.aggregate([{"$group": {"_id": None, "values": {"$push": "$v"}}}])
         ),
+        "remove": list(collection.aggregate([{"$group": {
+            "_id": None, "first": {"$first": "$$REMOVE"},
+            "pushed": {"$push": "$$REMOVE"}, "unique": {"$addToSet": "$$REMOVE"},
+            "values": {"$addToSet": "$v"},
+        }}])),
         "window_empty": list(
             _write_error_code(lambda: list(collection.aggregate(empty)))
         ),

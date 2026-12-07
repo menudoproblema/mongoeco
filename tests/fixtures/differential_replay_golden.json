@@ -593,6 +593,17 @@
           ]
         }
       ],
+      "remove": [
+        {
+          "_id": null,
+          "first": null,
+          "pushed": [],
+          "unique": [],
+          "values": [
+            null
+          ]
+        }
+      ],
       "window_empty": [
         "error",
         {

@@ -1565,7 +1565,7 @@ class AggregationPipelineAdvancedTests(unittest.TestCase):
             [{'_id': '1', 'value': 1}],
         )
 
-    def test_remove_variable_preserves_missing_only_for_field_transformations(self):
+    def test_remove_variable_is_absent_for_array_accumulators(self):
         document = {'_id': '1'}
 
         self.assertEqual(
@@ -1589,7 +1589,7 @@ class AggregationPipelineAdvancedTests(unittest.TestCase):
                     }
                 ],
             ),
-            [{'_id': None, 'first': None, 'pushed': [None], 'unique': [None]}],
+            [{'_id': None, 'first': None, 'pushed': [], 'unique': []}],
         )
 
     def test_remove_path_preserves_absence_in_expressions(self):

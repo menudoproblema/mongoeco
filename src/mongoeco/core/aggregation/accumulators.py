@@ -591,10 +591,14 @@ def _apply_accumulators(
     values = bucket.values if isinstance(bucket, _AccumulatorBucket) else bucket
     flags = bucket.flags if isinstance(bucket, _AccumulatorBucket) else _accumulator_flags(bucket)
     for field, operator, expression in prepared_specs:
-        if operator == "$push":
+        if operator in {"$push", "$addToSet"}:
             value = evaluate_expression(document, expression, variables)
-            if value is not missing_sentinel:
+            if value is missing_sentinel:
+                continue
+            if operator == "$push":
                 values[field].append(deepcopy(value))
+            else:
+                append_unique_values(values[field], [value])
             continue
         value = (
             None
@@ -635,8 +639,6 @@ def _apply_accumulators(
             delta = operand - state.mean
             state.mean += delta / state.count
             state.m2 += delta * (operand - state.mean)
-        elif operator == "$addToSet":
-            append_unique_values(values[field], [value])
         elif operator == "$mergeObjects":
             if value is None:
                 continue
