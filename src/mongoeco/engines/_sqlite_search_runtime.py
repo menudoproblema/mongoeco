@@ -2313,7 +2313,7 @@ def collect_search_metadata_pushdown_sync(
     options, facet_definitions = eligible_options
 
     conn = engine._require_connection(request.operation_context.session)
-    with engine._bind_connection(conn):
+    with engine._bind_connection(conn), sqlite_read_scope(conn):
         rows = engine._load_search_index_rows(
             db_name,
             coll_name,
