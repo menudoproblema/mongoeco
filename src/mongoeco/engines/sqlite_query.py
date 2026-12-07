@@ -144,7 +144,11 @@ def parse_safe_literal_regex(
             index += 1
             if index >= len(body):
                 return None
-            literal_chars.append(body[index])
+            escaped = body[index]
+            if escaped not in metacharacters and escaped != "\\":
+                # Classes, boundaries and backreferences require regex matching.
+                return None
+            literal_chars.append(escaped)
         elif char in metacharacters:
             return None
         else:

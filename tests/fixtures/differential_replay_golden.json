@@ -573,6 +573,17 @@
         "itemIndex": null
       }
     ],
+    "array_regex_selection": {
+      "selected": [
+        "digit"
+      ],
+      "updated": [
+        "digit"
+      ],
+      "remaining": [
+        "letter"
+      ]
+    },
     "boolean_filter_matrix": {
       "find_or_with_siblings": [
         "active-update-open",

@@ -717,7 +717,26 @@ _AGGREGATION_STAGE_DOCUMENTS = [
 ]
 
 
+def _array_regex_selection(collection):
+    collection.create_index("tags")
+    selector = {"tags": {"$elemMatch": {"$regex": r"^a\db"}}}
+    selected = sorted(doc["_id"] for doc in collection.find(selector))
+    collection.update_many(selector, {"$set": {"seen": True}})
+    updated = sorted(doc["_id"] for doc in collection.find({"seen": True}))
+    collection.delete_many(selector)
+    remaining = sorted(doc["_id"] for doc in collection.find())
+    return {"selected": selected, "updated": updated, "remaining": remaining}
+
+
 REAL_PARITY_CASES: tuple[RealParityCase, ...] = (
+    RealParityCase(
+        name="array_regex_selection",
+        seed_documents=[
+            {"_id": "digit", "tags": ["a1b"]},
+            {"_id": "letter", "tags": ["adb"]},
+        ],
+        action=_array_regex_selection,
+    ),
     RealParityCase(
         name="boolean_filter_matrix",
         seed_documents=_BOOLEAN_FILTER_MATRIX_DOCUMENTS,
