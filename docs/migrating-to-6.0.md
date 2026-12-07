@@ -41,3 +41,29 @@ una transacción mantiene una escritura abierta, otra escritura puede tener
 que esperar incluso cuando modifica otra fila. En aplicaciones concurrentes,
 termina la primera transacción antes de esperar a la segunda escritura.
 [Concurrencia de escritura](architecture/storage-engines.md#concurrencia-de-escritura-en-un-fichero-sqlite)
+
+Una lectura TTL puede avanzar mientras otro cliente posee el escritor WAL.
+La lectura excluye las filas ya caducadas de su snapshot. Cuando se libera
+el escritor, una operación posterior puede completar la purga y publicar el
+evento de expiración.
+
+## Transacciones y resultados de escritura
+
+Si una actualización de saldo intenta sumar un número a un campo de texto,
+el código 14 revierte también las escrituras previas de esa transacción.
+Capturar la excepción y ejecutar otra operación en la misma transacción
+produce 251. Corrige el dato antes de iniciar una transacción nueva. Si el
+error del commit lleva la etiqueta `UnknownTransactionCommitResult`, reintenta
+ese commit para resolver su resultado.
+
+Si una colección hereda `w=0`, consulta el contador solo cuando esté disponible.
+
+```python
+result = users.update_many({"active": False}, {"$set": {"archived": True}})
+if result.acknowledged:
+    print(result.modified_count)
+```
+
+Para recibir el documento de `find_one_and_update`, usa una colección con
+`WriteConcern(w=1)`. Con `w=0` el retorno público es `None` incluso cuando se
+ha realizado el cambio. [Contrato de escritura](../COMPATIBILITY.md#frontera-bson-publica)

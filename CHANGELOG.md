@@ -26,6 +26,19 @@ usa Semantic Versioning.
 
 ### Fixed
 
+- A failed transaction statement rolls back prior writes, indexes and pending
+  events. The next operation reports 251. Command admission and uncertain
+  commit outcomes retain their separate retry rules.
+- Honor unacknowledged write concern for update, replace, delete, bulk and
+  find-and-modify. Synchronous find cursors support `next(cursor)`.
+- Preserve regex escapes during SQLite array selection and respect effective
+  SQLite query limits. Reuse type information across compatible cursor
+  snapshots and avoid repeated BSON validation during batch inserts.
+- File-backed TTL readers can finish while another WAL writer is active.
+  Memory clients coordinate across threads, including overlapping TTL reads.
+- Preserve missing values in grouping and full signed BSON dates in
+  aggregation conversions. Validate window arguments even on empty input.
+
 - Authenticate wire requests before admitting session or transaction state.
   Enforce the BSON size limit on the stored document and roll back staged
   writes after a duplicate key aborts a transaction.

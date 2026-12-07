@@ -231,6 +231,24 @@ el duplicado, tanto la siguiente operación dentro de la transacción como el
 intento de confirmarla reciben 251 (`NoSuchTransaction`) con la etiqueta
 `TransientTransactionError`. La sesión puede iniciar otra transacción.
 
+Un error de ejecución en una actualización, por ejemplo `$inc` sobre texto
+(código 14), también aborta la transacción. Un filtro inválido puede producir
+el error al consumir el cursor. La admisión de `count` como comando devuelve
+263 y permite continuar. Crear un índice nuevo en una colección preexistente
+también devuelve 263, pero aborta la transacción. Repetir un índice idéntico
+está permitido. Un error de validación local del SDK deja la transacción
+utilizable. Un commit con `UnknownTransactionCommitResult` admite reintentar
+el mismo commit.
+
+Con `WriteConcern(w=0)`, las inserciones conservan los IDs asignados por el
+cliente. Los resultados de update, replace, delete y bulk tienen
+`acknowledged == False`. Sus contadores y sus IDs de upsert lanzan
+`InvalidOperation`. `bulk_api_result` devuelve `{}` y `find_one_and_*`
+devuelve `None`, incluso si modificó una fila. Los errores locales siguen
+llegando al llamador. PyMongo rechaza la sesión explícita fuera de una
+transacción para estas escrituras, y rechaza `j=True` al construir el concern.
+Dentro de una transacción rige la política de la transacción.
+
 Las entradas de coleccion atraviesan una frontera BSON comun antes de llegar al
 motor. Esto convierte tipos oficiales de `bson`, normaliza recursivamente los
 `datetime` a UTC naive y trunca microsegundos a milisegundos. La misma regla se

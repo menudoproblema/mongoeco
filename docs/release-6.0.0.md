@@ -14,3 +14,14 @@ repetido. [Changelog](../CHANGELOG.md#600---2026-12-07) · [Mediciones por fase]
 La versión conserva el contrato UUID de 5.2, el SPI v2 para motores externos y
 las distancias planas en consultas geoespaciales locales. El perfil PyMongo
 4.20 se verifica con el SDK 4.20.2. [Compatibilidad](../COMPATIBILITY.md)
+
+Una actualización que falla durante una transacción puede revertir las
+escrituras anteriores. Las escrituras sin confirmación respetan la política
+heredada de la colección. La guía muestra cómo adaptar el acceso a
+`modified_count` y cómo reintentar un commit de resultado incierto.
+[Transacciones y resultados de escritura](migrating-to-6.0.md#transacciones-y-resultados-de-escritura)
+
+SQLite respeta el límite efectivo de parámetros en lotes y filtros, y
+preserva las secuencias de escape en `$elemMatch`. Las lecturas TTL pueden
+continuar mientras otro cliente mantiene el escritor WAL. Se conservan las
+fechas BSON en cálculos intermedios incluso fuera del rango de `datetime`.
