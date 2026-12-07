@@ -6,8 +6,8 @@
     "catalog": {
       "name": "mongodb",
       "namespace": "org.mongoeco",
-      "version": "2.1.0",
-      "sha256": "b8152f20905507d7bf26b85f324dac24c0aee25f5897b36712cd3b81615cf8c5"
+      "version": "3.0.0",
+      "sha256": "214d559682cada2aab60078b5ae876afe68c2f686f75f601913c594b818b3eda"
     },
     "requirement": {
       "conditions": [

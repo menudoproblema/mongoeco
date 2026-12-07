@@ -401,38 +401,20 @@ def assert_search_advanced_option_explanation(
                 "paths": ["title", "body"],
                 "maxChars": 40,
                 "maxNumPassages": 1,
-                "resultField": "searchHighlights",
+                "metadataKey": "searchHighlights",
             },
             "facet": {
                 "type": "string",
                 "path": "kind",
                 "numBuckets": 5,
-                "previewOnly": True,
             },
         },
     )
-    case.assertEqual(
-        details["countPreview"],
-        {
-            "type": "total",
-            "value": 2,
-            "exact": True,
-        },
-    )
-    case.assertEqual(
-        details["facetPreview"],
-        {
-            "type": "string",
-            "path": "kind",
-            "numBuckets": 5,
-            "buckets": [{"value": "note", "count": 2}],
-        },
-    )
-    case.assertEqual(details["highlightPreview"]["resultField"], "searchHighlights")
-    case.assertEqual(details["highlightPreview"]["requestedPaths"], ["title", "body"])
-    case.assertEqual(details["highlightPreview"]["maxNumPassages"], 1)
-    case.assertGreaterEqual(details["highlightPreview"]["fragmentCount"], 1)
-    case.assertTrue(details["highlightPreview"]["sample"])
+    for alias in ("countPreview", "facetPreview", "highlightPreview", "matchedCount"):
+        case.assertNotIn(alias, details)
+    stats = details["executionStats"]
+    case.assertNotIn("matchedCount", stats)
+    case.assertEqual(stats["queryMatchedCount"], 2)
 
 
 def assert_phrase_in_range_compound_explanation(

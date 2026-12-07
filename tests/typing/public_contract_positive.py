@@ -120,6 +120,7 @@ assert_type(metric, SearchExecutionMetric)
 trace = SearchExecutionTrace(
     backend="typed",
     operation_id="typed-operation",
+    context_bound=True,
     snapshot_captured=True,
     metrics=(metric,),
 )

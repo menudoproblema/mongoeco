@@ -676,10 +676,13 @@ class PublicEngineConformanceTests(unittest.IsolatedAsyncioTestCase):
 
         engine = MemoryEngine()
 
-        async def divergent_search(*_args, **_kwargs):
+        async def divergent_search(_db, _coll, request):
             return SearchExecutionOutcome.from_documents(
                 [{"_id": "other"}],
                 backend="test",
+                operation_id=request.operation_context.operation_id,
+                context_bound=True,
+                snapshot_captured=True,
             )
 
         engine.execute_search = divergent_search
@@ -694,6 +697,9 @@ class PublicEngineConformanceTests(unittest.IsolatedAsyncioTestCase):
                 return SearchExecutionOutcome.from_documents(
                     [{"_id": "other"}],
                     backend="test",
+                    operation_id=request.operation_context.operation_id,
+                    context_bound=True,
+                    snapshot_captured=True,
                 )
             return await original_execute(db, coll, request)
 
@@ -912,6 +918,9 @@ class PublicEngineConformanceTests(unittest.IsolatedAsyncioTestCase):
                 return SearchExecutionOutcome.from_documents(
                     [{"_id": "search"}],
                     backend="test",
+                    operation_id=request.operation_context.operation_id,
+                    context_bound=True,
+                    snapshot_captured=True,
                 )
 
             engine.execute_search = execute_search
@@ -932,6 +941,9 @@ class PublicEngineConformanceTests(unittest.IsolatedAsyncioTestCase):
             return SearchExecutionOutcome.from_documents(
                 [{"_id": "search"}],
                 backend="test",
+                operation_id=request.operation_context.operation_id,
+                context_bound=True,
+                snapshot_captured=True,
             )
 
         engine.execute_search = no_highlight
@@ -944,7 +956,7 @@ class PublicEngineConformanceTests(unittest.IsolatedAsyncioTestCase):
             (SearchExplainVerbosity.EXECUTION_STATS, None, "runtime evidence"),
             (
                 SearchExplainVerbosity.EXECUTION_STATS,
-                {"matchedCount": 2},
+                {"queryMatchedCount": 2},
                 "observed Search match count",
             ),
         ):

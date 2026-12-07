@@ -5412,6 +5412,7 @@ class MemoryEngine(AsyncStorageEngine):
                 trace=SearchExecutionTrace(
                     backend="memory",
                     operation_id=request.operation_context.operation_id,
+                    context_bound=True,
                     snapshot_captured=True,
                     matched_count=len(documents),
                     collector_document_count=len(documents),
@@ -5437,6 +5438,8 @@ class MemoryEngine(AsyncStorageEngine):
             documents,
             backend="memory",
             operation_id=request.operation_context.operation_id,
+            context_bound=True,
+            snapshot_captured=True,
         )
 
     async def explain_search(
@@ -5479,6 +5482,8 @@ class MemoryEngine(AsyncStorageEngine):
                         details,
                         default_backend="memory",
                         operation_id=request.operation_context.operation_id,
+                        context_bound=True,
+                        snapshot_captured=True,
                     ).to_document(),
                 },
             )

@@ -862,6 +862,8 @@ class AsyncAggregationCursorTests(unittest.IsolatedAsyncioTestCase):
                 documents,
                 backend="fake",
                 operation_id=request.operation_context.operation_id,
+                context_bound=True,
+                snapshot_captured=True,
             )
 
         _enable_search(collection._engine, _execute_search)
@@ -890,6 +892,8 @@ class AsyncAggregationCursorTests(unittest.IsolatedAsyncioTestCase):
                 [],
                 backend="fake",
                 operation_id=request.operation_context.operation_id,
+                context_bound=True,
+                snapshot_captured=True,
             )
 
         _enable_search(collection._engine, _execute_search)
@@ -1990,6 +1994,8 @@ class AsyncAggregationCursorTests(unittest.IsolatedAsyncioTestCase):
                 [],
                 backend="fake",
                 operation_id=request.operation_context.operation_id,
+                context_bound=True,
+                snapshot_captured=True,
             )
 
         _enable_search(collection._engine, _execute_search)

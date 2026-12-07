@@ -428,10 +428,8 @@ Esto implica:
   * `wildcard.allowAnalyzedField`;
   * `$searchMeta` con count total/lower-bound y facets simples o nombradas;
   * `$search.highlight` como metadata runtime tipada proyectable mediante
-    `$meta: "searchHighlights"`; el alias legacy se resuelve como campo virtual,
-    sin contaminar el payload persistible ni sobrescribir un campo real;
-  * `explain("queryPlanner"|"executionStats")`, conservando las previews
-    antiguas solo como aliases deprecated durante 4.x; `executionStats` requiere
+    `$meta: "searchHighlights"`. El campo BSON homónimo conserva su valor;
+  * `explain("queryPlanner"|"executionStats")`. El explain ejecutado requiere
     un indice listo y separa matches, hits retornados, candidatos y scans. La
     traza canonica declara estado, fases, dominio, exactitud, origen y
     disponibilidad; `collectorDocumentCount` y `pipelineOutputCount` no se

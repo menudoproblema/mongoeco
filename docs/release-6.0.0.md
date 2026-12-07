@@ -1,5 +1,7 @@
 # MongoEco 6.0.0
 
+Search conserva `contractVersion="search-v1"` y retira las seis deprecaciones anunciadas en 4.5.0. Los pasajes se proyectan con `$meta`, los collectors de `$searchMeta` entregan recuentos y facets y las trazas ejecutadas exigen contexto y snapshot. El catálogo CXP pasa a `org.mongoeco:mongodb@3.0.0`. [Ejemplos de migración](migrating-to-6.0.md#search-en-60)
+
 MongoEco 6.0.0 sustituye los predicados Python de `$where` por un intérprete
 local acotado. La guía incluye un ejemplo de actualización y explica cuándo
 puede esperar una escritura en un fichero SQLite. [Migración desde 5.2](migrating-to-6.0.md)

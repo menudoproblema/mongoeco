@@ -1,5 +1,9 @@
 # Contrato local `search-v1`
 
+MongoEco 6.0 conserva este identificador y el formato de los collectors.
+Las seis retiradas anunciadas en 4.5.0 se aplican desde 6.0.0.
+[Migración desde 5.2](../migrating-to-6.0.md#search-en-60)
+
 ## Alcance
 
 `search-v1` define la semantica estable del runtime local de `$search`,
@@ -10,7 +14,7 @@ La fuente de verdad de operadores sigue siendo
 `core/_search_contract.py`. Este documento fija los invariantes que no deben
 depender del backend fisico.
 
-La propuesta [search-v2](search-contract-v2-proposal.md) no altera este
+La propuesta [search-v1](search-contract-v2-proposal.md) no altera este
 contrato ni esta activa en 4.7. Una futura minor debera ofrecer convivencia
 opt-in antes de que 5.0 pueda retirar aliases v1.
 
@@ -102,10 +106,9 @@ highlight. Los spans solapados se fusionan antes de seleccionar pasajes.
 
 La metadata viaja en un `RuntimeDocumentState` separado del documento BSON.
 `$meta: "searchHighlights"` resuelve esa metadata tipada sin depender de un
-nombre privado. Durante 4.x, `searchHighlights` se resuelve como campo virtual
-cuando no existe un campo real con ese nombre. El valor virtual se materializa
-solo en la salida publica; no se inserta en el payload persistible ni puede
-ocultar datos del usuario.
+nombre privado. Un hit devuelve los campos del documento. El campo BSON
+`searchHighlights` mantiene su tipo y valor originales. Los pasajes se
+pueden proyectar bajo cualquier nombre con `{"$meta": "searchHighlights"}`.
 
 Los nombres legales usados por implementaciones anteriores, incluidos los
 prefijos `__mongoeco_*`, son datos ordinarios del usuario y nunca se eliminan
@@ -114,9 +117,8 @@ al leer, proyectar o ejecutar `$merge`.
 La provenance se transforma explicitamente aunque un stage anide, divida o
 combine documentos. `$unwind` rebasa el estado; `$lookup` y `$unionWith`
 mantienen scopes independientes; `$group`, buckets y expresiones explicitas
-materializan solo los valores que producen. `$merge` descarta el alias
-generado, conserva una sobrescritura real y persiste una copia explicita bajo
-otro nombre. `$unset` elimina tambien el campo virtual.
+materializan los valores producidos. Una proyección explícita puede guardar
+esos pasajes con `$merge` como cualquier otro valor BSON.
 
 El namespace privado con NUL solo se usa como ruta interna para resolver
 expresiones `$meta`; nunca es la representacion canonica del runtime, no se
@@ -186,19 +188,20 @@ de evidencia se serializa como `unavailable`, nunca como cero ni omision.
 Cada ejecucion declara las fases `query`, `residual-filter` y `collector` que
 realmente ocurrieron, el `operationId` y `executionContext.bound` /
 `snapshotCaptured`. Las rutas internas ejecutadas no pueden publicar una traza
-sin contexto ni snapshot. El constructor legacy 4.x admite que callers
-anteriores omitan esa evidencia; queda deprecado y se retirara en 5.0.0.
-`matchedCount` se conserva como alias 4.x del match de query cuando ese valor
-puede observarse. Las previews 4.x se derivan de la misma ejecucion. El explain
-conserva dialecto, collation, `let` y reloj del `OperationContext`.
+sin contexto ni snapshot. El constructor y sus factories requieren evidencia
+de la operación, contexto y snapshot para toda traza ejecutada. Una traza
+planificada puede omitirla. El explain conserva dialecto, collation, `let` y
+reloj del `OperationContext`.
 
 El shape comun incluye `contractVersion="search-v1"`. Los detalles fisicos
 propios de Memory o SQLite viven bajo un nodo del engine. Toda degradacion que
 afecte coste o exactitud es observable; no existe fallback silencioso.
 
-`countPreview`, `facetPreview` y `highlightPreview` son aliases deprecados de
-compatibilidad 4.x. No forman parte del modelo extensible y se retiraran en
-5.0.0.
+Las salidas públicas de los collectors mantienen el formato de 5.2. Se
+obtienen con `$searchMeta` tanto para facets simples como nombradas.
+`queryMatchedCount` representa las coincidencias de la consulta. Su valor
+permanece desconocido cuando el motor solo ha contado el resultado de un
+filtro posterior. [Migración de los seis usos de 5.2](../migrating-to-6.0.md#search-en-60)
 
 ## Matriz normativa
 
@@ -216,7 +219,7 @@ compatibilidad 4.x. No forman parte del modelo extensible y se retiraran en
 | Campo legal con prefijo `__mongoeco_*` | Se preserva como dato del usuario |
 | `$vectorSearch` seguido de `$match` | El match se aplica despues de top-k |
 | Metadata runtime atravesando un stage estructural | Sigue reglas tipadas de provenance |
-| Highlight generado seguido de `$merge` | No persiste el alias inyectado |
+| Hit seguido de `$merge` | Persiste el BSON del usuario |
 | Highlight proyectado y copiado a otro campo | Persiste solo la copia explicita |
 | `$limit: 0` despues de Search | Valida Search y retorna cero hits |
 | Indice pendiente con `executionStats` | Falla sin publicar traza sintetica |
@@ -230,6 +233,5 @@ compatibilidad 4.x. No forman parte del modelo extensible y se retiraran en
 - las facets actuales son por valor, no collectors completos por intervalos;
 - las extensiones `exact`, `threshold`, `cappedByThreshold` e `includeMeta`
   son metadata local;
-- las previews existen solo por compatibilidad 4.x;
 - las capacidades reales se exponen en compat y explain, sin inferir soporte
   a partir de similitud sintactica.

@@ -12,6 +12,13 @@ usa Semantic Versioning.
 
 ### Changed
 
+- **Breaking change.** Search retires automatic `searchHighlights`, the three
+  explain previews, `executionStats.matchedCount` and executed traces without
+  bound context and snapshot evidence. Project highlight passages with `$meta`,
+  read counts and facets from `$searchMeta`, and use `queryMatchedCount`.
+  Explain and conformance retain `search-v1` and the existing collector shapes.
+  Adopt the matching CXP catalog, snapshot and profiles for `org.mongoeco:mongodb@3.0.0`.
+  [Migration from 5.2](docs/migrating-to-6.0.md#search-en-60)
 - **Breaking change.** Local `$where` predicates now run in a bounded interpreter. The evaluator rejects Python callables and
   expressions using list membership. For a numeric scalar field, replace
   `{"$where": "this.age in [12, 15]"}` with `{"age": {"$in": [12, 15]}}`. See the [6.0 migration guide](docs/migrating-to-6.0.md).

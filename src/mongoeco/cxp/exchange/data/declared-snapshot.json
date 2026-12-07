@@ -1008,13 +1008,10 @@
           ],
           "explainFeatures": [
             "pathSummary",
-            "resolvedLeafPaths",
-            "structuredParentPathResolution",
             "querySemantics",
+            "resolvedLeafPaths",
             "stageOptions",
-            "countPreview",
-            "highlightPreview",
-            "facetPreview"
+            "structuredParentPathResolution"
           ],
           "fieldMappings": [
             "autocomplete",
@@ -1242,15 +1239,15 @@
     "catalog": {
       "name": "mongodb",
       "namespace": "org.mongoeco",
-      "version": "2.1.0",
-      "sha256": "b8152f20905507d7bf26b85f324dac24c0aee25f5897b36712cd3b81615cf8c5"
+      "version": "3.0.0",
+      "sha256": "214d559682cada2aab60078b5ae876afe68c2f686f75f601913c594b818b3eda"
     },
-    "configuration_revision": "mongoeco-public-catalog-2.1.0",
+    "configuration_revision": "mongoeco-public-catalog-3.0.0",
     "observed_at": "2026-09-26T00:00:00.000000Z",
     "provider_id": "mongoeco",
     "source": {
       "kind": "declared",
-      "reference": "org.mongoeco:public-catalog:2.1.0"
+      "reference": "org.mongoeco:public-catalog:3.0.0"
     },
     "subject_id": "mongoeco-public-catalog"
   },

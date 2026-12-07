@@ -61,8 +61,9 @@ def test_deprecation_entries_are_typed_and_have_actionable_replacements() -> Non
         assert entry.replacement
         assert entry.migration
         assert entry.references
-        if entry.status is DeprecationStatus.DEPRECATED:
-            assert entry.deprecated_since
+        if entry.identifier.startswith("search."):
+            assert entry.status is DeprecationStatus.REMOVED
+            assert entry.deprecated_since == "4.5.0"
             assert entry.planned_removal == "5.0.0"
     pending = next(
         entry

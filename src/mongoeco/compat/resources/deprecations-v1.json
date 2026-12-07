@@ -10,7 +10,7 @@
       "replacement": "$meta: searchHighlights projection.",
       "impact": "Implicit materialization makes a generated field resemble caller BSON.",
       "migration": "Project or copy highlight metadata explicitly with $meta before it is needed.",
-      "status": "deprecated",
+      "status": "removed",
       "references": ["docs/architecture/search-contract-v1.md#highlight"]
     },
     {
@@ -22,7 +22,7 @@
       "replacement": "Typed collector metadata and canonical Search execution metrics.",
       "impact": "The preview is a duplicate projection rather than an extensible result contract.",
       "migration": "Read count collector output and its typed metrics from the canonical Search nodes.",
-      "status": "deprecated",
+      "status": "removed",
       "references": ["docs/architecture/search-contract-v1.md#explain"]
     },
     {
@@ -34,7 +34,7 @@
       "replacement": "SearchFacetResult collector metadata.",
       "impact": "The preview duplicates typed facet buckets and limits future collector evolution.",
       "migration": "Consume typed named or simple facet collector results.",
-      "status": "deprecated",
+      "status": "removed",
       "references": ["docs/architecture/search-contract-v1.md#explain"]
     },
     {
@@ -46,7 +46,7 @@
       "replacement": "SearchHit runtime metadata and SearchHighlightPassage values.",
       "impact": "The preview samples metadata through a second observable shape.",
       "migration": "Consume highlight passages from canonical hit metadata or explicit $meta projection.",
-      "status": "deprecated",
+      "status": "removed",
       "references": ["docs/architecture/search-contract-v1.md#explain"]
     },
     {
@@ -58,7 +58,7 @@
       "replacement": "queryMatchedCount with SearchMetricDomain.QUERY.",
       "impact": "The unqualified name conflates query matches, returned hits and pipeline output.",
       "migration": "Read queryMatchedCount and inspect its domain, availability and exactness.",
-      "status": "deprecated",
+      "status": "removed",
       "references": ["docs/architecture/search-contract-v1.md#explain"]
     },
     {
@@ -70,7 +70,7 @@
       "replacement": "Executed traces with operation_id, execution_context_bound and snapshot_captured evidence.",
       "impact": "A trace without causal evidence cannot prove which execution it describes.",
       "migration": "Construct traces from SearchRequest and the snapshot used by the engine.",
-      "status": "deprecated",
+      "status": "removed",
       "references": ["docs/architecture/search-contract-v1.md#explain", "docs/architecture/decisions/ADR-013-observabilidad-search-con-estados-y-dominios-tipados.md"]
     },
     {

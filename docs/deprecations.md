@@ -1,5 +1,7 @@
 # Catalogo publico de deprecaciones
 
+En 6.0.0 las seis entradas de Search pasan a `removed`. Conservan `deprecatedSince=4.5.0` y la previsión histórica `plannedRemoval=5.0.0`. [Sustitutos y ejemplos](migrating-to-6.0.md#search-en-60)
+
 MongoEco distribuye el recurso
 `mongoeco/compat/resources/deprecations-v1.json` y su JSON Schema. La API
 publica devuelve valores tipados u owned documents:

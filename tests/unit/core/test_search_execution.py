@@ -68,6 +68,15 @@ def _request() -> SearchRequest:
     )
 
 
+def _executed_trace(backend, **fields):
+    evidence = {
+        "operation_id": "test-operation",
+        "context_bound": True,
+        "snapshot_captured": True,
+    }
+    return SearchExecutionTrace(backend, **(evidence | fields))
+
+
 class _NativeSearchEngine:
     capabilities = EngineCapabilities(
         batch_inserts=False,
@@ -83,6 +92,9 @@ class _NativeSearchEngine:
         return SearchExecutionOutcome.from_documents(
             [{"_id": 1}],
             backend="native",
+            operation_id=request.operation_context.operation_id,
+            context_bound=True,
+            snapshot_captured=True,
         )
 
     async def insert_document(self, *_args, **_kwargs): ...
@@ -299,6 +311,9 @@ class SearchExecutionContractTests(unittest.IsolatedAsyncioTestCase):
                 hits=SearchExecutionOutcome.from_documents(
                     [{"_id": 1}],
                     backend="test",
+                    operation_id="test-operation",
+                    context_bound=True,
+                    snapshot_captured=True,
                 ).hits,
                 metadata=SearchMetadata(
                     count=SearchCountResult(mode="total", value=1, exact=True),
@@ -316,7 +331,13 @@ class SearchExecutionContractTests(unittest.IsolatedAsyncioTestCase):
 
     def test_search_result_models_own_documents_and_nested_outputs(self) -> None:
         source = {"_id": 1, "nested": {"values": [1]}}
-        outcome = SearchExecutionOutcome.from_documents([source], backend="test")
+        outcome = SearchExecutionOutcome.from_documents(
+            [source],
+            backend="test",
+            operation_id="test-operation",
+            context_bound=True,
+            snapshot_captured=True,
+        )
         facet_value = {"range": [1, 2]}
         bucket = SearchFacetBucket(value=facet_value, count=1)
 
@@ -486,30 +507,30 @@ class SearchExecutionContractTests(unittest.IsolatedAsyncioTestCase):
                 candidate_exact=None,
                 count_strategy="",
             ),
-            "trace-backend": lambda: SearchExecutionTrace(""),
-            "trace-count": lambda: SearchExecutionTrace("test", matched_count=False),
-            "trace-executed-type": lambda: SearchExecutionTrace(
+            "trace-backend": lambda: _executed_trace(""),
+            "trace-count": lambda: _executed_trace("test", matched_count=False),
+            "trace-executed-type": lambda: _executed_trace(
                 "test",
                 executed=1,
             ),
-            "trace-collector-count": lambda: SearchExecutionTrace(
+            "trace-collector-count": lambda: _executed_trace(
                 "test",
                 collector_count=-1,
             ),
-            "trace-pushdown-type": lambda: SearchExecutionTrace(
+            "trace-pushdown-type": lambda: _executed_trace(
                 "test",
                 collector_pushdown=1,
             ),
-            "trace-collector-backend": lambda: SearchExecutionTrace(
+            "trace-collector-backend": lambda: _executed_trace(
                 "test",
                 collector_backend="",
             ),
-            "trace-plan": lambda: SearchExecutionTrace("test", collector_plan=object()),
-            "trace-degradations": lambda: SearchExecutionTrace(
+            "trace-plan": lambda: _executed_trace("test", collector_plan=object()),
+            "trace-degradations": lambda: _executed_trace(
                 "test",
                 degradations=["fallback"],
             ),
-            "trace-pushdown-plan": lambda: SearchExecutionTrace(
+            "trace-pushdown-plan": lambda: _executed_trace(
                 "test",
                 collector_pushdown=True,
                 collector_plan=SearchCollectorPlan(
@@ -535,13 +556,16 @@ class SearchExecutionContractTests(unittest.IsolatedAsyncioTestCase):
         trace = SearchExecutionTrace.from_explain_details(
             {
                 "backend": "",
-                "matchedCount": 2,
+                "queryMatchedCount": 2,
                 "candidateCountBeforeTopK": 4,
                 "documentsScanned": 5,
                 "exactFallbackReason": "residual",
                 "fallbackReason": "residual",
             },
             default_backend="memory",
+            operation_id="test-operation",
+            context_bound=True,
+            snapshot_captured=True,
         )
         self.assertEqual(trace.backend, "memory")
         self.assertEqual(trace.matched_count, 2)
@@ -559,6 +583,29 @@ class SearchExecutionContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(planned.execution_state, SearchExecutionState.PLANNED)
         self.assertFalse(planned.executed)
 
+    def test_executed_trace_requires_each_piece_of_evidence(self):
+        evidence = {
+            "operation_id": "bound",
+            "context_bound": True,
+            "snapshot_captured": True,
+        }
+        for key in evidence:
+            incomplete = evidence.copy()
+            del incomplete[key]
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                SearchExecutionTrace("memory", **incomplete)
+            with self.assertRaises(TypeError):
+                SearchExecutionTrace.from_explain_details(
+                    {}, default_backend="memory", **incomplete
+                )
+            with self.assertRaises(TypeError):
+                SearchExecutionOutcome.from_documents(
+                    [], backend="memory", **incomplete
+                )
+        planned = SearchExecutionTrace("memory", executed=False)
+        self.assertIsNone(planned.operation_id)
+        self.assertIsNone(planned.snapshot_captured)
+
     def test_search_trace_uses_typed_metrics_and_rejects_impossible_states(
         self,
     ) -> None:
@@ -567,7 +614,7 @@ class SearchExecutionContractTests(unittest.IsolatedAsyncioTestCase):
             domain=SearchMetricDomain.QUERY,
             value=3,
         )
-        trace = SearchExecutionTrace("memory", metrics=(metric,))
+        trace = _executed_trace("memory", metrics=(metric,))
 
         self.assertEqual(trace.query_matched_count, 3)
         self.assertEqual(trace.matched_count, 3)
@@ -605,28 +652,28 @@ class SearchExecutionContractTests(unittest.IsolatedAsyncioTestCase):
                 metrics=(metric,),
             )
         with self.assertRaisesRegex(ValueError, "residual"):
-            SearchExecutionTrace(
+            _executed_trace(
                 "memory",
                 downstream_filtered_count=1,
                 phases=(SearchExecutionPhase.QUERY,),
             )
 
         with self.assertRaisesRegex(ValueError, "bound context"):
-            SearchExecutionTrace(
+            _executed_trace(
                 "memory",
                 execution_state=SearchExecutionState.EXECUTED,
                 context_bound=False,
                 snapshot_captured=True,
             )
         with self.assertRaisesRegex(ValueError, "captured snapshot"):
-            SearchExecutionTrace(
+            _executed_trace(
                 "memory",
                 operation_id="operation",
                 execution_state=SearchExecutionState.EXECUTED,
                 snapshot_captured=False,
             )
         with self.assertRaisesRegex(TypeError, "context_bound"):
-            SearchExecutionTrace("memory", context_bound="yes")
+            _executed_trace("memory", context_bound="yes")
         with self.assertRaisesRegex(ValueError, "requires operation_id"):
             SearchExecutionTrace(
                 "memory",
@@ -635,7 +682,7 @@ class SearchExecutionContractTests(unittest.IsolatedAsyncioTestCase):
             )
 
     def test_search_trace_separates_collector_work_from_pipeline_output(self) -> None:
-        trace = SearchExecutionTrace(
+        trace = _executed_trace(
             "memory",
             operation_id="operation",
             snapshot_captured=True,
@@ -722,22 +769,22 @@ class SearchExecutionContractTests(unittest.IsolatedAsyncioTestCase):
                 factory()
 
         trace_cases = (
-            lambda: SearchExecutionTrace("memory", operation_id=""),
-            lambda: SearchExecutionTrace("memory", execution_state="executed"),
-            lambda: SearchExecutionTrace("memory", executed="yes"),
+            lambda: _executed_trace("memory", operation_id=""),
+            lambda: _executed_trace("memory", execution_state="executed"),
+            lambda: _executed_trace("memory", executed="yes"),
             lambda: SearchExecutionTrace(
                 "memory",
                 executed=False,
                 execution_state=SearchExecutionState.EXECUTED,
             ),
-            lambda: SearchExecutionTrace("memory", collector_backend=""),
-            lambda: SearchExecutionTrace("memory", metrics=("bad",)),
-            lambda: SearchExecutionTrace("memory", phases=("query",)),
-            lambda: SearchExecutionTrace(
+            lambda: _executed_trace("memory", collector_backend=""),
+            lambda: _executed_trace("memory", metrics=("bad",)),
+            lambda: _executed_trace("memory", phases=("query",)),
+            lambda: _executed_trace(
                 "memory",
                 phases=(SearchExecutionPhase.QUERY, SearchExecutionPhase.QUERY),
             ),
-            lambda: SearchExecutionTrace(
+            lambda: _executed_trace(
                 "memory",
                 metrics=(
                     SearchExecutionMetric(
@@ -748,24 +795,24 @@ class SearchExecutionContractTests(unittest.IsolatedAsyncioTestCase):
                 )
                 * 2,
             ),
-            lambda: SearchExecutionTrace("memory", degradation_details=("bad",)),
-            lambda: SearchExecutionTrace("memory", engine_details=[]),
+            lambda: _executed_trace("memory", degradation_details=("bad",)),
+            lambda: _executed_trace("memory", engine_details=[]),
             lambda: SearchExecutionTrace(
                 "memory",
                 execution_state=SearchExecutionState.PLANNED,
                 phases=(SearchExecutionPhase.QUERY,),
             ),
-            lambda: SearchExecutionTrace(
+            lambda: _executed_trace(
                 "memory",
                 collector_count=1,
                 phases=(SearchExecutionPhase.QUERY,),
             ),
-            lambda: SearchExecutionTrace(
+            lambda: _executed_trace(
                 "memory",
                 query_matched_count=1,
                 returned_hit_count=2,
             ),
-            lambda: SearchExecutionTrace(
+            lambda: _executed_trace(
                 "memory",
                 query_matched_count=2,
                 metrics=(
@@ -776,7 +823,7 @@ class SearchExecutionContractTests(unittest.IsolatedAsyncioTestCase):
                     ),
                 ),
             ),
-            lambda: SearchExecutionTrace(
+            lambda: _executed_trace(
                 "memory",
                 degradation_details=(
                     SearchDegradation("duplicate", "first"),
@@ -797,7 +844,7 @@ class SearchExecutionContractTests(unittest.IsolatedAsyncioTestCase):
             "fallback",
             SearchMetricOrigin.SEMANTIC_CORE,
         )
-        trace = SearchExecutionTrace(
+        trace = _executed_trace(
             "memory",
             degradations=("legacy-code",),
             degradation_details=(degradation,),
@@ -806,7 +853,7 @@ class SearchExecutionContractTests(unittest.IsolatedAsyncioTestCase):
             trace.degradations,
             ("search.fallback", "legacy-code"),
         )
-        residual = SearchExecutionTrace("memory", downstream_filtered_count=1)
+        residual = _executed_trace("memory", downstream_filtered_count=1)
         self.assertIn(SearchExecutionPhase.RESIDUAL_FILTER, residual.phases)
 
     def test_search_outcome_and_collector_plan_have_stable_public_shapes(
@@ -815,6 +862,9 @@ class SearchExecutionContractTests(unittest.IsolatedAsyncioTestCase):
         outcome = SearchExecutionOutcome.from_documents(
             [{"_id": 1}, {"_id": 2}],
             backend="test",
+            operation_id="test-operation",
+            context_bound=True,
+            snapshot_captured=True,
         )
         plan = SearchCollectorPlan(
             backend="sqlite",
@@ -1089,10 +1139,13 @@ class SearchExecutionContractTests(unittest.IsolatedAsyncioTestCase):
             runtime_specification=metadata_specification,
         )
 
-        async def hits_in_metadata_mode(*_args, **_kwargs):
+        async def hits_in_metadata_mode(_db, _coll, request):
             return SearchExecutionOutcome.from_documents(
                 [{"_id": "unexpected"}],
                 backend="invalid",
+                operation_id=request.operation_context.operation_id,
+                context_bound=True,
+                snapshot_captured=True,
             )
 
         engine.execute_search = hits_in_metadata_mode
@@ -1272,7 +1325,8 @@ class SearchExecutionContractTests(unittest.IsolatedAsyncioTestCase):
 
                     self.assertEqual(execute_search.await_count, 1)
                     execution_stats = explanation.details["executionStats"]
-                    self.assertEqual(execution_stats["matchedCount"], 2)
+                    self.assertNotIn("matchedCount", execution_stats)
+                    self.assertEqual(execution_stats["queryMatchedCount"], 2)
                     self.assertEqual(execution_stats["collectorCount"], 2)
                     self.assertEqual(
                         explanation.details["collectorPlan"],

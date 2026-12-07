@@ -975,8 +975,7 @@ class SyncApiIntegrationTests(unittest.TestCase):
                         [document["_id"] for document in advanced_hits],
                         [2, 3],
                     )
-                    self.assertIn("searchHighlights", advanced_hits[0])
-                    self.assertTrue(advanced_hits[0]["searchHighlights"])
+                    self.assertTrue(all("searchHighlights" not in hit for hit in advanced_hits))
                     projected_highlights = collection.aggregate(
                         [
                             {
@@ -1474,7 +1473,10 @@ class SyncApiIntegrationTests(unittest.TestCase):
                                             "must": [
                                                 {
                                                     "phrase": {
-                                                        "query": "Ada wrote the first algorithm",
+                                                        "query": (
+                                                            "Ada wrote the "
+                                                            "first algorithm"
+                                                        ),
                                                         "path": "body",
                                                     },
                                                 },

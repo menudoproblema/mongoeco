@@ -288,9 +288,4 @@ def runtime_metadata_factory(
         RuntimeDocumentState(document or {"_id": "search", "title": "Ada"})
         .with_metadata_value(RuntimeMetadataKey.TEXT_SCORE, 1.0)
         .with_metadata_value(RuntimeMetadataKey.SEARCH_HIGHLIGHTS, highlights)
-        .with_virtual_field(
-            "searchHighlights",
-            highlights,
-            source=RuntimeMetadataKey.SEARCH_HIGHLIGHTS,
-        )
     )

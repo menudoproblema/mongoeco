@@ -98,7 +98,6 @@ SUPPORTED_SEARCH_FIELD_MAPPING_TYPES = frozenset(
     | EXACT_FILTER_SEARCH_FIELD_MAPPING_TYPES
     | STRUCTURED_SEARCH_FIELD_MAPPING_TYPES,
 )
-SEARCH_HIGHLIGHTS_FIELD = "searchHighlights"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1799,6 +1798,13 @@ def _search_stage_options(query: SearchQuery) -> SearchStageOptions:
     return getattr(query, "stage_options", SearchStageOptions())
 
 
+def search_query_for_counting(query: SearchTextLikeQuery) -> SearchTextLikeQuery:
+    """An explain count observes membership without materializing hit passages."""
+    if query.stage_options.highlight is None:
+        return query
+    return replace(query, stage_options=replace(query.stage_options, highlight=None))
+
+
 def _serialized_search_stage_options(
     query: SearchQuery,
 ) -> dict[str, object] | None:
@@ -1817,7 +1823,7 @@ def _serialized_search_stage_options(
                 else None
             ),
             "maxChars": options.highlight.max_chars,
-            "resultField": SEARCH_HIGHLIGHTS_FIELD,
+            "metadataKey": RuntimeMetadataKey.SEARCH_HIGHLIGHTS.value,
         }
         if options.highlight.max_num_passages is not None:
             serialized_highlight["maxNumPassages"] = options.highlight.max_num_passages
@@ -1837,7 +1843,6 @@ def _serialized_search_stage_options(
                 facets[facet_name] = facet_definition
             serialized["facet"] = {
                 "facets": facets,
-                "previewOnly": True,
             }
         else:
             definition = options.facet.definitions[0]
@@ -1845,7 +1850,6 @@ def _serialized_search_stage_options(
                 "type": definition.facet_type,
                 "path": definition.path,
                 "numBuckets": definition.num_buckets,
-                "previewOnly": True,
             }
             if definition.include_meta:
                 serialized_facet["includeMeta"] = True
@@ -3567,72 +3571,11 @@ def attach_search_highlights(
     )
     if not highlights:
         return state if isinstance(document, RuntimeDocumentState) else document
-    state = state.with_metadata_value(
+    return state.with_metadata_value(
         RuntimeMetadataKey.SEARCH_HIGHLIGHTS,
         highlights,
     )
-    if SEARCH_HIGHLIGHTS_FIELD not in state.document:
-        state = state.with_virtual_field(
-            SEARCH_HIGHLIGHTS_FIELD,
-            highlights,
-            source=RuntimeMetadataKey.SEARCH_HIGHLIGHTS,
-        )
-    return state
 
-
-def build_search_stage_option_previews(
-    documents: list[Document | RuntimeDocumentState],
-    *,
-    definition: SearchIndexDefinition,
-    query: SearchTextLikeQuery,
-) -> dict[str, object]:
-    options = _search_stage_options(query)
-    previews: dict[str, object] = {}
-    if options.count is not None:
-        preview_count: dict[str, object] = {
-            "type": options.count.mode,
-            "value": len(documents),
-            "exact": options.count.mode == "total",
-        }
-        if options.count.threshold is not None:
-            preview_count["threshold"] = options.count.threshold
-        previews["countPreview"] = preview_count
-    if options.highlight is not None:
-        preview_fragments: list[dict[str, object]] = []
-        for document in documents:
-            found, value = get_document_value(document, SEARCH_HIGHLIGHTS_FIELD)
-            if found and isinstance(value, list):
-                for item in value:
-                    if isinstance(item, dict):
-                        preview_fragments.append(deepcopy(item))
-            if len(preview_fragments) >= 3:
-                break
-        highlight_preview: dict[str, object] = {
-            "resultField": SEARCH_HIGHLIGHTS_FIELD,
-            "requestedPaths": (
-                ["*"]
-                if options.highlight.paths is None
-                else list(options.highlight.paths)
-            ),
-            "fragmentCount": sum(
-                len(get_document_value(document, SEARCH_HIGHLIGHTS_FIELD)[1])
-                for document in documents
-                if isinstance(
-                    get_document_value(document, SEARCH_HIGHLIGHTS_FIELD)[1],
-                    list,
-                )
-            ),
-            "sample": preview_fragments[:3],
-        }
-        if options.highlight.max_num_passages is not None:
-            highlight_preview["maxNumPassages"] = options.highlight.max_num_passages
-        previews["highlightPreview"] = highlight_preview
-    if options.facet is not None:
-        previews["facetPreview"] = _facet_preview_payload(
-            [prepare_public_document(document) for document in documents],
-            options.facet,
-        )
-    return previews
 
 
 def build_search_meta_document(
@@ -3726,23 +3669,6 @@ def serialize_search_metadata(metadata: SearchMetadata) -> Document:
         else:
             result["facet"] = _serialize_facet_result(metadata.facets[0])
     return result
-
-
-def _facet_preview_payload(
-    documents: list[Document],
-    spec: SearchFacetSpec,
-) -> dict[str, object]:
-    if spec.named:
-        return {
-            "facets": {
-                definition.name: _facet_preview(
-                    documents,
-                    definition,
-                )
-                for definition in spec.definitions
-            },
-        }
-    return _facet_preview(documents, spec.definitions[0])
 
 
 def build_search_highlights(
@@ -4191,15 +4117,6 @@ def _build_highlight_passage(
         start=start,
         end=end,
         segments=tuple(segments),
-    )
-
-
-def _facet_preview(
-    documents: list[Document],
-    definition: SearchFacetDefinition,
-) -> dict[str, object]:
-    return _serialize_facet_result(
-        _collect_facet_result(documents, definition),
     )
 
 

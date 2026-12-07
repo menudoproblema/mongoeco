@@ -1007,6 +1007,9 @@ async def _check_search(  # noqa: PLR0912, PLR0915 - capability matrix
             msg = "Search highlight must publish typed runtime metadata"
             raise AssertionError(msg)
         persisted = highlight_outcome.runtime_states[0].persistence_document()
+        if highlight_outcome.documents[0] != persisted:
+            msg = "Search must expose highlight passages only as metadata"
+            raise AssertionError(msg)
         if persisted != {
             "_id": "search",
             "title": "Ada",
@@ -1037,7 +1040,7 @@ async def _check_search(  # noqa: PLR0912, PLR0915 - capability matrix
         execution_stats = execution.details["executionStats"]
         if (
             not isinstance(execution_stats, dict)
-            or execution_stats.get("matchedCount") != 1
+            or execution_stats.get("queryMatchedCount") != 1
         ):
             msg = "executionStats must expose the observed Search match count"
             raise AssertionError(msg)

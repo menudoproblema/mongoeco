@@ -770,10 +770,7 @@
       "resolvedLeafPaths",
       "structuredParentPathResolution",
       "querySemantics",
-      "stageOptions",
-      "countPreview",
-      "highlightPreview",
-      "facetPreview"
+      "stageOptions"
     ],
     "fieldMappings": [
       "autocomplete",
@@ -818,7 +815,6 @@
             "thresholdMode": "lowerBound"
           },
           "facet": {
-            "previewOnly": true,
             "supportedTypes": [
               "string",
               "number",
@@ -833,7 +829,7 @@
             "supportsType": true
           },
           "highlight": {
-            "resultField": "searchHighlights",
+            "metadataKey": "searchHighlights",
             "supportsMaxChars": true,
             "supportsMaxNumPassages": true,
             "supportsPath": true
@@ -976,7 +972,6 @@
           "near",
           "compound"
         ],
-        "previewOnly": true,
         "supportedTypes": [
           "string",
           "number",
@@ -992,7 +987,7 @@
         "supportsType": true
       },
       "highlight": {
-        "resultField": "searchHighlights",
+        "metadataKey": "searchHighlights",
         "supportsMaxChars": true,
         "supportsMaxNumPassages": true,
         "supportsPath": true

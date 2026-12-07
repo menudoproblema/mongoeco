@@ -7864,6 +7864,7 @@ class SQLiteEngine(AsyncStorageEngine):
                     trace=SearchExecutionTrace(
                         backend="sqlite",
                         operation_id=request.operation_context.operation_id,
+                        context_bound=True,
                         snapshot_captured=True,
                         matched_count=pushdown.candidate_count,
                         candidate_count=pushdown.candidate_count,
@@ -7903,6 +7904,7 @@ class SQLiteEngine(AsyncStorageEngine):
                 trace=SearchExecutionTrace(
                     backend="sqlite",
                     operation_id=request.operation_context.operation_id,
+                    context_bound=True,
                     snapshot_captured=True,
                     matched_count=len(documents),
                     collector_document_count=len(documents),
@@ -7929,6 +7931,8 @@ class SQLiteEngine(AsyncStorageEngine):
             documents,
             backend="sqlite",
             operation_id=request.operation_context.operation_id,
+            context_bound=True,
+            snapshot_captured=True,
         )
 
     async def explain_search(
@@ -7971,6 +7975,8 @@ class SQLiteEngine(AsyncStorageEngine):
                         details,
                         default_backend="sqlite",
                         operation_id=request.operation_context.operation_id,
+                        context_bound=True,
+                        snapshot_captured=True,
                     ).to_document(),
                 },
             )

@@ -1,5 +1,9 @@
 # Propuesta de contrato local `search-v2`
 
+MongoEco 6.0 mantiene el [contrato Search v1](search-contract-v1.md) y el formato
+de los collectors. El identificador `search-v2` queda reservado para el rediseño
+propuesto en este documento.
+
 ## Estado
 
 Propuesta no ejecutable. `search-v1` sigue siendo el unico contrato y el default

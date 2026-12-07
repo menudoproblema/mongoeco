@@ -1,5 +1,7 @@
 import unittest
 
+from unittest.mock import patch
+
 from mongoeco import AsyncMongoClient, MongoClient, SearchIndexModel
 from mongoeco.engines.memory import MemoryEngine
 from mongoeco.engines.sqlite import SQLiteEngine
@@ -175,7 +177,7 @@ class AsyncSearchRegressionTests(unittest.IsolatedAsyncioTestCase):
                             {"$project": {"_id": 1, "searchHighlights": 1}},
                         ],
                     ).to_list()
-                    self.assertTrue(included[0]["searchHighlights"])
+                    self.assertNotIn("searchHighlights", included[0])
 
                     await collection.aggregate(
                         [
@@ -183,7 +185,7 @@ class AsyncSearchRegressionTests(unittest.IsolatedAsyncioTestCase):
                             {
                                 "$project": {
                                     "_id": 1,
-                                    "searchHighlights": "$searchHighlights",
+                                    "searchHighlights": {"$meta": "searchHighlights"},
                                 },
                             },
                             {"$merge": {"into": "explicit_same_name"}},
@@ -201,7 +203,9 @@ class AsyncSearchRegressionTests(unittest.IsolatedAsyncioTestCase):
                                 "$project": {
                                     "_id": 1,
                                     "nested": {
-                                        "searchHighlights": "$searchHighlights",
+                                        "searchHighlights": {
+                                            "$meta": "searchHighlights",
+                                        },
                                     },
                                 },
                             },
@@ -219,7 +223,7 @@ class AsyncSearchRegressionTests(unittest.IsolatedAsyncioTestCase):
                             {
                                 "$project": {
                                     "_id": 1,
-                                    "copied": "$searchHighlights",
+                                    "copied": {"$meta": "searchHighlights"},
                                 },
                             },
                             {"$merge": {"into": "copied"}},
@@ -315,15 +319,10 @@ class AsyncSearchRegressionTests(unittest.IsolatedAsyncioTestCase):
                             },
                         ],
                     ).explain("executionStats")
-                    self.assertEqual(
-                        execution_explain["engine_plan"]["details"]["executionStats"][
-                            "matchedCount"
-                        ],
-                        2,
-                    )
                     execution_stats = execution_explain["engine_plan"]["details"][
                         "executionStats"
                     ]
+                    self.assertNotIn("matchedCount", execution_stats)
                     self.assertTrue(execution_stats["executed"])
                     self.assertEqual(execution_stats["queryMatchedCount"], 2)
                     self.assertEqual(execution_stats["returnedHitCount"], 2)
@@ -357,6 +356,9 @@ class AsyncSearchRegressionTests(unittest.IsolatedAsyncioTestCase):
                     first = next(item for item in highlighted if item["_id"] == 1)
                     self.assertEqual(first["searchHighlights"], "user-data")
                     self.assertTrue(first["matches"])
+                    second = {item["_id"]: item for item in highlighted}[2]
+                    self.assertNotIn("searchHighlights", second)
+                    self.assertTrue(second["matches"])
 
                     filtered_highlight = await collection.aggregate(
                         [
@@ -365,7 +367,7 @@ class AsyncSearchRegressionTests(unittest.IsolatedAsyncioTestCase):
                             {"$limit": 1},
                         ],
                     ).to_list()
-                    self.assertEqual([item["_id"] for item in filtered_highlight], [2])
+                    self.assertEqual(filtered_highlight, [])
 
                     wrapped = await collection.aggregate(
                         [
@@ -445,6 +447,78 @@ class AsyncSearchRegressionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SyncSearchRegressionTests(unittest.TestCase):
+    def test_explain_counts_do_not_build_hit_passages(self):
+        for factory in ENGINE_FACTORIES:
+            with (
+                self.subTest(engine=factory.__name__),
+                MongoClient(factory()) as client,
+            ):
+                coll = client.metrics.docs
+                coll.insert_one({"_id": 1, "title": "Ada"})
+                coll.create_search_index(SEARCH_INDEX)
+                stage = _search_stage(highlight=True)
+                with patch(
+                    "mongoeco.core.search.build_search_highlights",
+                    side_effect=AssertionError,
+                ):
+                    plan = coll.database.command(
+                        {
+                            "explain": {
+                                "aggregate": coll.name,
+                                "pipeline": [stage],
+                                "cursor": {},
+                            },
+                            "verbosity": "executionStats",
+                        }
+                    )
+                    details = plan["engine_plan"]["details"]
+                self.assertEqual(details["executionStats"]["queryMatchedCount"], 1)
+                result = coll.aggregate(
+                    [stage, {"$project": {"passages": {"$meta": "searchHighlights"}}}]
+                )
+                self.assertTrue(result.to_list()[0]["passages"])
+
+    def test_execution_stats_separate_query_hits_from_returned_hits(self):
+        for factory in ENGINE_FACTORIES:
+            with (
+                self.subTest(engine=factory.__name__),
+                MongoClient(factory()) as client,
+            ):
+                coll = client.metrics.docs
+                coll.create_search_index(SEARCH_INDEX)
+                coll.insert_many(
+                    [
+                        {"_id": 1, "title": "Ada", "kind": "note"},
+                        {"_id": 2, "title": "Ada", "kind": "book"},
+                    ]
+                )
+                query = {
+                    "$search": {
+                        "index": "by_text",
+                        "text": {"query": "ada", "path": "title"},
+                    }
+                }
+                for tail, expected in (
+                    ([{"$limit": 1}], 2),
+                    ([{"$match": {"kind": "note"}}, {"$limit": 1}], None),
+                ):
+                    details = coll.aggregate([query, *tail]).explain("executionStats")[
+                        "engine_plan"
+                    ]["details"]
+                    stats = details["executionStats"]
+                    self.assertNotIn("matchedCount", stats)
+                    self.assertEqual(stats["queryMatchedCount"], expected)
+                    self.assertEqual(stats["returnedHitCount"], 1)
+                    metric = next(
+                        item
+                        for item in stats["metrics"]
+                        if item["name"] == "queryMatchedCount"
+                    )
+                    self.assertEqual(
+                        metric["availability"],
+                        "unavailable" if expected is None else "available",
+                    )
+
     def test_search_planning_metadata_and_pending_contract_match_async(self):
         for factory in ENGINE_FACTORIES:
             with (
@@ -491,7 +565,7 @@ class SyncSearchRegressionTests(unittest.TestCase):
                         {
                             "$project": {
                                 "_id": 1,
-                                "searchHighlights": "$searchHighlights",
+                                "searchHighlights": {"$meta": "searchHighlights"},
                             },
                         },
                         {"$merge": {"into": "explicit_same_name"}},

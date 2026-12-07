@@ -118,7 +118,7 @@ These examples show:
   paths without special cases;
 * text-like and scalar operators now expose `querySemantics` in `explain()`;
 * local `$search.count`, `$search.highlight` and `$search.facet` stage options,
-  with `searchHighlights` in results and previews in `explain()`;
+  with explicit `$meta: "searchHighlights"` projections and `$searchMeta` collectors;
 * explicit `document` mappings for paths such as `metadata.topic`;
 * `near` over numeric and date fields with visible ranking metadata;
 * `near` and `compound` explain blocks with explicit path summaries,

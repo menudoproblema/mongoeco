@@ -1,5 +1,37 @@
 # Migración de MongoEco 5.2 a 6.0
 
+## Search en 6.0
+
+El explain, las capabilities y el perfil de conformidad conservan `search-v1`.
+El SPI de motores sigue en la versión 2. Para distinguir las superficies de
+5.2 y 6.0, consulta la versión de MongoEco o el estado de las deprecaciones.
+El formato de los collectors simples y nombrados se mantiene.
+
+Un hit devuelve los campos BSON originales. Si tu aplicación leía
+`hit["searchHighlights"]` para mostrar pasajes generados, añade una proyección
+después de `$search` y solicita `highlight` en la etapa de búsqueda.
+
+```python
+{"$project": {"title": 1, "highlights": {"$meta": "searchHighlights"}}}
+```
+
+Puedes incluir `"searchHighlights": 1` en esa misma proyección para leer
+un campo almacenado con ese nombre. Los pasajes quedan en `highlights`.
+
+| Uso en 5.2 | Sustituto en 6.0 |
+|---|---|
+| `countPreview` en explain | Ejecuta `$searchMeta` con el mismo predicado y collector `count`. Lee `count.total` o `count.lowerBound`. Con umbral, consulta también `exact` y `cappedByThreshold`. |
+| `facetPreview` | Ejecuta el collector `facet` de `$searchMeta`. Lee `facet.buckets` o `facet.facets[nombre].buckets` para facets nombradas. |
+| `highlightPreview` | Proyecta los pasajes de cada hit con `$meta`. |
+| `executionStats.matchedCount` | Lee `queryMatchedCount` para coincidencias y `returnedHitCount` para hits devueltos. Un recuento desconocido se expresa mediante `None` y disponibilidad `unavailable`. |
+| Construcción de una traza ejecutada | Entrega el `operation_id` de la petición, `context_bound=True` y `snapshot_captured=True` después de ejecutar sobre esa vista. Las trazas planificadas admiten la ausencia de esa evidencia. |
+
+El catálogo de intercambio de 6.0 usa el pin `org.mongoeco:mongodb@3.0.0`.
+Para requisitos externos, adopta los perfiles y el snapshot de la misma versión.
+La instalación base mantiene CXP, su intercambio y las demás dependencias.
+Puedes verificar las migraciones de colección y del proveedor con
+`python -m pytest tests/integration/api/test_search_regressions.py tests/unit/core/test_search_execution.py`.
+
 ## Consultas con predicados Python
 
 En 5.2, una colección admitía expresiones de texto como la pertenencia

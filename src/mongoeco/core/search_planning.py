@@ -716,19 +716,11 @@ def _metadata_dependencies(value: object) -> tuple[str, ...]:
                 "vectorSearchScore",
             }:
                 found.add(str(current["$meta"]))
-            for key, item in current.items():
-                if isinstance(key, str) and (
-                    key == "searchHighlights" or key.startswith("searchHighlights.")
-                ):
-                    found.add("searchHighlights")
+            for item in current.values():
                 visit(item)
         elif isinstance(current, list):
             for item in current:
                 visit(item)
-        elif isinstance(current, str) and (
-            current == "$searchHighlights" or current.startswith("$searchHighlights.")
-        ):
-            found.add("searchHighlights")
 
     visit(value)
     return tuple(sorted(found))

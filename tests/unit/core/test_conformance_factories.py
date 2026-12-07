@@ -84,7 +84,8 @@ def test_search_and_runtime_metadata_factories_use_public_contracts() -> None:
     found, score = state.metadata_value(RuntimeMetadataKey.TEXT_SCORE)
     assert found
     assert score == 1.0
-    assert "searchHighlights" in state.public_document()
+    assert state.metadata_value(RuntimeMetadataKey.SEARCH_HIGHLIGHTS)[0]
+    assert "searchHighlights" not in state.public_document()
     assert "searchHighlights" not in state.persistence_document()
 
     with pytest.raises(ValueError, match="cannot include"):

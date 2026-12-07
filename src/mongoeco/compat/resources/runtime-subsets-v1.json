@@ -124,10 +124,7 @@
       "resolvedLeafPaths",
       "structuredParentPathResolution",
       "querySemantics",
-      "stageOptions",
-      "countPreview",
-      "highlightPreview",
-      "facetPreview"
+      "stageOptions"
     ],
     "operatorSemantics": {
       "text": {
@@ -222,7 +219,7 @@
         "supportsPath": true,
         "supportsMaxChars": true,
         "supportsMaxNumPassages": true,
-        "resultField": "searchHighlights"
+        "metadataKey": "searchHighlights"
       },
       "facet": {
         "supportsPath": true,
@@ -250,8 +247,7 @@
           "range",
           "near",
           "compound"
-        ],
-        "previewOnly": true
+        ]
       }
     },
     "advancedAtlasLikeGaps": [
@@ -314,7 +310,7 @@
             "supportsPath": true,
             "supportsMaxChars": true,
             "supportsMaxNumPassages": true,
-            "resultField": "searchHighlights"
+            "metadataKey": "searchHighlights"
           },
           "facet": {
             "supportsPath": true,
@@ -328,8 +324,7 @@
               "boolean",
               "objectId",
               "uuid"
-            ],
-            "previewOnly": true
+            ]
           }
         },
         "requiresLeadingStage": true

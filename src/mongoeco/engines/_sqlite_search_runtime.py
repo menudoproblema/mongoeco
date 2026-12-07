@@ -35,7 +35,6 @@ from mongoeco.core.search import (
     attach_vector_search_score,
     build_search_count_result,
     build_search_index_document,
-    build_search_stage_option_previews,
     compile_search_stage,
     is_text_search_query,
     iter_searchable_text_entries,
@@ -43,6 +42,7 @@ from mongoeco.core.search import (
     materialize_search_document,
     score_vector_document,
     search_query_explain_details,
+    search_query_for_counting,
     sqlite_fts5_query,
     vector_field_paths,
 )
@@ -2564,7 +2564,6 @@ def explain_search_documents_sync(
     candidate_exact: bool | None = None
     topk_prefilter: dict[str, object] | None = None
     compound_prefilter: dict[str, object] | None = None
-    stage_option_previews: dict[str, object] = {}
     matched_documents: list[Document] | None = None
     conn = engine._require_connection(context)
     with (
@@ -3021,23 +3020,9 @@ def explain_search_documents_sync(
             context,
             None,
             downstream_filter_spec,
-            query,
+            search_query_for_counting(query),
             operation_context,
         )
-        stage_options = getattr(query, "stage_options", None)
-        if stage_options is not None and any(
-            option is not None
-            for option in (
-                stage_options.count,
-                stage_options.highlight,
-                stage_options.facet,
-            )
-        ):
-            stage_option_previews = build_search_stage_option_previews(
-                matched_documents,
-                definition=definition,
-                query=query,
-            )
 
     observed_match_count = (
         len(matched_documents)
@@ -3196,7 +3181,6 @@ def explain_search_documents_sync(
                 else None
             ),
             "documentsMatchedBeforeLimit": vector_documents_matched_before_limit,
-            "matchedCount": observed_match_count,
             "queryMatchedCount": (
                 observed_match_count if downstream_filter_spec is None else None
             ),
@@ -3237,7 +3221,6 @@ def explain_search_documents_sync(
             "candidatePlan": vector_candidate_plan,
             "hybridRetrieval": vector_hybrid_retrieval,
             "pruningSummary": vector_pruning_summary,
-            **stage_option_previews,
         },
     )
 

@@ -1429,7 +1429,7 @@ class SearchCoreTests(unittest.TestCase):
                         "numBuckets": 2,
                     },
                 },
-                "previewOnly": True,
+
             },
         )
         with self.assertRaisesRegex(
@@ -1556,7 +1556,7 @@ class SearchCoreTests(unittest.TestCase):
                         "numBuckets": 2,
                     },
                 },
-                "previewOnly": True,
+
             },
         )
 
@@ -1677,7 +1677,7 @@ class SearchCoreTests(unittest.TestCase):
                         "numBuckets": 2,
                     },
                 },
-                "previewOnly": True,
+
             },
         )
 
@@ -1731,7 +1731,7 @@ class SearchCoreTests(unittest.TestCase):
                 "path": "kind",
                 "numBuckets": 1,
                 "includeMeta": True,
-                "previewOnly": True,
+
             },
         )
 
@@ -1809,7 +1809,7 @@ class SearchCoreTests(unittest.TestCase):
                         "numBuckets": 2,
                     },
                 },
-                "previewOnly": True,
+
             },
         )
 
@@ -2008,17 +2008,8 @@ class SearchCoreTests(unittest.TestCase):
         )
         self.assertNotIn("facetPreview", canonical)
 
-        preview = search_module.build_search_stage_option_previews(
-            documents,
-            definition=SearchIndexDefinition(
-                {"mappings": {"dynamic": True}},
-                name="by_text",
-            ),
-            query=query,
-        )
-        self.assertIn("facetPreview", preview)
-        self.assertTrue(
-            search_query_explain_details(query)["stageOptions"]["facet"]["previewOnly"],
+        self.assertNotIn(
+            "previewOnly", search_query_explain_details(query)["stageOptions"]["facet"]
         )
 
     def test_wrapper_compilers_reject_wrong_operator_shapes(self) -> None:
@@ -5643,13 +5634,13 @@ class SearchCoreTests(unittest.TestCase):
                 "highlight": {
                     "paths": ["body"],
                     "maxChars": 40,
-                    "resultField": "searchHighlights",
+                    "metadataKey": "searchHighlights",
                 },
                 "facet": {
                     "type": "string",
                     "path": "kind",
                     "numBuckets": 3,
-                    "previewOnly": True,
+
                 },
             },
         )
@@ -6018,7 +6009,7 @@ class SearchCoreTests(unittest.TestCase):
         )
         self.assertNotIn("searchHighlights", highlighted)
         public_highlighted = search_module.strip_search_result_metadata(highlighted)
-        self.assertIn("searchHighlights", public_highlighted)
+        self.assertNotIn("searchHighlights", public_highlighted)
         self.assertTrue(
             get_document_value(
                 highlighted,
@@ -6031,29 +6022,11 @@ class SearchCoreTests(unittest.TestCase):
                 search_module.SEARCH_HIGHLIGHTS_METADATA_FIELD,
             )[0],
         )
-        previews = search_module.build_search_stage_option_previews(
-            [highlighted],
-            definition=definition,
-            query=query,
+        self.assertTrue(
+            get_document_value(
+                highlighted, search_module.SEARCH_HIGHLIGHTS_METADATA_FIELD
+            )[1]
         )
-        self.assertEqual(
-            previews["countPreview"],
-            {"type": "total", "value": 1, "exact": True},
-        )
-        self.assertEqual(
-            previews["facetPreview"],
-            {
-                "type": "string",
-                "path": "kind",
-                "numBuckets": 3,
-                "buckets": [{"value": "note", "count": 1}],
-            },
-        )
-        self.assertEqual(
-            previews["highlightPreview"]["resultField"],
-            "searchHighlights",
-        )
-        self.assertTrue(previews["highlightPreview"]["sample"])
 
     def test_search_highlight_wildcard_path_targets_all_mapped_textual_fields(
         self,
@@ -6091,20 +6064,15 @@ class SearchCoreTests(unittest.TestCase):
             definition=definition,
             query=query,
         )
-        highlights = search_module.strip_search_result_metadata(highlighted).get(
-            "searchHighlights",
+        _, highlights = highlighted.metadata_value(
+            search_module.RuntimeMetadataKey.SEARCH_HIGHLIGHTS
         )
         assert isinstance(highlights, list)
         self.assertEqual(
             sorted(fragment["path"] for fragment in highlights),
             ["body", "title"],
         )
-        previews = search_module.build_search_stage_option_previews(
-            [highlighted],
-            definition=definition,
-            query=query,
-        )
-        self.assertEqual(previews["highlightPreview"]["requestedPaths"], ["*"])
+        self.assertIsNone(query.stage_options.highlight.paths)
 
     def test_search_highlight_preserves_public_field_collision(self) -> None:
         definition = SearchIndexDefinition(
@@ -6301,17 +6269,16 @@ class SearchCoreTests(unittest.TestCase):
                 ),
             ),
         )
-        previews = search_module.build_search_stage_option_previews(
+        metadata = search_module.build_search_meta_document(
             [
                 {"kind": "note"},
                 {"kind": "note"},
                 {"kind": "reference"},
             ],
-            definition=definition,
             query=query,
         )
         self.assertEqual(
-            previews["facetPreview"],
+            metadata["facet"],
             {
                 "type": "token",
                 "path": "kind",
@@ -6959,62 +6926,34 @@ class SearchCoreTests(unittest.TestCase):
         )
         self.assertEqual(len(limited_highlights), 1)
 
-        preview_query = SearchTextQuery(
-            index_name="by_text",
-            raw_query="Ada",
-            terms=("ada",),
-            paths=("title",),
-            stage_options=search_module.SearchStageOptions(
-                count=search_module.SearchCountSpec(
-                    mode="lowerBound",
-                    threshold=2,
-                ),
-                highlight=search_module.SearchHighlightSpec(
-                    paths=("title",),
-                    max_chars=10,
-                    max_num_passages=2,
-                ),
-                facet=search_module.SearchFacetSpec(
-                    definitions=(
-                        search_module.SearchFacetDefinition(
-                            name=None,
-                            path="kind",
-                            num_buckets=2,
-                        ),
-                    ),
-                ),
-            ),
-        )
-        preview_documents = [
+        collector_query = compile_search_stage(
+            "$searchMeta",
             {
-                "kind": "note",
-                "searchHighlights": [
-                    {
-                        "path": "title",
-                        "operator": "text",
-                        "text": f"Ada {index}",
-                    },
-                ],
-            }
-            for index in range(4)
-        ]
-        preview_documents[0]["kind"] = {"bad": True}
-        preview_documents[1]["kind"] = ["note", "note"]
-        previews = search_module.build_search_stage_option_previews(
-            preview_documents,
-            definition=definition,
-            query=preview_query,
+                "index": "by_text",
+                "text": {"query": "Ada", "path": "title"},
+                "count": {"type": "lowerBound", "threshold": 2},
+                "facet": {"path": "kind"},
+            },
         )
-        self.assertEqual(previews["countPreview"]["type"], "lowerBound")
-        self.assertEqual(previews["countPreview"]["exact"], False)
-        self.assertEqual(previews["countPreview"]["threshold"], 2)
-        self.assertEqual(len(previews["highlightPreview"]["sample"]), 3)
-        self.assertEqual(previews["highlightPreview"]["maxNumPassages"], 2)
-        self.assertEqual(previews["facetPreview"]["type"], "string")
+        metadata = search_module.build_search_meta_document(
+            [
+                {"kind": {"bad": True}},
+                {"kind": ["note", "note"]},
+                {"kind": "note"},
+                {"kind": "note"},
+            ],
+            query=collector_query,
+        )
         self.assertEqual(
-            previews["facetPreview"]["buckets"],
-            [{"value": "note", "count": 3}],
+            metadata["count"],
+            {
+                "lowerBound": 2,
+                "threshold": 2,
+                "exact": False,
+                "cappedByThreshold": True,
+            },
         )
+        self.assertEqual(metadata["facet"]["buckets"], [{"value": "note", "count": 3}])
 
         phrase = SearchPhraseQuery(
             index_name="by_text",
@@ -7232,20 +7171,18 @@ class SearchCoreTests(unittest.TestCase):
             ),
         )
 
-        named_facet = search_module.SearchFacetSpec(
-            definitions=(
-                search_module.SearchFacetDefinition(
-                    name="kindFacet",
-                    path="kind",
-                ),
-            ),
-            named=True,
+        named_query = compile_search_stage(
+            "$searchMeta",
+            {
+                "index": "by_text",
+                "text": {"query": "Ada", "path": "title"},
+                "facet": {"facets": {"kindFacet": {"path": "kind"}}},
+            },
         )
         self.assertEqual(
-            search_module._facet_preview_payload(
-                [{"kind": "note"}],
-                named_facet,
-            ),
+            search_module.build_search_meta_document(
+                [{"kind": "note"}], query=named_query
+            )["facet"],
             {
                 "facets": {
                     "kindFacet": {
@@ -7253,8 +7190,8 @@ class SearchCoreTests(unittest.TestCase):
                         "path": "kind",
                         "numBuckets": 10,
                         "buckets": [{"value": "note", "count": 1}],
-                    },
-                },
+                    }
+                }
             },
         )
 
@@ -8126,10 +8063,10 @@ class SearchCoreTests(unittest.TestCase):
             ),
         )
 
-    def test_token_facet_preview_skips_non_string_values_and_mapping_type_defaults_to_document(
+    def test_token_facet_skips_non_string_values_and_mapping_type_defaults_to_document(
         self,
     ) -> None:
-        preview = search_module._facet_preview(
+        facet = search_module._collect_facet_result(
             [
                 {"kind": 1},
                 {"kind": True},
@@ -8143,7 +8080,10 @@ class SearchCoreTests(unittest.TestCase):
             ),
         )
 
-        self.assertEqual(preview["buckets"], [{"value": "note", "count": 1}])
+        self.assertEqual(
+            search_module._serialize_facet_result(facet)["buckets"],
+            [{"value": "note", "count": 1}],
+        )
         self.assertEqual(
             search_module._normalize_search_field_mapping_type(1),
             "document",

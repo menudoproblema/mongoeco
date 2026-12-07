@@ -5,7 +5,7 @@ requirements. They are packaged as JSON data under
 `mongoeco.cxp.exchange.data`; a consumer can read and evaluate them without
 importing a CXP catalog, descriptor, handshake or registry module.
 Install `cxp[exchange]>=5.0.0,<6` to use the document API and context v2.
-Catalog `2.1.0` adds `$graphLookup` to the aggregation inventory and uses
+Catalog `3.0.0` retires the Search preview declarations, preserves the aggregation inventory and uses
 `cxp.catalog` spec_version 2. Snapshot and requirements
 remain spec_version 1; context remains spec_version 2. The earlier catalog
 `1.1.0` keeps its own identity and hash, and consumers must adopt the new pin
@@ -25,7 +25,7 @@ context = Document(
         "spec_version": 2,
         "payload": {
             "subject_id": "mongoeco-public-catalog",
-            "configuration_revision": "mongoeco-public-catalog-2.1.0",
+            "configuration_revision": "mongoeco-public-catalog-3.0.0",
             "accepted_sources": ["declared"],
         },
     },
@@ -343,9 +343,9 @@ change both. `storageEngine` is likewise selected at runtime. Admission must
 use observations for its actual binding and generation; these three source
 values do not authorize a favorable default.
 
-In the owner metadata, `search.stageOptions.facet.previewOnly` describes only
-the deprecated 4.x `facetPreview` explain alias. Typed `$searchMeta` facet
-collector output remains the canonical operational result. The
+The 6.0 owner metadata declares the Search highlight metadata key and the typed
+`$searchMeta` facet collector. Requirements that depend on the 5.2 preview
+features need the migration described in the [6.0 guide](migrating-to-6.0.md#search-en-60). The
 `atlasParity: subset` markers on autocomplete, regex and wildcard denote a
 local `search-v1` syntax subset and never assert compatibility with an Atlas
 deployment. The owner contract and deprecation record are

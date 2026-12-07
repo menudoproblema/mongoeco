@@ -223,11 +223,17 @@ def test_merge_effect_and_non_trailing_zero_limit_are_explicit() -> None:
 def test_full_set_domains_and_metadata_dependencies_are_semantic() -> None:
     sort = search_stage_effect({"$sort": {"score": -1}})
     exact = search_stage_effect(
-        {"$project": {"matches": "$searchHighlights", "score": {"$meta": "textScore"}}},
+        {
+            "$project": {
+                "matches": {"$meta": "searchHighlights"},
+                "score": {"$meta": "textScore"},
+            },
+        },
     )
     similar_name = search_stage_effect(
         {
             "$project": {
+                "searchHighlights": "$searchHighlights",
                 "searchHighlightsPreview": "$ordinary",
                 "ordinary": "$prefix-searchHighlights-suffix",
             },

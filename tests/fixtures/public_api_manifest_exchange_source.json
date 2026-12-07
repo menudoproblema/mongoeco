@@ -35285,13 +35285,33 @@
         },
         {
          "annotation": {
-          "nullable": true,
-          "rendered": "'str | None'"
+          "nullable": false,
+          "rendered": "'str'"
          },
-         "default": "None",
+         "default": null,
          "kind": "keyword_only",
          "name": "operation_id",
-         "required": false
+         "required": true
+        },
+        {
+         "annotation": {
+          "nullable": false,
+          "rendered": "'bool'"
+         },
+         "default": null,
+         "kind": "keyword_only",
+         "name": "context_bound",
+         "required": true
+        },
+        {
+         "annotation": {
+          "nullable": false,
+          "rendered": "'bool'"
+         },
+         "default": null,
+         "kind": "keyword_only",
+         "name": "snapshot_captured",
+         "required": true
         }
        ],
        "return": {
@@ -35941,13 +35961,33 @@
         },
         {
          "annotation": {
-          "nullable": true,
-          "rendered": "'str | None'"
+          "nullable": false,
+          "rendered": "'str'"
          },
-         "default": "None",
+         "default": null,
          "kind": "keyword_only",
          "name": "operation_id",
-         "required": false
+         "required": true
+        },
+        {
+         "annotation": {
+          "nullable": false,
+          "rendered": "'bool'"
+         },
+         "default": null,
+         "kind": "keyword_only",
+         "name": "context_bound",
+         "required": true
+        },
+        {
+         "annotation": {
+          "nullable": false,
+          "rendered": "'bool'"
+         },
+         "default": null,
+         "kind": "keyword_only",
+         "name": "snapshot_captured",
+         "required": true
         }
        ],
        "return": {

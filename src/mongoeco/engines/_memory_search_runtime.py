@@ -19,7 +19,6 @@ from mongoeco.core.search import (
     attach_search_highlights,
     attach_vector_search_score,
     build_search_index_document,
-    build_search_stage_option_previews,
     compile_search_stage,
     is_text_search_query,
     matches_search_query,
@@ -27,6 +26,7 @@ from mongoeco.core.search import (
     search_compound_ranking,
     search_near_distance,
     search_query_explain_details,
+    search_query_for_counting,
     vector_field_paths,
 )
 from mongoeco.core.search_filter_prefilter import supports_mql_candidate_prefilter
@@ -164,7 +164,6 @@ def _search_execution_count_details(
     if returned_hit_count is not None and isinstance(query, SearchVectorQuery):
         returned_hit_count = min(returned_hit_count, query.limit)
     return {
-        "matchedCount": observed_match_count,
         "queryMatchedCount": (
             observed_match_count if downstream_filter_spec is None else None
         ),
@@ -835,7 +834,6 @@ async def explain_search_documents(
         vector_documents_matched_before_limit = passing_hits
         vector_documents_filtered = rejected_hits
     matched_text_documents: list[Document] | None = None
-    stage_option_previews: dict[str, object] = {}
     if is_text_search_query(query) and ready:
         matched_text_documents = await execute_search_documents(
             engine,
@@ -843,25 +841,12 @@ async def explain_search_documents(
             coll_name,
             operator,
             spec,
+            query=search_query_for_counting(query),
             context=context,
             operation_context=operation_context,
             result_limit_hint=None,
             downstream_filter_spec=downstream_filter_spec,
         )
-        stage_options = getattr(query, "stage_options", None)
-        if stage_options is not None and any(
-            value is not None
-            for value in (
-                stage_options.count,
-                stage_options.highlight,
-                stage_options.facet,
-            )
-        ):
-            stage_option_previews = build_search_stage_option_previews(
-                matched_text_documents,
-                definition=definition,
-                query=query,
-            )
     vector_score_breakdown = (
         {
             "similarity": resolved_similarity,
@@ -1111,7 +1096,6 @@ async def explain_search_documents(
                 if downstream_filter_spec is not None
                 else None
             ),
-            **stage_option_previews,
         },
     )
 

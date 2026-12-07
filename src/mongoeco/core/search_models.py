@@ -568,15 +568,19 @@ class SearchExecutionTrace:
         object.__setattr__(self, "execution_state", state)
         object.__setattr__(self, "executed", derived_executed)
         context_bound = self.context_bound
-        if context_bound is None and self.operation_id is not None:
+        if (
+            not derived_executed
+            and context_bound is None
+            and self.operation_id is not None
+        ):
             context_bound = True
         if context_bound is True and self.operation_id is None:
             msg = "bound Search execution context requires operation_id"
             raise ValueError(msg)
-        if state is SearchExecutionState.EXECUTED and context_bound is False:
+        if derived_executed and context_bound is not True:
             msg = "executed Search trace requires a bound context"
             raise ValueError(msg)
-        if state is SearchExecutionState.EXECUTED and self.snapshot_captured is False:
+        if derived_executed and self.snapshot_captured is not True:
             msg = "executed Search trace requires a captured snapshot"
             raise ValueError(msg)
         object.__setattr__(self, "context_bound", context_bound)
@@ -767,7 +771,6 @@ class SearchExecutionTrace:
         return {
             "backend": self.backend,
             "operationId": self.operation_id,
-            "matchedCount": self.matched_count,
             "queryMatchedCount": self.query_matched_count,
             "returnedHitCount": self.returned_hit_count,
             "downstreamFilteredCount": self.downstream_filtered_count,
@@ -804,7 +807,9 @@ class SearchExecutionTrace:
         details: dict[str, object],
         *,
         default_backend: str,
-        operation_id: str | None = None,
+        operation_id: str,
+        context_bound: bool,
+        snapshot_captured: bool,
     ) -> SearchExecutionTrace:
         """Normalize native explain evidence without discarding backend detail."""
 
@@ -841,11 +846,7 @@ class SearchExecutionTrace:
                     )
                 )
                 observed_messages.add(value)
-        query_matched_count = _first_count(
-            "queryMatchedCount",
-            "documentsMatchedBeforeLimit",
-            "matchedCount",
-        )
+        query_matched_count = _first_count("queryMatchedCount")
         returned_hit_count = _first_count(
             "returnedHitCount",
             "resultCount",
@@ -865,7 +866,8 @@ class SearchExecutionTrace:
             documents_scanned=_first_count("documentsScanned"),
             collector_document_count=_first_count("collectorDocumentCount"),
             pipeline_output_count=_first_count("pipelineOutputCount"),
-            snapshot_captured=True,
+            context_bound=context_bound,
+            snapshot_captured=snapshot_captured,
             degradation_details=tuple(degradations),
             engine_details=details,
         )
@@ -929,7 +931,9 @@ class SearchExecutionOutcome:
         ),
         *,
         backend: str,
-        operation_id: str | None = None,
+        operation_id: str,
+        context_bound: bool,
+        snapshot_captured: bool,
     ) -> SearchExecutionOutcome:
         return cls(
             hits=tuple(
@@ -950,7 +954,8 @@ class SearchExecutionOutcome:
             trace=SearchExecutionTrace(
                 backend=backend,
                 operation_id=operation_id,
-                snapshot_captured=True,
+                context_bound=context_bound,
+                snapshot_captured=snapshot_captured,
                 matched_count=len(documents),
                 query_matched_count=len(documents),
                 returned_hit_count=len(documents),

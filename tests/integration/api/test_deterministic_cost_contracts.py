@@ -98,6 +98,16 @@ class DeterministicCostContractTests(unittest.IsolatedAsyncioTestCase):
                 collection = client.cost.search
                 await collection.insert_many(DOCUMENTS)
                 await collection.create_search_index(SEARCH_INDEX)
+                query_only = await collection.aggregate(SEARCH_PIPELINE[:1]).explain(
+                    "executionStats",
+                )
+                self.assertEqual(
+                    _metric(query_only, "queryMatchedCount")["value"], len(DOCUMENTS)
+                )
+                filtered_hits = await collection.aggregate(
+                    SEARCH_PIPELINE[:-1]
+                ).to_list()
+                self.assertEqual(len(filtered_hits), MATCHING_DOCUMENT_COUNT)
                 explanation = await collection.aggregate(SEARCH_PIPELINE).explain(
                     "executionStats",
                 )
@@ -124,7 +134,10 @@ class DeterministicCostContractTests(unittest.IsolatedAsyncioTestCase):
                     fingerprint["plan"]["appliedRules"],
                     ["search.prefix-monotonic", "search.downstream-filter"],
                 )
-                self.assertEqual(fingerprint["queryMatched"]["value"], 3)
+                self.assertIsNone(fingerprint["queryMatched"]["value"])
+                self.assertEqual(
+                    fingerprint["queryMatched"]["availability"], "unavailable"
+                )
                 self.assertEqual(fingerprint["queryMatched"]["domain"], "query")
                 self.assertEqual(fingerprint["returnedHits"]["value"], 2)
                 self.assertEqual(fingerprint["returnedHits"]["domain"], "result")

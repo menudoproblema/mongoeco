@@ -1741,6 +1741,103 @@
         "9.0",
         "aggregation_stages"
       ]
+    },
+    {
+      "after": [
+        "pathSummary",
+        "resolvedLeafPaths",
+        "structuredParentPathResolution",
+        "querySemantics",
+        "stageOptions"
+      ],
+      "before": [
+        "pathSummary",
+        "resolvedLeafPaths",
+        "structuredParentPathResolution",
+        "querySemantics",
+        "stageOptions",
+        "countPreview",
+        "highlightPreview",
+        "facetPreview"
+      ],
+      "operation": "replace",
+      "path": [
+        "local_runtime_subsets",
+        "search",
+        "explainFeatures"
+      ]
+    },
+    {
+      "before": true,
+      "operation": "remove",
+      "path": [
+        "local_runtime_subsets",
+        "search",
+        "operationMetadata",
+        "aggregate",
+        "stageOptions",
+        "facet",
+        "previewOnly"
+      ]
+    },
+    {
+      "after": "searchHighlights",
+      "operation": "add",
+      "path": [
+        "local_runtime_subsets",
+        "search",
+        "operationMetadata",
+        "aggregate",
+        "stageOptions",
+        "highlight",
+        "metadataKey"
+      ]
+    },
+    {
+      "before": "searchHighlights",
+      "operation": "remove",
+      "path": [
+        "local_runtime_subsets",
+        "search",
+        "operationMetadata",
+        "aggregate",
+        "stageOptions",
+        "highlight",
+        "resultField"
+      ]
+    },
+    {
+      "before": true,
+      "operation": "remove",
+      "path": [
+        "local_runtime_subsets",
+        "search",
+        "stageOptions",
+        "facet",
+        "previewOnly"
+      ]
+    },
+    {
+      "after": "searchHighlights",
+      "operation": "add",
+      "path": [
+        "local_runtime_subsets",
+        "search",
+        "stageOptions",
+        "highlight",
+        "metadataKey"
+      ]
+    },
+    {
+      "before": "searchHighlights",
+      "operation": "remove",
+      "path": [
+        "local_runtime_subsets",
+        "search",
+        "stageOptions",
+        "highlight",
+        "resultField"
+      ]
     }
   ],
   "excluded_sections": {
