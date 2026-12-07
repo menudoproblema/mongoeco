@@ -334,6 +334,15 @@ antes de adquirir la escritura. La purga de `count_documents` tambien se
 ejecuta sin transaccion explicita y utiliza el reloj ligado a su semantica,
 igual que la lectura de documentos.
 
+En fichero WAL, una lectura con vencimientos intenta adquirir el escritor sin
+espera. Si ya está ocupado, el lector vuelve a evaluar el documento y el filtro
+parcial en su propio snapshot. Excluye las filas vencidas antes de aplicar
+selección, proyección, orden y límites. La agenda sigue pendiente en disco.
+La siguiente operación que consiga el escritor revalida la elegibilidad y
+publica el borrado en la misma transacción que elimina la fila. Un rollback
+conserva ambos para el siguiente intento. Las escrituras de aplicación siguen
+respetando su plazo de espera configurado.
+
 Los scopes de escritura pertenecen a la conexion, no al hilo. Una escritura
 anidada usa un savepoint y no confirma la transaccion exterior. Cada scope
 retira exclusivamente su frame al deshacer; un fallo interior no cambia el

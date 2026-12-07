@@ -479,3 +479,61 @@ def test_partial_ttl_skips_excluded_rows_and_repairs_legacy_schedule(
             ).fetchall() == [("all", _FUTURE_DOCUMENT_COUNT)]
         now[0] = future
         assert client.test.items.count_documents({}) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("external", [False, True])
+@pytest.mark.parametrize("commit", [False, True])
+async def test_ttl_reads_finish_before_wal_owner_releases_writer(
+    tmp_path, external, commit
+):
+    live_rows = 2
+    path = str(tmp_path / "visibility.db")
+    now = [datetime(2025, 1, 1, tzinfo=UTC)]
+    engine = SQLiteEngine(path)
+    async with AsyncMongoClient(engine, now_factory=lambda: now[0]) as client:
+        coll = client.test.records
+        future = now[0] + timedelta(days=1)
+        await coll.insert_many(
+            [{"_id": 0, "expires": future}, {"_id": 1, "v": 1}, {"_id": 2, "v": 2}]
+        )
+        await coll.create_index("expires", expireAfterSeconds=0)
+        async with AsyncMongoClient(
+            SQLiteEngine(path) if external else engine, now_factory=lambda: now[0]
+        ) as peer:
+            # The owner stays open until the reader returns. A physical purge
+            # here would exhaust the timeout or deadlock the event loop.
+            engine._connection.execute("PRAGMA busy_timeout=100")
+            with peer.start_session() as owner:
+                owner.start_transaction()
+                await peer.test.other.insert_one({"_id": 3}, session=owner)
+                now[0] = future
+                async with coll.watch(max_await_time_ms=1) as stream:
+                    assert (
+                        await asyncio.wait_for(coll.count_documents({}), timeout=2)
+                        == live_rows
+                    )
+                    assert await coll.find_one(0, projection={"expires": 0}) is None
+                    assert await coll.find_one(1, projection={"v": 0}) == {"_id": 1}
+                    assert [
+                        d["_id"]
+                        async for d in coll.find().sort("_id", -1).skip(1).limit(1)
+                    ] == [1]
+                    assert [
+                        d["_id"] async for d in coll.find().hint([("$natural", 1)])
+                    ] == [1, 2]
+                    assert await coll.distinct("_id") == [1, 2]
+                    assert await stream.try_next() is None
+                    if commit:
+                        owner.commit_transaction()
+                    else:
+                        owner.abort_transaction()
+                    assert await coll.count_documents({}) == live_rows
+                    assert (await stream.try_next())["documentKey"] == {"_id": 0}
+                    assert await stream.try_next() is None
+    async with AsyncMongoClient(SQLiteEngine(path)) as reopened:
+        assert await reopened.test.other.count_documents({}) == int(commit)
+        assert set(await reopened.test.records.index_information()) == {
+            "_id_",
+            "expires_1",
+        }

@@ -226,7 +226,7 @@ from mongoeco.engines._sqlite_runtime import (
 from mongoeco.engines._sqlite_search_runtime import (
     collect_search_metadata_pushdown_sync as _sqlite_collect_search_metadata_pushdown_sync,
     create_search_index_sync as _sqlite_create_search_index_sync,
-    delete_search_entries_for_storage_key as _sqlite_delete_search_entries_for_storage_key,
+    delete_search_entries_for_storage_key as _sqlite_delete_search_entries,
     drop_search_backend_sync as _sqlite_drop_search_backend_sync,
     drop_search_index_sync as _sqlite_drop_search_index_sync,
     ensure_search_backend_sync as _sqlite_ensure_search_backend_sync,
@@ -1196,7 +1196,45 @@ class SQLiteEngine(AsyncStorageEngine):
             tzinfo=datetime.UTC,
         )
 
-    def _purge_expired_documents_sync(
+    @staticmethod
+    def _scheduled_expirations(conn, collection_id, now):
+        cutoff = bson_datetime_milliseconds(now)
+        candidate_rows = conn.execute(
+            """
+            SELECT storage_key
+            FROM ttl_index_entries
+            WHERE collection_id = ? AND expires_at_epoch_ms <= ?
+            ORDER BY expires_at_epoch_ms, index_name, storage_key
+            """,
+            (collection_id, cutoff),
+        )
+        return list(dict.fromkeys(row[0] for row in candidate_rows))
+
+    def _expired_keys_in_read_view(self, conn, db_name, coll_name, now):
+        """Recheck scheduled rows and partial filters against this reader's snapshot."""
+        collection_id = self._lookup_collection_id(conn, db_name, coll_name)
+        indexes = [
+            index
+            for index in self._load_indexes(db_name, coll_name)
+            if index.expire_after_seconds is not None
+        ]
+        if collection_id is None or not indexes:
+            return set()
+        expired = set()
+        for key in self._scheduled_expirations(conn, collection_id, now):
+            doc = self._load_existing_document_for_storage_key(
+                conn, db_name, coll_name, key
+            )
+            if doc is not None and any(
+                self._document_expired_by_ttl(doc, index, now=now) for index in indexes
+            ):
+                assert_document_matches_storage_key(
+                    doc, key, storage_key_for_id=self._storage_key
+                )
+                expired.add(key)
+        return expired
+
+    def _purge_expired_documents_sync(  # noqa: PLR0913 - explicit TTL clock and WAL acquisition policy
         self,
         conn: sqlite3.Connection,
         db_name: str,
@@ -1204,7 +1242,8 @@ class SQLiteEngine(AsyncStorageEngine):
         *,
         context: ClientSession | None,
         now: datetime.datetime,
-    ) -> int:
+        defer_if_busy: bool = False,
+    ) -> int | None:
         self._ensure_session_can_use_engine(context)
         try:
             catalog = self._load_indexes(db_name, coll_name)
@@ -1222,21 +1261,28 @@ class SQLiteEngine(AsyncStorageEngine):
         collection_id = self._lookup_collection_id(conn, db_name, coll_name)
         if collection_id is None:
             return 0
-        cutoff = bson_datetime_milliseconds(now)
-        candidate_rows = conn.execute(
-            """
-            SELECT storage_key
-            FROM ttl_index_entries
-            WHERE collection_id = ? AND expires_at_epoch_ms <= ?
-            ORDER BY expires_at_epoch_ms, index_name, storage_key
-            """,
-            (collection_id, cutoff),
-        )
-        candidate_storage_keys = list(dict.fromkeys(row[0] for row in candidate_rows))
+        candidate_storage_keys = self._scheduled_expirations(conn, collection_id, now)
         if not candidate_storage_keys:
             return 0
         removed = 0
-        with self._write_scope(conn, context):
+        with ExitStack() as owner:
+            scope = self._write_scope(conn, context)
+            if defer_if_busy and self._path != ":memory:":
+                timeout = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+                try:
+                    conn.execute("PRAGMA busy_timeout = 0")
+                    owner.enter_context(scope)
+                except sqlite3.OperationalError as error:
+                    if (
+                        getattr(error, "sqlite_errorcode", 0) & 0xFF
+                        == sqlite3.SQLITE_BUSY
+                    ):
+                        return None
+                    raise
+                finally:
+                    conn.execute(f"PRAGMA busy_timeout = {int(timeout)}")
+            else:
+                owner.enter_context(scope)
             current_indexes = self._load_indexes(db_name, coll_name)
             current_ttl = [
                 index
@@ -3798,7 +3844,7 @@ class SQLiteEngine(AsyncStorageEngine):
             list[tuple[SearchIndexDefinition, str | None, float | None]] | None
         ) = None,
     ) -> None:
-        _sqlite_delete_search_entries_for_storage_key(
+        _sqlite_delete_search_entries(
             self,
             conn,
             db_name,
@@ -5640,7 +5686,10 @@ class SQLiteEngine(AsyncStorageEngine):
                         invalidate_collection_features_cache=self._invalidate_collection_features_cache,
                     )
                     current_indexes = self._load_indexes(db_name, coll_name)
-                    if any(index.expire_after_seconds is not None for index in current_indexes):
+                    if any(
+                        index.expire_after_seconds is not None
+                        for index in current_indexes
+                    ):
                         for document, applied in zip(documents, results, strict=False):
                             if not applied:
                                 continue
@@ -5787,20 +5836,26 @@ class SQLiteEngine(AsyncStorageEngine):
         with self._lock:
             conn = self._require_connection(context)
             with self._bind_connection(conn):
-                self._purge_expired_documents_sync(
+                now = operation_context.expressions.now.replace(tzinfo=datetime.UTC)
+                purged = self._purge_expired_documents_sync(
                     conn,
                     db_name,
                     coll_name,
                     context=context,
-                    now=operation_context.expressions.now.replace(
-                        tzinfo=datetime.UTC,
-                    ),
+                    now=now,
+                    defer_if_busy=True,
                 )
                 with sqlite_read_scope(conn):
+                    hidden = (
+                        self._expired_keys_in_read_view(conn, db_name, coll_name, now)
+                        if purged is None
+                        else None
+                    )
                     return _sqlite_get_document(
                         conn,
                         db_name=db_name,
                         coll_name=coll_name,
+                        hidden_keys=hidden,
                         doc_id=doc_id,
                         projection=projection,
                         dialect=effective_dialect,
@@ -5918,7 +5973,9 @@ class SQLiteEngine(AsyncStorageEngine):
             return self._finalize_scan_source(source, python_semantics)
 
         natural_direction = natural_scan_direction(semantics.sort, semantics.hint)
-        if natural_direction is not None:
+        if natural_direction is not None or reader.deferred_expiration:
+            if natural_direction is None:
+                self._resolve_hint_index(db_name, coll_name, semantics.hint)
             source_rows = self._load_documents(
                 db_name, coll_name, natural_direction=natural_direction
             )
@@ -5927,7 +5984,27 @@ class SQLiteEngine(AsyncStorageEngine):
                 source_rows = self._capture_shared_read_source(
                     source_rows, reader, payloads=False
                 )
-            source = (document for _, document in source_rows)
+            if reader.deferred_expiration:
+                hidden = self._expired_keys_in_read_view(
+                    reader.connection,
+                    db_name,
+                    coll_name,
+                    semantics.variables.now.replace(tzinfo=datetime.UTC),
+                )
+                source = (
+                    document for key, document in source_rows if key not in hidden
+                )
+                if semantics.text_query is not None:
+                    source = self._iter_documents_for_classic_text_query_sync(
+                        db_name,
+                        coll_name,
+                        source,
+                        semantics=python_semantics,
+                        context=context,
+                    )
+                    reader.own(source)
+            else:
+                source = (document for _, document in source_rows)
             natural_sort = bool(semantics.sort and semantics.sort[0][0] == "$natural")
             effective = replace(
                 python_semantics,
@@ -6294,14 +6371,26 @@ class SQLiteEngine(AsyncStorageEngine):
         with self._lock:
             conn = self._require_connection(context)
             with self._bind_connection(conn):
-                self._purge_expired_documents_sync(
+                now = semantics.variables.now.replace(tzinfo=datetime.UTC)
+                purged = self._purge_expired_documents_sync(
                     conn,
                     db_name,
                     coll_name,
                     context=context,
-                    now=semantics.variables.now.replace(tzinfo=datetime.UTC),
+                    now=now,
+                    defer_if_busy=True,
                 )
                 with sqlite_read_scope(conn):
+                    if purged is None:
+                        self._resolve_hint_index(db_name, coll_name, semantics.hint)
+                        hidden = self._expired_keys_in_read_view(
+                            conn, db_name, coll_name, now
+                        )
+                        with closing(self._load_documents(db_name, coll_name)) as rows:
+                            return self._count_filtered_documents(
+                                (doc for key, doc in rows if key not in hidden),
+                                semantics,
+                            )
                     try:
                         execution_plan = self._compile_read_execution_plan(
                             db_name,
@@ -6391,10 +6480,14 @@ class SQLiteEngine(AsyncStorageEngine):
         deadline = operation_deadline(max_time_ms)
         with self._lock:
             conn = self._session_runtime.connection_for_write(context)
+
             def admit_new_index():
                 if not self._collection_exists_sync(conn, db_name, coll_name):
                     return
-                if (db_name, coll_name) not in conn.transaction_created_namespaces or conn.execute(
+                if (
+                    db_name,
+                    coll_name,
+                ) not in conn.transaction_created_namespaces or conn.execute(
                     "SELECT 1 FROM documents WHERE db_name=? AND coll_name=? LIMIT 1",
                     (db_name, coll_name),
                 ).fetchone():
@@ -6408,7 +6501,9 @@ class SQLiteEngine(AsyncStorageEngine):
                 return _sqlite_create_index(
                     conn,
                     ensure_collection=ensure_collection,
-                    admit_new_index=admit_new_index if self._session_owns_transaction(context) else None,
+                    admit_new_index=admit_new_index
+                    if self._session_owns_transaction(context)
+                    else None,
                     db_name=db_name,
                     coll_name=coll_name,
                     keys=keys,

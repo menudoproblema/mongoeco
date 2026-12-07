@@ -91,6 +91,7 @@ class SQLiteScanReader:
         self.stop_event = stop_event if stop_event is not None else threading.Event()
         self.connection: sqlite3.Connection | None = None
         self.owns_connection = False
+        self.deferred_expiration = False
         self.closed = False
         self.close_completed = threading.Event()
         self.close_error: BaseException | None = None
@@ -149,13 +150,15 @@ class SQLiteScanReader:
                 self.coll_name
             ):
                 with engine._bind_connection(connection):
-                    engine._purge_expired_documents_sync(
+                    purged = engine._purge_expired_documents_sync(
                         connection,
                         self.db_name,
                         self.coll_name,
                         context=self.context,
                         now=self.semantics.variables.now.replace(tzinfo=datetime.UTC),
+                        defer_if_busy=True,
                     )
+                    self.deferred_expiration = purged is None
             # A one-result operation finishes under the shared connection guard
             # in this same job; it need not retain a separate read connection.
             if self.semantics.limit != 1 and engine._can_use_dedicated_reader(
@@ -164,7 +167,9 @@ class SQLiteScanReader:
                 self.connection = engine._create_sqlite_connection()
                 self.owns_connection = True
                 self.connection.execute("BEGIN")
-                if isinstance(connection, SQLiteConnection) and isinstance(self.connection, SQLiteConnection):
+                if isinstance(connection, SQLiteConnection) and isinstance(
+                    self.connection, SQLiteConnection
+                ):
                     connection.pin_reader_features(self.connection)
             else:
                 self.connection = connection

@@ -42,6 +42,7 @@ def get_document(
     deserialize_document: Callable[[str], Document],
     variables=None,
     collation=None,
+    hidden_keys: set[str] | None = None,
 ) -> Document | None:
     effective_dialect = dialect or MONGODB_DIALECT_70
     record = find_identity_record(
@@ -52,7 +53,7 @@ def get_document(
         deserialize_document,
         dialect=effective_dialect,
     )
-    if record is None:
+    if record is None or (hidden_keys is not None and record[0] in hidden_keys):
         return None
     _, document = record
     return apply_projection(
