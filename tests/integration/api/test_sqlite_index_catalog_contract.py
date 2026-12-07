@@ -333,3 +333,40 @@ def test_hot_file_cursors_reuse_type_scan_only_for_the_same_committed_view(
         writer.test.records.rename("previous")
         writer.test.records.insert_one({"_id": "new", "v": "text"})
         assert first_three() == ["new"]
+
+
+def test_reader_does_not_share_observations_across_a_commit_during_snapshot_pin(
+    tmp_path, monkeypatch
+):
+    path = str(tmp_path / "racing-sort.db")
+    engine = SQLiteEngine(path)
+    with MongoClient(engine) as client, MongoClient(SQLiteEngine(path)) as writer:
+        coll = client.test.rows
+        coll.insert_many([{"_id": i, "v": i} for i in range(3)])
+        coll.create_index("v")
+
+        def sorted_ids():
+            return [row["_id"] for row in coll.find().sort("v", 1)]
+
+        assert sorted_ids() == [0, 1, 2]
+        new_reader = engine._create_sqlite_connection
+        committed = False
+
+        def connect():
+            reader = new_reader()
+            pin = reader.refresh_catalog_validity
+
+            def commit_after_pin():
+                nonlocal committed
+                pin()
+                if not committed:
+                    committed = True
+                    writer.test.rows.update_one({"_id": 2}, {"$set": {"v": [-1]}})
+
+            reader.refresh_catalog_validity = commit_after_pin
+            return reader
+
+        monkeypatch.setattr(engine, "_create_sqlite_connection", connect)
+        assert sorted_ids() == [0, 1, 2]
+        assert committed
+        assert sorted_ids() == [2, 0, 1]
