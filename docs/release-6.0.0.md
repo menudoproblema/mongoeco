@@ -25,3 +25,10 @@ SQLite respeta el límite efectivo de parámetros en lotes y filtros, y
 preserva las secuencias de escape en `$elemMatch`. Las lecturas TTL pueden
 continuar mientras otro cliente mantiene el escritor WAL. Se conservan las
 fechas BSON en cálculos intermedios incluso fuera del rango de `datetime`.
+
+En SQLite, `count_documents({"_id": 7})` aprovecha el índice de identidad
+BSON desde el primer conteo. Las claves antiguas y las posibles colisiones
+se comprueban con la igualdad de la colección (`fd8838b8`). En agregación,
+`$push` y `$addToSet` omiten un valor ausente y conservan un nulo explícito.
+Una expresión `$$REMOVE` produce un valor ausente en ambos acumuladores
+(`3752f621`).
