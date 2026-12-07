@@ -64,22 +64,22 @@ class SQLiteAdminRuntime:
             """
             SELECT 1
             FROM collections
-            WHERE db_name = ? AND coll_name = ?
-            UNION
+            WHERE db_name = ?1 AND coll_name = ?2
+            UNION ALL
             SELECT 1
             FROM documents
-            WHERE db_name = ? AND coll_name = ?
-            UNION
+            WHERE db_name = ?1 AND coll_name = ?2
+            UNION ALL
             SELECT 1
             FROM indexes
-            WHERE db_name = ? AND coll_name = ?
-            UNION
+            WHERE db_name = ?1 AND coll_name = ?2
+            UNION ALL
             SELECT 1
             FROM search_indexes
-            WHERE db_name = ? AND coll_name = ?
+            WHERE db_name = ?1 AND coll_name = ?2
             LIMIT 1
             """,
-            (db_name, coll_name, db_name, coll_name, db_name, coll_name, db_name, coll_name),
+            (db_name, coll_name),
         ).fetchone()
         return row is not None
 
