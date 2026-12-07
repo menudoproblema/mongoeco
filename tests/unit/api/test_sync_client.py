@@ -1,10 +1,13 @@
 import asyncio
+import gc
+import queue
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import weakref
 
 from datetime import UTC, datetime
 from unittest.mock import patch
@@ -32,6 +35,76 @@ async def _value() -> str:
 
 
 class SyncClientUnitTests(unittest.TestCase):
+    def test_failed_open_does_not_wait_for_unrelated_executor_work(self):
+        started = threading.Event()
+        release = threading.Event()
+        failed = threading.Event()
+
+        def unrelated_work():
+            started.set()
+            release.wait()
+
+        class FailedEngine(MemoryEngine):
+            async def connect(self):
+                asyncio.get_running_loop().run_in_executor(None, unrelated_work)
+                message = "initial open failed"
+                raise OSError(message)
+
+        client = MongoClient(FailedEngine())
+        errors = []
+
+        def open_client():
+            try:
+                with client:
+                    pass
+            except OSError as error:
+                errors.append(str(error))
+                failed.set()
+
+        thread = threading.Thread(target=open_client)
+        thread.start()
+        try:
+            self.assertTrue(started.wait(timeout=2))
+            self.assertTrue(failed.wait(timeout=2))
+            self.assertEqual(errors, ["initial open failed"])
+        finally:
+            release.set()
+            thread.join(timeout=5)
+            client.close()
+
+    def test_idle_helper_releases_completed_requests_and_their_tracebacks(self):
+        class Payload:
+            pass
+
+        waiting = threading.Event()
+
+        class ObservedQueue(queue.SimpleQueue):
+            def get(self):
+                waiting.set()
+                return super().get()
+
+        runner = _SyncRunner()
+        runner._helper_queue = ObservedQueue()
+
+        def dispatch():
+            payload = Payload()
+
+            def fail():
+                waiting.clear()
+                raise ValueError(payload)
+
+            with self.assertRaises(ValueError):
+                runner._invoke_on_helper_thread(fail)
+            return weakref.ref(payload)
+
+        try:
+            reference = dispatch()
+            self.assertTrue(waiting.wait(timeout=2))
+            gc.collect()
+            self.assertIsNone(reference())
+        finally:
+            runner.close()
+
     def test_partial_runner_shutdown_does_not_dispatch_cleanup(
         self,
     ):

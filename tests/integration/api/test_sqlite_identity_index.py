@@ -153,6 +153,48 @@ def test_interrupted_migration_can_be_retried(tmp_path, monkeypatch):
     assert _physical_rows(path) == original
 
 
+@pytest.mark.parametrize("from_async_loop", [False, True])
+def test_failed_client_open_closes_its_loop_and_the_same_client_can_retry(
+    tmp_path, monkeypatch, from_async_loop
+):
+    path = tmp_path / "retry.sqlite"
+    _legacy_file(path)
+    engine = SQLiteEngine(str(path))
+    connect = engine.connect
+    attempts = []
+
+    async def fail_once():
+        attempts.append(asyncio.get_running_loop())
+        if len(attempts) == 1:
+            message = "initial open interrupted"
+            raise OSError(message)
+        await connect()
+
+    monkeypatch.setattr(engine, "connect", fail_once)
+
+    def exercise():
+        client = MongoClient(engine)
+        try:
+            with pytest.raises(OSError, match="initial open interrupted"), client:
+                pass
+            assert attempts[0].is_closed()
+            with client:
+                assert client.db.plain.count_documents({"_id": 42}) == 1
+            first_loop, retry_loop = attempts
+            assert retry_loop is not first_loop
+            assert retry_loop.is_closed()
+        finally:
+            client.close()
+
+    if from_async_loop:
+        async def caller():
+            exercise()
+
+        asyncio.run(caller())
+    else:
+        exercise()
+
+
 def test_external_writer_and_live_clients_see_same_identities(tmp_path):
     path = tmp_path / "shared.sqlite"
     with (

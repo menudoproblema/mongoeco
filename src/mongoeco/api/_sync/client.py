@@ -71,17 +71,13 @@ class _SyncRunner:
     """Ejecuta la API async en un loop dedicado y estable."""
 
     def __init__(self):
-        # A private loop avoids installing a thread-local global event loop;
-        # the runner may legitimately execute from the helper thread.
-        self._runner = asyncio.Runner(
-            debug=False,
-            loop_factory=asyncio.new_event_loop,
-        )
+        self._runner = self._new_asyncio_runner()
         self._closed = False
         self._closing = False
         self._state_condition = threading.Condition()
         self._active_runs = 0
-        self._runner_lock = threading.Lock()
+        # A failed open drains and closes its loop inside the current operation.
+        self._runner_lock = threading.RLock()
         self._runner_owner_thread_id: int | None = None
         # GC finalizers may reenter defer() while helper state is inspected.
         self._helper_lock = threading.RLock()
@@ -91,12 +87,31 @@ class _SyncRunner:
         self._deferred_helper_close = False
         self._draining_helper = False
 
-    def _run_direct(self, awaitable):
+    @staticmethod
+    def _new_asyncio_runner() -> asyncio.Runner:
+        # A private loop avoids installing a thread-local global event loop;
+        # the runner may legitimately execute from the helper thread.
+        return asyncio.Runner(
+            debug=False,
+            loop_factory=asyncio.new_event_loop,
+        )
+
+    def _run_direct(self, awaitable, *, opening_connection: bool = False):
         try:
             with self._runner_lock:
                 self._runner_owner_thread_id = threading.get_ident()
                 try:
                     return self._runner.run(awaitable)
+                except BaseException:
+                    if opening_connection:
+                        # A failed __enter__ has no matching __exit__. Release the
+                        # loop before the exception can retain it until cyclic GC.
+                        # Queued retries use a fresh loop under the same runner lock.
+                        try:
+                            self._close_runner_resources()
+                        finally:
+                            self._runner = self._new_asyncio_runner()
+                    raise
                 finally:
                     self._runner_owner_thread_id = None
         except ExecutionTimeout as exc:
@@ -177,17 +192,23 @@ class _SyncRunner:
             item = self._helper_queue.get()
             if item is None:
                 return
-            operation, outcome, done = item
-            try:
-                result = operation()
-                if outcome is not None:
-                    outcome["result"] = result
-            except BaseException as exc:  # pragma: no cover - rethrown synchronously below
-                if outcome is not None:
-                    outcome["error"] = exc
-            finally:
-                if done is not None:
-                    done.set()
+            self._execute_helper_item(*item)
+            # Queue.get() can block indefinitely. Release the previous request,
+            # including any returned value or exception traceback, before waiting.
+            del item
+
+    @staticmethod
+    def _execute_helper_item(operation, outcome, done):
+        try:
+            result = operation()
+            if outcome is not None:
+                outcome["result"] = result
+        except BaseException as exc:  # pragma: no cover - rethrown synchronously below
+            if outcome is not None:
+                outcome["error"] = exc
+        finally:
+            if done is not None:
+                done.set()
 
     def defer(self, operation: Callable[[], object]) -> bool:
         """Queue best-effort cleanup without blocking a GC finalizer."""
@@ -264,7 +285,7 @@ class _SyncRunner:
         if callable(close):
             close()
 
-    def run(self, awaitable, *, inline: bool = False):
+    def run(self, awaitable, *, inline: bool = False, opening_connection: bool = False):
         if self._runner_owner_thread_id == threading.get_ident():
             self._dispose_rejected_awaitable(awaitable)
             message = (
@@ -290,9 +311,15 @@ class _SyncRunner:
             except RuntimeError:
                 if inline:
                     return self._run_inline_direct(awaitable)
-                return self._run_direct(awaitable)
+                return self._run_direct(
+                    awaitable, opening_connection=opening_connection
+                )
 
-            return self._invoke_on_helper_thread(lambda: self._run_direct(awaitable))
+            return self._invoke_on_helper_thread(
+                lambda: self._run_direct(
+                    awaitable, opening_connection=opening_connection
+                )
+            )
         finally:
             with self._state_condition:
                 self._active_runs -= 1
@@ -709,7 +736,7 @@ class MongoClient:
         if self._closed:
             raise InvalidOperation("El cliente sincronico ya esta cerrado")
         if not self._connected:
-            self._run(self._async_client.__aenter__())
+            self._runner.run(self._async_client.__aenter__(), opening_connection=True)
             self._connected = True
 
     def close(self) -> None:
