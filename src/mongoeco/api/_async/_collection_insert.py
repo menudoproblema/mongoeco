@@ -75,7 +75,7 @@ async def execute_insert_many(  # noqa: PLR0913 - collection options
     originals = collection._prepare_insert_documents(documents)
     acknowledged = write_acknowledged(collection, session)
     if not acknowledged:
-        validate_unacknowledged_bypass(bypass_document_validation)
+        validate_unacknowledged_bypass(bypass=bypass_document_validation)
     header = {"insert": collection.name, "ordered": ordered}
     if comment is not None:
         header["comment"] = comment

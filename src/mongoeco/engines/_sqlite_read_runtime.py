@@ -308,13 +308,11 @@ def compile_read_execution_plan(
     depth = conn.getlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH)
     variables = conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
     # Even a single array comparison nests JSON extraction, checks and a subquery.
-    if depth and depth < _PREDICATE_DEPTH_RESERVE:
+    if (
+        depth and depth < _PREDICATE_DEPTH_RESERVE
+    ) or variables < _TAGGED_VALUE_PROBE_PARAMETERS:
         return SQLiteReadExecutionPlan.python_fallback(
             semantics, "Predicate expansion exceeds SQL budget", "predicate"
-        )
-    if variables < _TAGGED_VALUE_PROBE_PARAMETERS:
-        return SQLiteReadExecutionPlan.python_fallback(
-            semantics, "Insufficient parameters for type probes", "predicate"
         )
     node = semantics.query_plan
     if isinstance(node, InCondition) and not hint and select_clause == "document":

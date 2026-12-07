@@ -59,7 +59,9 @@ class DocumentCodecTests(unittest.TestCase):
                 decoded = DocumentCodec.decode(encoded, preserve_bson_wrappers=True)
                 self.assertEqual(decoded, document)
                 with self.assertRaisesRegex(InvalidBSON, str(milliseconds)):
-                    DocumentCodec.apply_codec_options(decoded, codec_options=CodecOptions())
+                    DocumentCodec.apply_codec_options(
+                        decoded, codec_options=CodecOptions()
+                    )
 
     def test_empty_array_decode_owns_its_public_container(self):
         original = []

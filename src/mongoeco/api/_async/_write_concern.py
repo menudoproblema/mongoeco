@@ -20,8 +20,8 @@ def write_acknowledged(collection, session):
     return acknowledged
 
 
-def validate_unacknowledged_bypass(bypass_document_validation: bool) -> None:
-    if bypass_document_validation:
+def validate_unacknowledged_bypass(*, bypass: bool) -> None:
+    if bypass:
         # PyMongo rejects this option before sending a bulk command.
         raise OperationFailure(
             "Cannot set bypass_document_validation with unacknowledged write concern",  # noqa: EM101

@@ -79,7 +79,9 @@ def test_decimal_date_and_signaling_nan_take_the_conversion_boundary(engine_cls)
 
 
 @pytest.mark.parametrize("engine_cls", [MemoryEngine, SQLiteEngine])
-def test_date_conversion_preserves_extreme_milliseconds_and_reports_overflow(engine_cls):
+def test_date_conversion_preserves_extreme_milliseconds_and_rejects_overflow(
+    engine_cls,
+):
     with MongoClient(engine_cls()) as client:
         coll = client.db.dates
         coll.insert_one({"_id": 0})
@@ -95,6 +97,18 @@ def test_date_conversion_preserves_extreme_milliseconds_and_reports_overflow(eng
             list(coll.aggregate([{"$project": {"v": {"$toDate": overflow}}}]))
         assert error.value.code == _CONVERSION_FAILURE
         (row,) = coll.aggregate(
-            [{"$project": {"v": {"$convert": {"input": overflow, "to": "date", "onError": "outside"}}}}]
+            [
+                {
+                    "$project": {
+                        "v": {
+                            "$convert": {
+                                "input": overflow,
+                                "to": "date",
+                                "onError": "outside",
+                            }
+                        }
+                    }
+                }
+            ]
         )
         assert row["v"] == "outside"

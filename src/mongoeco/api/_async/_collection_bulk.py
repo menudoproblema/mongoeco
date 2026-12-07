@@ -461,7 +461,7 @@ async def execute_bulk_write(
                 array_filters=getattr(request, "array_filters", None),
                 sort=getattr(request, "sort", None),
             )
-        validate_unacknowledged_bypass(bypass_document_validation)
+        validate_unacknowledged_bypass(bypass=bypass_document_validation)
     normalized_bulk_let = let
 
     inserted_count = 0
