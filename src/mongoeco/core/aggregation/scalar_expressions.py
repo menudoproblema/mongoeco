@@ -61,7 +61,9 @@ from mongoeco.types import (
 
 
 _DATE_STRING_RANGE_ERROR = 18537
-_YEAR_ONE_MILLIS = bson_datetime_milliseconds(datetime.datetime.min)
+_YEAR_ONE_MILLIS = bson_datetime_milliseconds(
+    datetime.datetime(1, 1, 1, tzinfo=datetime.UTC)
+)
 _YEAR_ZERO_MILLIS = _YEAR_ONE_MILLIS - 366 * 86_400_000
 
 
