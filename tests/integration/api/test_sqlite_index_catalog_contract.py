@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from mongoeco import AsyncMongoClient
+from mongoeco import AsyncMongoClient, MongoClient
 from mongoeco.engines.sqlite import SQLiteEngine
 
 
@@ -250,21 +250,26 @@ def test_catalog_generations_survive_ddl_and_transaction_finish(
         )
         async with AsyncMongoClient(engine) as client:
             collection = client.test.records
-            await collection.create_index("key")
             with engine._lock:
-                original = engine._load_indexes("test", "records")
+                initial = engine._load_indexes("test", "records")
             session = client.start_session()
             session.start_transaction()
             try:
-                await collection.drop_index("key_1", session=session)
+                await collection.create_index("key", session=session)
+                with (
+                    engine._lock,
+                    engine._bind_connection(engine._require_connection(session)),
+                ):
+                    original = engine._load_indexes("test", "records")
                 await collection.create_index("other", session=session)
                 with (
                     engine._lock,
                     engine._bind_connection(engine._require_connection(session)),
                 ):
                     changed = engine._load_indexes("test", "records")
+                assert list(initial) == []
                 assert [index.name for index in original] == ["key_1"]
-                assert [index.name for index in changed] == ["other_1"]
+                assert [index.name for index in changed] == ["key_1", "other_1"]
                 if commit:
                     session.commit_transaction()
                 else:
@@ -272,13 +277,59 @@ def test_catalog_generations_survive_ddl_and_transaction_finish(
                 with engine._lock:
                     final = engine._load_indexes("test", "records")
                 assert [index.name for index in final] == (
-                    ["other_1"] if commit else ["key_1"]
+                    ["key_1", "other_1"] if commit else []
                 )
                 assert [index.name for index in original] == ["key_1"]
-                assert [index.name for index in changed] == ["other_1"]
+                assert [index.name for index in changed] == ["key_1", "other_1"]
             finally:
                 if session.in_transaction:
                     session.abort_transaction()
                 session.close()
 
     asyncio.run(exercise())
+
+
+def test_hot_file_cursors_reuse_type_scan_only_for_the_same_committed_view(
+    tmp_path, monkeypatch
+):
+    path = str(tmp_path / "sort-views.db")
+    engine = SQLiteEngine(path)
+    with MongoClient(engine) as client, MongoClient(SQLiteEngine(path)) as writer:
+        coll = client.test.records
+        coll.insert_many([{"_id": i, "v": i} for i in range(120)])
+        coll.create_index("v")
+        scans = []
+        open_connection = engine._create_sqlite_connection
+
+        def traced_connection():
+            connection = open_connection()
+            connection.set_trace_callback(
+                lambda sql: (
+                    scans.append(sql) if "SUM(CASE WHEN json_type" in sql else None
+                )
+            )
+            return connection
+
+        monkeypatch.setattr(engine, "_create_sqlite_connection", traced_connection)
+
+        def first_three():
+            return [r["_id"] for r in coll.find({}).sort("v", 1).limit(3)]
+
+        assert [first_three() for _ in range(3)] == [[0, 1, 2]] * 3
+        assert len(scans) == 1
+        old = coll.find().sort("v", 1).batch_size(2)
+        assert next(old)["_id"] == 0
+        try:
+            writer.test.records.update_one({"_id": 1}, {"$set": {"v": [-1, 999]}})
+            assert first_three() == [1, 0, 2]
+            assert [r["v"] for r in old] == list(range(1, 120))
+        finally:
+            old.close()
+        with writer.start_session() as session:
+            session.start_transaction()
+            writer.test.records.delete_one({"_id": 1}, session=session)
+            assert first_three() == [1, 0, 2]
+            session.abort_transaction()
+        writer.test.records.rename("previous")
+        writer.test.records.insert_one({"_id": "new", "v": "text"})
+        assert first_three() == ["new"]

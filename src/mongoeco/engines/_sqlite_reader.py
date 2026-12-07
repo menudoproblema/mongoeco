@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from mongoeco.core.operation_limits import enforce_deadline
-from mongoeco.engines._sqlite_connection import sqlite_read_scope
+from mongoeco.engines._sqlite_connection import SQLiteConnection, sqlite_read_scope
 
 
 if TYPE_CHECKING:
@@ -164,6 +164,8 @@ class SQLiteScanReader:
                 self.connection = engine._create_sqlite_connection()
                 self.owns_connection = True
                 self.connection.execute("BEGIN")
+                if isinstance(connection, SQLiteConnection) and isinstance(self.connection, SQLiteConnection):
+                    connection.pin_reader_features(self.connection)
             else:
                 self.connection = connection
 
