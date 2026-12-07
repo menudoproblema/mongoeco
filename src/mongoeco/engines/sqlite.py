@@ -7927,14 +7927,14 @@ class SQLiteEngine(AsyncStorageEngine):
                     ),
                 ),
             )
-        return SearchExecutionOutcome.from_observed_hits(
+        return SearchExecutionOutcome._from_observed_hits(
             documents,
             SearchExecutionTrace(
                 backend="sqlite",
                 operation_id=request.operation_context.operation_id,
                 context_bound=True,
                 snapshot_captured=True,
-                query_matched_count=request.query_count_from_hits(len(documents)),
+                query_matched_count=request._query_count_from_hits(len(documents)),
                 returned_hit_count=len(documents),
             ),
         )

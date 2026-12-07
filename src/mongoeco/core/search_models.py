@@ -944,10 +944,10 @@ class SearchExecutionOutcome:
             query_matched_count=len(documents),
             returned_hit_count=len(documents),
         )
-        return cls.from_observed_hits(documents, trace)
+        return cls._from_observed_hits(documents, trace)
 
     @classmethod
-    def from_observed_hits(
+    def _from_observed_hits(
         cls,
         documents: (
             list[Document | RuntimeDocumentState]
