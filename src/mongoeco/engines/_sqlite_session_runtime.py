@@ -15,7 +15,7 @@ from mongoeco.session import ClientSession, EngineTransactionContext
 class SQLiteWriterPendingError(Exception):
     """The job has not started mutating and can wait off the worker pool."""
 
-    def __init__(self, finished: Future[None], timeout_ms: int):
+    def __init__(self, finished: Future[None] | None, timeout_ms: int):
         super().__init__("An active file transaction owns the SQLite writer")
         self.finished = finished
         self.timeout_ms = timeout_ms
@@ -33,7 +33,7 @@ class _Transaction:
     session: ClientSession
     connection: sqlite3.Connection
     dedicated: bool
-    owns_writer: bool = False
+    attempted_write: bool = False
     finished: Future[None] = field(default_factory=Future)
 
 
@@ -301,10 +301,31 @@ class SQLiteSessionRuntime:
         if conn is not self._engine._connection or not self._transactions:
             return conn
 
-        for txn in self._transactions.values():
-            if txn.owns_writer:
-                timeout_ms = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+        candidates = [
+            txn for txn in self._transactions.values()
+            if txn.dedicated and txn.attempted_write
+        ]
+        if not candidates or conn.in_transaction:
+            return conn
+        timeout_ms = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+        for txn in candidates:
+            if txn.connection.total_changes:
                 raise SQLiteWriterPendingError(txn.finished, timeout_ms)
+        # A zero-row DML can own the WAL, whereas a matched BSON no-op can
+        # remain a pure read. Test the writer slot from the idle primary
+        # without promoting any session's snapshot or waiting under the lock.
+        try:
+            conn.execute("PRAGMA busy_timeout = 0")
+            conn.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as error:
+            if getattr(error, "sqlite_errorcode", 0) & 0xFF != sqlite3.SQLITE_BUSY:
+                raise
+            # The owner may also be an external connection.
+            raise SQLiteWriterPendingError(None, timeout_ms) from error
+        else:
+            conn.rollback()
+        finally:
+            conn.execute(f"PRAGMA busy_timeout = {int(timeout_ms)}")
         return conn
 
     def begin_write(
@@ -313,14 +334,7 @@ class SQLiteSessionRuntime:
         self._ensure_transaction_session_can_use_engine(context)
         self._ensure_write_state_usable(conn)
         if context is not None and self.session_owns_transaction(context):
-            txn = self._transactions[context.session_id]
-            if txn.dedicated and not txn.owns_writer:
-                # Promote the deferred snapshot before opening the savepoint.
-                # A zero-row DML acquires SQLite's writer slot without firing
-                # row triggers or changing data. Rollback to a savepoint keeps
-                # the outer transaction's reservation until commit or abort.
-                conn.execute("DELETE FROM documents WHERE 0")
-                txn.owns_writer = True
+            self._transactions[context.session_id].attempted_write = True
         savepoint_name = None
         if self.session_owns_transaction(context) or conn.in_transaction is True:
             savepoint_name = self._next_write_savepoint_name()

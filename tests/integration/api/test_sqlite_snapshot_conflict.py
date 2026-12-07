@@ -8,6 +8,7 @@ import pytest
 
 from mongoeco import AsyncMongoClient, MongoClient
 from mongoeco.engines import SQLiteEngine
+from mongoeco.engines._sqlite_session_runtime import SQLiteWriterPendingError
 from mongoeco.errors import OperationFailure
 from mongoeco.session import ClientSession
 
@@ -343,3 +344,47 @@ async def test_no_change_writer_can_abort_while_a_peer_is_waiting(
             session.close()
     with MongoClient(SQLiteEngine(path)) as reopened:
         assert sorted(doc["_id"] for doc in reopened.db.docs.find()) == [0, 1]
+
+
+@pytest.mark.asyncio
+async def test_external_writer_can_release_while_noop_session_remains_open(
+    tmp_path, monkeypatch
+):
+    path = str(tmp_path / "external-writer.db")
+    engine = SQLiteEngine(path)
+    async with AsyncMongoClient(engine) as client:
+        coll = client.db.docs
+        await coll.insert_one({"_id": 0})
+        with client.start_session() as session:
+            session.start_transaction()
+            result = await coll.update_one(
+                {"_id": 0}, {"$set": {"_id": 0}}, session=session
+            )
+            assert result.modified_count == 0
+            pending = threading.Event()
+            admit = engine._session_runtime.connection_for_write
+
+            def observe_wait(context):
+                try:
+                    return admit(context)
+                except SQLiteWriterPendingError:
+                    pending.set()
+                    raise
+
+            monkeypatch.setattr(
+                engine._session_runtime, "connection_for_write", observe_wait
+            )
+            external = sqlite3.connect(path)
+            try:
+                external.execute("BEGIN IMMEDIATE")
+                peer = asyncio.create_task(coll.insert_one({"_id": 1}))
+                try:
+                    assert await asyncio.to_thread(pending.wait, 2)
+                finally:
+                    external.rollback()
+                assert (await asyncio.wait_for(peer, 2)).inserted_id == 1
+            finally:
+                external.close()
+            assert await coll.find_one(1, session=session) is None
+            session.commit_transaction()
+            assert await coll.distinct("_id") == [0, 1]

@@ -902,7 +902,12 @@ class SQLiteEngine(AsyncStorageEngine):
             # Cancellation here cannot submit the deferred write.
             try:
                 async with asyncio.timeout_at(deadline):
-                    await asyncio.shield(asyncio.wrap_future(finished))
+                    if finished is None:
+                        # No row change identifies the owner. Retry admission
+                        # off the worker, within the original SQLite timeout.
+                        await asyncio.sleep(0.01)
+                    else:
+                        await asyncio.shield(asyncio.wrap_future(finished))
             except TimeoutError:
                 message = "Timed out waiting for an active SQLite writer"
                 raise server_error(message, code=112) from None

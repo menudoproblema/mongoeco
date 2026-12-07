@@ -61,6 +61,21 @@ def test_noop_on_old_snapshot_can_commit_after_an_external_update(engine_cls, tm
         assert coll.find_one(0)["v"] == 1
 
 
+def test_noop_on_current_file_snapshot_leaves_writer_available(tmp_path):
+    engine = SQLiteEngine(str(tmp_path / "noop.db"))
+    with MongoClient(engine) as client, client.start_session() as session:
+        coll = client.txn.docs
+        coll.insert_one({"_id": 0, "v": 0})
+        engine._connection.execute("PRAGMA busy_timeout = 150")
+        session.start_transaction()
+        result = coll.update_one({"_id": 0}, {"$set": {"v": 0}}, session=session)
+        assert (result.matched_count, result.modified_count) == (1, 0)
+        coll.insert_one({"_id": 1})
+        assert coll.find_one(1, session=session) is None
+        session.commit_transaction()
+        assert list(coll.find().sort("_id", 1)) == [{"_id": 0, "v": 0}, {"_id": 1}]
+
+
 def test_matched_noop_leaves_the_memory_record_and_indexes_untouched(monkeypatch):
     engine = MemoryEngine()
     with MongoClient(engine) as client:
