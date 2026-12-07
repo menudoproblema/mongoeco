@@ -164,6 +164,14 @@ class SearchRequest:
                 DocumentCodec.to_internal(self.downstream_filter_spec),
             )
 
+    def query_count_from_hits(self, hit_count: int) -> int | None:
+        """A saturated window, downstream predicate or vector top-k can hide matches."""
+        if self.operator != "$search" or self.downstream_filter_spec is not None:
+            return None
+        if self.result_limit_hint is not None and hit_count >= self.result_limit_hint:
+            return None
+        return hit_count
+
     @property
     def effective_operator(self) -> str:
         return self.runtime_operator or self.operator

@@ -935,6 +935,27 @@ class SearchExecutionOutcome:
         context_bound: bool,
         snapshot_captured: bool,
     ) -> SearchExecutionOutcome:
+        """Build an outcome from all matching documents."""
+        trace = SearchExecutionTrace(
+            backend=backend,
+            operation_id=operation_id,
+            context_bound=context_bound,
+            snapshot_captured=snapshot_captured,
+            query_matched_count=len(documents),
+            returned_hit_count=len(documents),
+        )
+        return cls.from_observed_hits(documents, trace)
+
+    @classmethod
+    def from_observed_hits(
+        cls,
+        documents: (
+            list[Document | RuntimeDocumentState]
+            | tuple[Document | RuntimeDocumentState, ...]
+        ),
+        trace: SearchExecutionTrace,
+    ) -> SearchExecutionOutcome:
+        """Attach execution evidence to the returned window of hits."""
         return cls(
             hits=tuple(
                 SearchHit(
@@ -951,15 +972,7 @@ class SearchExecutionOutcome:
                 )
                 for document in documents
             ),
-            trace=SearchExecutionTrace(
-                backend=backend,
-                operation_id=operation_id,
-                context_bound=context_bound,
-                snapshot_captured=snapshot_captured,
-                matched_count=len(documents),
-                query_matched_count=len(documents),
-                returned_hit_count=len(documents),
-            ),
+            trace=trace,
         )
 
     @property

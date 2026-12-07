@@ -53,11 +53,15 @@ from mongoeco.core.search_filter_prefilter import (
 )
 from mongoeco.core.search_models import (
     SearchCollectorPlan,
+    SearchExecutionMetric,
     SearchExplainVerbosity,
     SearchFacetBucket,
     SearchFacetDefinition,
     SearchFacetResult,
     SearchMetadata,
+    SearchMetricDomain,
+    SearchMetricExactness,
+    SearchMetricName,
 )
 from mongoeco.engines._shared_search_admin import (
     ensure_search_index_query_supported,
@@ -204,6 +208,7 @@ class _SQLiteSearchRuntimeEngine(Protocol):
 @dataclass(frozen=True, slots=True)
 class SQLiteSearchMetadataPushdown:
     metadata: SearchMetadata
+    query_matches: SearchExecutionMetric
     candidate_count: int
     collector_count: int
 
@@ -2400,6 +2405,16 @@ def collect_search_metadata_pushdown_sync(
             metadata=SearchMetadata(
                 count=count_result,
                 facets=facet_results,
+            ),
+            query_matches=SearchExecutionMetric(
+                name=SearchMetricName.QUERY_MATCHED_COUNT,
+                domain=SearchMetricDomain.QUERY,
+                value=count_value,
+                exactness=(
+                    SearchMetricExactness.LOWER_BOUND
+                    if count_value == candidate_limit
+                    else SearchMetricExactness.EXACT
+                ),
             ),
             candidate_count=count_value,
             collector_count=(

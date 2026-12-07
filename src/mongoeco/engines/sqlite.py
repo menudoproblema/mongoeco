@@ -7866,7 +7866,7 @@ class SQLiteEngine(AsyncStorageEngine):
                         operation_id=request.operation_context.operation_id,
                         context_bound=True,
                         snapshot_captured=True,
-                        matched_count=pushdown.candidate_count,
+                        metrics=(pushdown.query_matches,),
                         candidate_count=pushdown.candidate_count,
                         documents_scanned=0,
                         collector_document_count=pushdown.candidate_count,
@@ -7927,12 +7927,16 @@ class SQLiteEngine(AsyncStorageEngine):
                     ),
                 ),
             )
-        return SearchExecutionOutcome.from_documents(
+        return SearchExecutionOutcome.from_observed_hits(
             documents,
-            backend="sqlite",
-            operation_id=request.operation_context.operation_id,
-            context_bound=True,
-            snapshot_captured=True,
+            SearchExecutionTrace(
+                backend="sqlite",
+                operation_id=request.operation_context.operation_id,
+                context_bound=True,
+                snapshot_captured=True,
+                query_matched_count=request.query_count_from_hits(len(documents)),
+                returned_hit_count=len(documents),
+            ),
         )
 
     async def explain_search(

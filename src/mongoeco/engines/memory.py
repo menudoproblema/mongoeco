@@ -5434,12 +5434,16 @@ class MemoryEngine(AsyncStorageEngine):
                     ),
                 ),
             )
-        return SearchExecutionOutcome.from_documents(
+        return SearchExecutionOutcome.from_observed_hits(
             documents,
-            backend="memory",
-            operation_id=request.operation_context.operation_id,
-            context_bound=True,
-            snapshot_captured=True,
+            SearchExecutionTrace(
+                backend="memory",
+                operation_id=request.operation_context.operation_id,
+                context_bound=True,
+                snapshot_captured=True,
+                query_matched_count=request.query_count_from_hits(len(documents)),
+                returned_hit_count=len(documents),
+            ),
         )
 
     async def explain_search(
