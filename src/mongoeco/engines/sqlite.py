@@ -5640,17 +5640,18 @@ class SQLiteEngine(AsyncStorageEngine):
                         invalidate_collection_features_cache=self._invalidate_collection_features_cache,
                     )
                     current_indexes = self._load_indexes(db_name, coll_name)
-                    for document, applied in zip(documents, results, strict=False):
-                        if not applied:
-                            continue
-                        self._replace_ttl_entries_for_document(
-                            conn,
-                            db_name,
-                            coll_name,
-                            self._storage_key(document.get("_id")),
-                            document,
-                            current_indexes,
-                        )
+                    if any(index.expire_after_seconds is not None for index in current_indexes):
+                        for document, applied in zip(documents, results, strict=False):
+                            if not applied:
+                                continue
+                            self._replace_ttl_entries_for_document(
+                                conn,
+                                db_name,
+                                coll_name,
+                                self._storage_key(document.get("_id")),
+                                document,
+                                current_indexes,
+                            )
                     outcomes: list[InsertOutcome] = []
                     for event_index, (document, applied) in enumerate(
                         zip(documents, results, strict=False),

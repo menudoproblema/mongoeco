@@ -186,6 +186,12 @@ def _batch_id_equality_keys(
             conn, (db_name, coll_name), (), deserialize_document
         )
         return {bson_equality_key(doc["_id"]) for _, doc in candidates if "_id" in doc}
+    if not conn.execute(
+        "SELECT 1 FROM documents WHERE db_name=? AND coll_name=? LIMIT 1",
+        (db_name, coll_name),
+    ).fetchone():
+        # Incoming IDs still need semantic deduplication within this batch.
+        return set()
     existing = set()
     budget = max(1, conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - 6)
     for offset in range(0, len(documents), budget):
@@ -300,7 +306,9 @@ def insert_document_batch(  # noqa: PLR0912, PLR0913, PLR0915 - SQLite batch tra
         ]
         existing_storage_keys: set[str] = set()
         # The namespace occupies two parameters in every physical-key lookup.
-        chunk_size = max(1, min(900, conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - 2))
+        chunk_size = max(
+            1, min(900, conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) - 2)
+        )
         for offset in range(0, len(storage_keys), chunk_size):
             chunk = storage_keys[offset : offset + chunk_size]
             placeholders = ", ".join("?" for _ in chunk)
@@ -326,24 +334,30 @@ def insert_document_batch(  # noqa: PLR0912, PLR0913, PLR0915 - SQLite batch tra
             try:
                 if "_id" in document:
                     assert_valid_root_document_id(document["_id"])
+                equality_key = (
+                    bson_equality_key(document.get("_id"))
+                    if id_equality_keys is not None
+                    else None
+                )
                 if (
                     storage_key in seen_storage_keys
                     or storage_key in existing_storage_keys
                     or (
                         id_equality_keys is not None
-                        and bson_equality_key(document.get("_id")) in id_equality_keys
+                        and equality_key in id_equality_keys
                     )
                 ):
                     results.append(False)
                     break
-                validate_document_against_unique_indexes(
-                    db_name,
-                    coll_name,
-                    document,
-                    storage_key,
-                    True,  # noqa: FBT003 - callback protocol uses positional flags
-                    False,  # noqa: FBT003 - callback protocol uses positional flags
-                )
+                if indexes or collection_options.get("collation"):
+                    validate_document_against_unique_indexes(
+                        db_name,
+                        coll_name,
+                        document,
+                        storage_key,
+                        True,  # noqa: FBT003 - callback protocol uses positional flags
+                        False,  # noqa: FBT003 - callback protocol uses positional flags
+                    )
                 cursor = conn.execute(
                     """
                     INSERT INTO documents (db_name, coll_name, storage_key, document)
@@ -363,13 +377,14 @@ def insert_document_batch(  # noqa: PLR0912, PLR0913, PLR0915 - SQLite batch tra
                     collection_options,
                 )
                 if id_equality_keys is not None and "_id" in document:
-                    id_equality_keys.add(bson_equality_key(document["_id"]))
-                delete_multikey_entries_for_storage_key(
-                    conn, db_name, coll_name, storage_key
-                )
-                delete_scalar_entries_for_storage_key(
-                    conn, db_name, coll_name, storage_key
-                )
+                    id_equality_keys.add(equality_key)
+                if indexes:
+                    delete_multikey_entries_for_storage_key(
+                        conn, db_name, coll_name, storage_key
+                    )
+                    delete_scalar_entries_for_storage_key(
+                        conn, db_name, coll_name, storage_key
+                    )
                 effective_rows = prepared_multikey_rows
                 if indexes != snapshot_indexes:
                     effective_rows = build_multikey_rows_for_document(
