@@ -346,7 +346,7 @@ def test_catalog_transaction_tracks_writes_and_namespace_effects(action, finish)
                     )
                 else:
                     await engine.create_index(
-                        "other", "records", ["value"], name="value_idx", context=session
+                        "other", "new", ["value"], name="value_idx", context=session
                     )
                 state = engine._mvcc_states[session.session_id]
                 assert state.has_writes
@@ -368,12 +368,12 @@ def test_catalog_transaction_tracks_writes_and_namespace_effects(action, finish)
                     assert names == {"records"}
                 elif action == "drop":
                     assert names == set()
-                elif action == "create":
+                elif action in {"create", "index"}:
                     assert names == {"records", "new"}
                 elif action == "rename":
                     assert names == {"new"}
                 if action == "index":
-                    indexes = await engine.list_indexes("other", "records")
+                    indexes = await engine.list_indexes("other", "new")
                     assert ("value_idx" in {index["name"] for index in indexes}) == (
                         finish == "commit"
                     )
