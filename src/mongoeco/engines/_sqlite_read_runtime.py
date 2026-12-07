@@ -411,6 +411,10 @@ def plan_find_semantics_sync(
             use_sql=False,
             fallback_reason="classic $text local runtime executes in Python fallback",
         )
+    if not uses_builtin_comparison(semantics.dialect):
+        return engine._compile_read_execution_plan(
+            db_name, coll_name, semantics, hint=semantics.hint
+        )
     if isinstance(
         semantics.query_plan, ModCondition
     ) and engine._plan_requires_python_for_tagged_numeric(
@@ -419,7 +423,7 @@ def plan_find_semantics_sync(
         return engine._compile_read_execution_plan(
             db_name, coll_name, semantics, hint=semantics.hint
         )
-    return _sqlite_plan_find_semantics_sync(
+    execution = _sqlite_plan_find_semantics_sync(
         db_name=db_name,
         coll_name=coll_name,
         semantics=semantics,
@@ -485,6 +489,13 @@ def plan_find_semantics_sync(
             )
         ),
     )
+    if len(execution.params) > engine._require_connection().getlimit(
+        sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER
+    ):
+        return SQLiteReadExecutionPlan.python_fallback(
+            semantics, "Bound parameters exceed SQL budget", "predicate"
+        )
+    return execution
 
 
 def explain_query_plan_sync(

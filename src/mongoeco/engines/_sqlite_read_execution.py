@@ -273,15 +273,19 @@ def plan_find_semantics_sync(
                         "SELECT document FROM documents "
                         "WHERE db_name = ? AND coll_name = ? "
                         "AND json_type(document, ?) = 'text' "
-                        f"AND {value_expr} = ?"
+                        f"AND {value_expr} IN (?, ?)"
                     )
-                    params = (db_name, coll_name, path, path, literal_param)
+                    params = (
+                        db_name, coll_name, path, path,
+                        literal_param, literal_param + "\n"
+                    )
                 elif mode == "suffix":
                     sql = (
                         "SELECT document FROM documents "
                         "WHERE db_name = ? AND coll_name = ? "
                         "AND json_type(document, ?) = 'text' "
-                        f"AND substr({value_expr}, -length(?)) = ?"
+                        f"AND (substr({value_expr}, -length(?)) = ? "
+                        f"OR substr({value_expr}, -length(?)) = ?)"
                     )
                     params = (
                         db_name,
@@ -290,6 +294,9 @@ def plan_find_semantics_sync(
                         path,
                         literal_param,
                         literal_param,
+                        path,
+                        literal_param + "\n",
+                        literal_param + "\n",
                     )
                 elif mode == "contains":
                     sql = (

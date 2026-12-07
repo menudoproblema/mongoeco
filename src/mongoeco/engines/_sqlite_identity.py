@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
@@ -22,7 +23,6 @@ from mongoeco.engines._sqlite_connection import SQLiteConnection
 
 
 if TYPE_CHECKING:
-    import sqlite3
 
     from collections.abc import Callable, Generator, Iterable, Mapping
 
@@ -230,13 +230,12 @@ def candidate_documents(  # noqa: PLR0913 - query semantics and row decoder
     dialect: MongoDialect | None = None,
 ) -> Generator[tuple[str, Document]]:
     db, coll = namespace
+    sql = "SELECT storage_key,document FROM documents WHERE db_name=? AND coll_name=?"
+    params = (db, coll)
     if indexed(conn) and (dialect is None or uses_builtin_comparison(dialect)):
-        sql, params = candidate_rows_sql(db, coll, values, collation)
-    else:
-        sql = (
-            "SELECT storage_key,document FROM documents WHERE db_name=? AND coll_name=?"
-        )
-        params = (db, coll)
+        statement, binds = candidate_rows_sql(db, coll, values, collation)
+        if len(binds) <= conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER):
+            sql, params = statement, binds
     cursor = conn.execute(sql, params)
     try:
         for locator, raw in cursor:

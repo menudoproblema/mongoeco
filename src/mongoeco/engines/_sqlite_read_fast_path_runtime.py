@@ -163,6 +163,13 @@ def build_scalar_indexed_top_level_range_sql(
     )
 
 
+def _bounded_fetchone(conn, sql, params):
+    if len(params) > conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER):
+        message = "Selection exceeds SQL parameter budget"
+        raise NotImplementedError(message)
+    return conn.execute(sql, params).fetchone()
+
+
 def select_first_document_for_scalar_index(
     engine: _SQLiteReadFastPathEngine,
     db_name: str,
@@ -205,7 +212,7 @@ def select_first_document_for_scalar_index(
         ),
         multikey_type_score=engine._multikey_type_score,
         quote_identifier=engine._quote_identifier,
-        fetchone=lambda sql, params: conn.execute(sql, params).fetchone(),
+        fetchone=lambda sql, params: _bounded_fetchone(conn, sql, params),
         deserialize_document=engine._deserialize_document,
     )
     if selected is not None and type(value) is str:
@@ -245,7 +252,7 @@ def select_first_document_for_scalar_range(
             current_coll_name,
         ),
         quote_identifier=engine._quote_identifier,
-        fetchone=lambda sql, params: conn.execute(sql, params).fetchone(),
+        fetchone=lambda sql, params: _bounded_fetchone(conn, sql, params),
         deserialize_document=engine._deserialize_document,
     )
 
@@ -272,7 +279,7 @@ def select_first_document_for_plan(
         coll_name=coll_name,
         plan=plan,
         storage_key_for_id=engine._storage_key,
-        fetchone=lambda sql, params: conn.execute(sql, params).fetchone(),
+        fetchone=lambda sql, params: _bounded_fetchone(conn, sql, params),
         deserialize_document=engine._deserialize_document,
         select_first_document_for_scalar_index_fn=lambda current_db_name, current_coll_name, field, value, null_matches_undefined: select_first_document_for_scalar_index(
             engine,
@@ -301,7 +308,7 @@ def select_first_document_for_plan(
         hint=hint,
     )
     sql, params = execution_plan.require_sql()
-    row = conn.execute(sql, tuple(params)).fetchone()
+    row = _bounded_fetchone(conn, sql, params)
     if row is None:
         return None
     storage_key, document = row

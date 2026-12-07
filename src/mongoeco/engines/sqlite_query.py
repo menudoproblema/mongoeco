@@ -129,7 +129,7 @@ def parse_safe_literal_regex(
     anchored_end = body.endswith('$')
     if anchored_end:
         body = body[:-1]
-    if anchored_start and body.endswith('.*'):
+    if anchored_start and not anchored_end and body.endswith('.*'):
         body = body[:-2]
         anchored_end = False
     if not body:
@@ -587,16 +587,15 @@ def _translate_json_each_value_plan(plan: QueryNode) -> SqlFragment | None:
             if safe_regex is None:
                 return None
             mode, literal, ignore_case = safe_regex
-            if ignore_case and not literal.isascii():
+            if ignore_case:
+                # SQLite lower() only folds ASCII; array elements may be Unicode.
                 return None
-            value_expr = (
-                'lower(json_each.value)' if ignore_case else 'json_each.value'
-            )
-            literal_param = literal.lower() if ignore_case else literal
+            value_expr = 'json_each.value'
+            literal_param = literal
             if mode == 'exact':
                 return (
-                    f"json_each.type = 'text' AND {value_expr} = ?",
-                    [literal_param],
+                    f"json_each.type = 'text' AND {value_expr} IN (?, ?)",
+                    [literal_param, literal_param + "\n"],
                 )
             if mode == 'prefix':
                 return (
@@ -605,8 +604,12 @@ def _translate_json_each_value_plan(plan: QueryNode) -> SqlFragment | None:
                 )
             if mode == 'suffix':
                 return (
-                    f"json_each.type = 'text' AND substr({value_expr}, -length(?)) = ?",
-                    [literal_param, literal_param],
+                    (
+                        "json_each.type = 'text' AND "
+                        f"(substr({value_expr}, -length(?)) = ? "
+                        f"OR substr({value_expr}, -length(?)) = ?)"
+                    ),
+                    [literal, literal, literal + "\n", literal + "\n"],
                 )
             if mode == 'contains':
                 return (

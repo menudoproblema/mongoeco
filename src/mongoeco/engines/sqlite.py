@@ -31,9 +31,8 @@ from mongoeco.api.operations import (
 from mongoeco.compat import (
     MONGODB_DIALECT_70,
     MongoDialect,
-    MongoDialect70,
-    MongoDialect80,
 )
+from mongoeco.compat.base import uses_builtin_comparison
 from mongoeco.core.aggregation.cost import AggregationCostPolicy
 from mongoeco.core.aggregation.spill import AggregationSpillPolicy
 from mongoeco.core.bson_ordering import (
@@ -1176,7 +1175,7 @@ class SQLiteEngine(AsyncStorageEngine):
         self._session_runtime.rollback_write(conn, context)
 
     def _dialect_requires_python_fallback(self, dialect: MongoDialect) -> bool:
-        return type(dialect) not in (MongoDialect70, MongoDialect80)
+        return not uses_builtin_comparison(dialect)
 
     _coerce_ttl_datetime = staticmethod(coerce_ttl_datetime)
 
@@ -1655,23 +1654,22 @@ class SQLiteEngine(AsyncStorageEngine):
     ) -> dict[str, Document]:
         if not storage_keys:
             return {}
-        placeholders = ", ".join("?" for _ in storage_keys)
         conn = self._require_connection()
-        cursor = conn.execute(
-            f"""
-            SELECT storage_key, document
-            FROM documents
-            WHERE db_name = ? AND coll_name = ? AND storage_key IN ({placeholders})
-            """,
-            (db_name, coll_name, *storage_keys),
-        )
-        try:
-            return {
-                storage_key: self._deserialize_document(document)
-                for storage_key, document in cursor
-            }
-        finally:
-            cursor.close()
+        budget = conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+        if len(storage_keys) + 2 <= budget:
+            marks = ", ".join("?" for _ in storage_keys)
+            predicate = f"db_name=? AND coll_name=? AND storage_key IN ({marks})"
+            params = (db_name, coll_name, *storage_keys)
+        else:
+            # One bound document includes the namespace and every candidate key.
+            predicate = (
+                "db_name=json_extract(?1,'$[0]') AND coll_name=json_extract(?1,'$[1]') "
+                "AND storage_key IN (SELECT value FROM json_each(?1,'$[2]'))"
+            )
+            params = (json.dumps([db_name, coll_name, storage_keys]),)
+        sql = f"SELECT storage_key, document FROM documents WHERE {predicate}"  # noqa: S608
+        with closing(conn.execute(sql, params)) as cursor:
+            return {key: self._deserialize_document(raw) for key, raw in cursor}
 
     def _build_select_sql(
         self,
@@ -6028,6 +6026,7 @@ class SQLiteEngine(AsyncStorageEngine):
             and semantics.sort is None
             and semantics.skip == 0
             and semantics.limit == 1
+            and uses_builtin_comparison(semantics.dialect)
             and semantics.collation is None
             and isinstance(semantics.query_plan, EqualsCondition)
             and "." not in semantics.query_plan.field
