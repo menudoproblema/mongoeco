@@ -239,3 +239,22 @@ def test_single_array_predicate_respects_connection_depth_with_window():
         selector = {"v": {"$elemMatch": {"$gte": 1}}}
         assert [r["_id"] for r in coll.find(selector).skip(1).limit(2)] == [2, 3]
         assert coll.count_documents(selector, skip=1, limit=2) == len([2, 3])
+
+
+def test_filtered_window_falls_back_when_compiled_parameters_exceed_the_limit():
+    engine = SQLiteEngine()
+    with MongoClient(engine) as client:
+        coll = client.db.rows
+        coll.insert_many([{"_id": i, "v": i} for i in range(8)])
+        conn = engine._require_connection()
+        for budget in (4, 5, 8, 12):
+            old = conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, budget)
+            try:
+                for spec in ({"v": {"$gte": 2}}, {"v": {"$in": list(range(2, 30))}}):
+                    for sort in ([], [("_id", 1)]):
+                        cursor = coll.find(spec)
+                        if sort:
+                            cursor.sort(sort)
+                        assert [r["_id"] for r in cursor.skip(1).limit(2)] == [3, 4]
+            finally:
+                conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, old)

@@ -177,6 +177,8 @@ def _predicate_expansion(plan: QueryNode) -> tuple[int, int]:
 
 _COMPACT_MEMBERSHIP_MIN = 16
 _PREDICATE_DEPTH_RESERVE = 16
+# The tagged-value probe binds a field, two namespace components and two tag arguments.
+_TAGGED_VALUE_PROBE_PARAMETERS = 5
 
 
 def _compact_membership(engine, db_name, coll_name, semantics, node):
@@ -309,6 +311,10 @@ def compile_read_execution_plan(
     if depth and depth < _PREDICATE_DEPTH_RESERVE:
         return SQLiteReadExecutionPlan.python_fallback(
             semantics, "Predicate expansion exceeds SQL budget", "predicate"
+        )
+    if variables < _TAGGED_VALUE_PROBE_PARAMETERS:
+        return SQLiteReadExecutionPlan.python_fallback(
+            semantics, "Insufficient parameters for type probes", "predicate"
         )
     node = semantics.query_plan
     if isinstance(node, InCondition) and not hint and select_clause == "document":
