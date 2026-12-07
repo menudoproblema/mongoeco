@@ -1,6 +1,8 @@
 # Mongoeco documentation
 
 Start with application tests, then choose local persistence or search as needed.
+The [6.0.0 release notes](release-6.0.0.md) cover the storage and query changes.
+See the [6.0 migration guide](migrating-to-6.0.md) for local `$where` filters and SQLite concurrency.
 The [5.2.0 release notes](release-5.2.0.md) describe UUID compatibility and
 validation with PyMongo 4.20.2. See the [5.2 migration guide](migrating-to-5.2.md)
 if your code uses UUID representation values directly.

@@ -28,7 +28,7 @@ DEFAULT_OUTPUT = (
 
 
 def _render(document: dict[str, object]) -> str:
-    return json.dumps(document, indent=2, sort_keys=True) + "\n"
+    return json.dumps(document, indent=1, sort_keys=True) + "\n"
 
 
 def main() -> int:
