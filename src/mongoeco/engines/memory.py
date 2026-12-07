@@ -7,6 +7,8 @@ import sys
 import threading
 import time
 
+from collections import deque
+from concurrent.futures import Future
 from contextlib import AsyncExitStack, contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field as dataclass_field, replace
@@ -228,17 +230,50 @@ if TYPE_CHECKING:
 
 
 class _AsyncLock:
-    """Lock compatible con asyncio para uso dentro del motor."""
+    """FIFO collection lock shared by inline sync calls and independent loops."""
 
     def __init__(self) -> None:
-        self._lock = asyncio.Lock()
+        self._guard = threading.Lock()
+        self._held = False
+        self._waiters: deque[Future[None]] = deque()
 
     async def __aenter__(self) -> _AsyncLock:
-        await self._lock.acquire()
+        with self._guard:
+            if not self._held:
+                self._held = True
+                return self
+            waiter: Future[None] = Future()
+            self._waiters.append(waiter)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            # The sync facade may drive a memory operation inline in its thread.
+            loop = None
+        try:
+            if loop is None:
+                waiter.result()
+            else:
+                await asyncio.wrap_future(waiter, loop=loop)
+        except BaseException:
+            if not waiter.cancel():
+                # Release already handed ownership to this cancelled task.
+                self._release()
+            raise
         return self
 
+    def _release(self) -> None:
+        with self._guard:
+            while self._waiters:
+                waiter = self._waiters.popleft()
+                if waiter.set_running_or_notify_cancel():
+                    break
+            else:
+                self._held = False
+                return
+        waiter.set_result(None)
+
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> bool:
-        self._lock.release()
+        self._release()
         return False
 
 
@@ -1789,7 +1824,9 @@ class MemoryEngine(AsyncStorageEngine):
     def _get_lock(self, db: str, coll: str) -> _AsyncLock:
         key = f"{db}.{coll}"
         with self._meta_lock:
-            return self._locks.setdefault(key, _AsyncLock())
+            if key not in self._locks:
+                self._locks[key] = _AsyncLock()
+            return self._locks[key]
 
     def _record_operation_metadata(
         self,
