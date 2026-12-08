@@ -7,15 +7,17 @@ Test application queries and writes locally, using a fresh in-memory database
 or SQLite. Start with the direct Python API, or keep real PyMongo clients and
 point them at an isolated local server with the optional pytest kit.
 
-**Mongoeco 6.0.0** restricts local `$where` filters to a bounded expression
-language. Applications using Python predicates should follow the
-[6.0 migration guide](https://github.com/menudoproblema/mongoeco/blob/main/docs/migrating-to-6.0.md).
-The [5.2 UUID guide](https://github.com/menudoproblema/mongoeco/blob/main/docs/migrating-to-5.2.md)
-covers upgrades from older UUID configurations.
-See the [changelog](https://github.com/menudoproblema/mongoeco/blob/main/CHANGELOG.md)
-and the [CXP 2.1.0 adoption guide for 5.1.0](https://github.com/menudoproblema/mongoeco/blob/main/docs/cxp-exchange.md#catalog-210-adoption).
-If upgrading from 4.x, see the
-[5.0 migration guide](https://github.com/menudoproblema/mongoeco/blob/main/docs/migrating-to-5.0.md).
+With **MongoEco 6.1**, you can test how a real PyMongo client recovers when
+the database commits a transaction and the reply is lost. Both Memory and SQLite
+support this local wire failpoint.
+[Commit retry example](https://github.com/menudoproblema/mongoeco/blob/main/docs/wire-diagnostics.md#perder-la-respuesta-de-una-confirmación)
+· [6.1 release notes and upgrade from 6.0](https://github.com/menudoproblema/mongoeco/blob/main/docs/release-6.1.0.md)
+
+For upgrades across earlier releases, see the
+[6.0 guide for `$where`, Search and SQLite](https://github.com/menudoproblema/mongoeco/blob/main/docs/migrating-to-6.0.md),
+[5.2 UUID guide](https://github.com/menudoproblema/mongoeco/blob/main/docs/migrating-to-5.2.md),
+[5.1 CXP adoption guide](https://github.com/menudoproblema/mongoeco/blob/main/docs/cxp-exchange.md#catalog-210-adoption)
+and [5.0 migration guide](https://github.com/menudoproblema/mongoeco/blob/main/docs/migrating-to-5.0.md).
 
 ## Install and try it
 
@@ -32,7 +34,7 @@ with MongoClient() as client:
     assert users.find_one({"_id": "ada"})["name"] == "Ada"
 ```
 
-The default engine is in memory. Mongoeco 5.0 supports CPython **3.13,
+The default engine is in memory. MongoEco supports CPython **3.13,
 3.14 and 3.15**, with Python 3.13 support through **October 2028**.
 See the [support policy](https://github.com/menudoproblema/mongoeco/blob/main/docs/python-support.md).
 
@@ -194,7 +196,7 @@ Mongoeco is a PEP 561 typed package. The documented public API and engine SPI v2
 are supported contracts; see [deprecations and migrations](https://github.com/menudoproblema/mongoeco/blob/main/docs/deprecations.md)
 for version-specific changes.
 The [engine SPI decision](https://github.com/menudoproblema/mongoeco/blob/main/docs/architecture/engine-spi-v3-proposal.md)
-keeps v2 and shelves v3; no engine migration is planned for the next release.
+retains SPI v2 for 6.1 and shelves v3.
 
 ## License
 

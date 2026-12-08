@@ -388,4 +388,4 @@ SHA-256 del sdist: `6654bdc9f4fb0cdefb88736980692af766952cf17ae23d0473e14886a04a
 
 El PR se integró en `main` el 19 de noviembre de 2026, conservando su SHA.
 La evidencia corresponde al candidato de integración. El perfil 4.20 y
-las correcciones figuran en [Unreleased](../CHANGELOG.md#unreleased).
+las correcciones de aquel candidato se incorporaron a [5.1.0](../CHANGELOG.md#510).

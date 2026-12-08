@@ -44,6 +44,13 @@ That example shows:
 * local persistence with SQLite;
 * ordinary CRUD plus `collStats`.
 
+## Copy a local database
+
+MongoEco 6.1 provides `mongoeco.backup.export_database` and `restore_database`
+for documents, collection options and indexes in Memory and SQLite. The
+destination collection names must be free. Budget memory for the whole archive.
+[Example and BSON guarantees](../../COMPATIBILITY.md#índices-wildcard-y-copias-lógicas-locales)
+
 ## Limits To Keep In Mind
 
 * `mongoeco` stays local-first and embedded by design.

@@ -3,7 +3,7 @@
 Try Mongoeco on one test module before changing a whole suite. The first step is
 to change how the application receives its database, while keeping its data,
 operations and assertions. This guide targets Mongoeco 4.10.0 or later with the
-[official pytest kit](pytest.md); use its candidate wheel until published.
+[official pytest kit](pytest.md).
 
 ## 1. Choose the client boundary
 
@@ -67,7 +67,7 @@ may rely on behavior that differs from MongoDB; Mongoeco can also have gaps in
 operations outside its verified subset. Running both engines checks that the
 application path works with each local storage implementation.
 
-Concrete guarantees for the next release include:
+The write corpus covers the following cases.
 
 - `insert_many(..., ordered=True)` stops on the first server write error and
   retains prior successes. `ordered=False` can retain later independent

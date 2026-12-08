@@ -52,7 +52,7 @@ La autorización de implementación consta en el encargo del usuario.
 
 Evolución del engine: [mantener SPI v2 y aparcar v3](engine-spi-v3-proposal.md).
 Ese documento posee la decisión actual y la evaluación de simplificaciones
-compatibles pendientes. No se compromete una migración ni una entrega 5.0.
+compatibles pendientes. MongoEco 6.1 conserva SPI v2.
 
 Están completados la [preparación T1–T6](engine-preparation-proposal.md) y la
 [frontera S1/S2](spi-v2-boundary-proposal.md). Sus registros de

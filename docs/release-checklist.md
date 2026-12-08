@@ -10,10 +10,8 @@ Esta lista prepara una release sin obligar a publicar nada.
 - reconciliar las notas «upcoming release» y «próxima entrega» de las guías con
   la versión que se va a publicar, conservando la distinción entre un candidato
   probado y una distribución ya disponible;
-- preparar o revisar la nota de release y la guía de migración de la versión
-  objetivo (para 4.9.0, [release-4.9.0.md](release-4.9.0.md) y
-  [mongodb9-pymongo418.md](mongodb9-pymongo418.md)) para
-  confirmar que la narrativa y los cambios incompatibles son explícitos;
+- preparar la nota de la versión y documentar las acciones que exige la
+  actualización. Para 6.1, véase [Actualización desde 6.0](release-6.1.0.md#actualización-desde-60);
 - revisar [COMPATIBILITY.md](../COMPATIBILITY.md)
   y confirmar que runtime, compat catalog, docs y tests cuentan la misma
   historia;
@@ -74,7 +72,8 @@ Esta lista prepara una release sin obligar a publicar nada.
   `publish`.
 - antes de crear una etiqueta, comprobar en PyPI que el Trusted Publisher del
   proyecto coincide exactamente con owner, repositorio, workflow y environment
-  declarados por el job de publicacion. El environment de GitHub no registra
+  declarados por el [job de publicación](../.github/workflows/ci.yml). Para este proyecto
+  son `menudoproblema`, `mongoeco`, `ci.yml` y `pypi`. El environment de GitHub no registra
   por si mismo el publisher en PyPI.
 - aplicar `requirements/ci-constraints.txt` solo a la instalacion del repo y
   del tooling. Los smokes de wheel/sdist deben resolver dependencias en un
@@ -239,3 +238,8 @@ cardinalidad acredita el camino particionado y la entrega de la primera fila.
   - etiquetar;
   - publicar;
   - o seguir acumulando producto sin release.
+
+Tras publicar, comprueba los SHA-256 del wheel y del sdist descargados de PyPI
+contra el manifiesto generado por la CI del tag. Registra el commit etiquetado,
+la ejecución, los hashes y los enlaces a PyPI y GitHub Release en la nota de
+la versión. [Ejemplo de 6.0.0](release-6.0.0.md#evidencia-de-publicación)

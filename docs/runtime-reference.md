@@ -5,6 +5,35 @@ Start with the [testing guide](use-cases/test-runtime.md),
 [search guide](use-cases/local-search-and-retrieval.md). This reference covers
 configuration and tooling after choosing a workflow.
 
+## Native database operations in 6.1
+
+`Database.aggregate()` opens a cursor for a pipeline starting with
+`$documents`. Pass `batchSize` to control the initial batch. In async code,
+await `db.aggregate(...)` and `cursor.close()`. A zero initial batch can defer
+an execution error until iteration. This example uses a native async database.
+
+```python
+async def first_example(db):
+    cursor = await db.aggregate([{"$documents": [{"n": 1}, {"n": 2}]}], batchSize=1)
+    try:
+        return await anext(cursor)
+    finally:
+        await cursor.close()
+```
+
+[Batch, error and session cases](../tests/integration/api/test_database_aggregate_and_capabilities.py)
+
+`mongoeco.errors.unsupported_capability(error)` returns the operation, option,
+engine and dialect when MongoEco has diagnosed a supported category of local
+limitation. It returns `None` for unclassified errors. Keep the original error
+when reporting those failures. The helper also accepts the PyMongo exception
+received through the local wire server.
+
+For a BSON-preserving copy between native databases, see the
+[logical archive contract](../COMPATIBILITY.md#índices-wildcard-y-copias-lógicas-locales).
+To fix the value of `$$NOW` through cursor consumption, see
+[read_at](../COMPATIBILITY.md#instante-explícito-de-lectura).
+
 ## Public APIs and compatibility tooling
 
 MongoEco is a PEP 561 typed package. Wheels and source distributions include
@@ -13,8 +42,8 @@ engine SPI v2, Search and conformance surfaces. CI checks those contracts with
 strict positive and negative consumer fixtures against the installed wheel.
 
 Mongoeco 4.8+ requires `cxp[exchange]>=5.0.0,<6` and exposes its
-`database/mongodb` contract through owner-authored exchange documents. Its
-`org.mongoeco:mongodb@1.2.0` catalog uses CXP catalog spec_version 2;
+`database/mongodb` contract through owner-authored exchange documents. In MongoEco 6.1 the
+`org.mongoeco:mongodb@3.0.0` catalog uses CXP catalog spec_version 2;
 snapshots and requirements pin that exact catalog while retaining their v1
 document formats.
 Reference:
@@ -81,7 +110,7 @@ Lower-level driver/runtime details remain available from subpackages such as
 catalog exports, profile resolution helpers and option-support surface, while
 more tactical constants and raw catalog data stay in explicit submodules.
 It also exposes `deprecation_entries()` and `public_api_manifest()` so release
-tooling can inspect planned removals and the semantic 4.x surface without
+tooling can inspect planned removals and the public API of the installed version without
 scraping documentation.
 The catalog lifecycle is documented in
 [docs/deprecations.md](deprecations.md).

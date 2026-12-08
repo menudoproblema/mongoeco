@@ -5,10 +5,6 @@ queries and assertions, then run that path against Memory and SQLite. The
 [pytest kit](../pytest.md) uses real PyMongo clients over a local wire server;
 no external MongoDB deployment is needed for the supported local subset.
 
-The kit is implemented for the upcoming release. Until publication, install
-its candidate wheel with the `pytest` extra. The commands below describe the
-released-package workflow once it is available.
-
 ## Keep an existing application function
 
 For example, this application code accepts a database supplied by its caller.
@@ -126,10 +122,14 @@ executes the same collection and local search contract with both engines.
 ## Compatibility to check before expanding adoption
 
 Start with the actual queries, write options, BSON types and exceptions used by
-that application path. In the next release, `insert_many(ordered=...)` preserves
+that application path. `insert_many(ordered=...)` preserves
 native partial effects and bulk error details; do not expect an entire invalid
 batch to be rolled back. See the [native write corpus](../write-parity-validation.md)
 and [error payload regressions](../write-error-operations.md).
+
+With 6.1, a test using `mongoeco_uri` can lose a reply after an acknowledged
+write or after a transaction commits. For a commit, check that PyMongo retries
+the same transaction and the callback runs once. [Wire examples](../wire-diagnostics.md#perder-la-respuesta-de-una-confirmación)
 
 Keep MongoDB integration tests for replication, failover, sharding, remote
 network retries and distributed behavior. Local change streams, sessions and

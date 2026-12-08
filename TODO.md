@@ -1,5 +1,11 @@
 # TODO
 
+El alcance integrado para 6.1 y los detalles de actualización están en las
+[notas de versión](docs/release-6.1.0.md). Las líneas de evolución que siguen
+aquí incluyen optimizaciones de `$lookup`, nuevos backends y las propuestas
+Search v2 y SPI v3. La [checklist de release](docs/release-checklist.md) recoge
+los controles de publicación.
+
 Estado actual del repo:
 
 * fases históricas cerradas;
@@ -38,6 +44,7 @@ Pendientes:
   * `boolean`
   * `objectId`
   * `uuid`
+  * `document`
   * `embeddedDocuments`
 * decidir si el backend ANN local actual de `vectorSearch`, ya con
   ampliacion adaptativa de candidatos antes del fallback exacto, es suficiente
@@ -50,7 +57,7 @@ Objetivo: mejorar throughput y coste operativo sin reabrir arquitectura base.
 
 Pendientes:
 
-* seguir mejorando pushdown/planning en SQLite;
+* seguir mejorando pushdown/planning en SQLite y medir futuras optimizaciones de `$lookup`;
 * revisar si compensa otra vuelta sobre fallback/materialización en agregación;
 * estudiar mejoras adicionales de concurrencia/throughput en SQLite si el objetivo pasa de paridad funcional a ambición más cercana a producción;
 * optimizar `vectorSearch` si deja de ser suficiente el backend ANN local
@@ -78,9 +85,9 @@ coherente despues de `4.7.0`.
 
 Pendientes:
 
-* comprobar la configuración del Trusted Publisher en cada release. La
-  publicación OIDC de 4.8.1 ya funcionó; su cierre está documentado en
-  [release-4.8.1](docs/release-4.8.1.md);
+* comprobar la configuración del Trusted Publisher en cada release. El
+  [registro de 6.0.0](docs/release-6.0.0.md#evidencia-de-publicación) conserva la
+  evidencia de la publicación anterior;
 * seguir revisando packaging y metadatos en cada release;
 * mantener documentacion publica de uso, alcance y posicionamiento;
 * conservar el [roadmap 5.0](docs/roadmap-5.0.md) como referencia histórica y
@@ -171,9 +178,9 @@ Pendientes futuros:
   * librería separada
   * o núcleo futuro del motor embebido
 
-## 7. Criterio de prioridad
+## 7. Prioridades históricas de 4.10.0
 
-Para la entrega 4.10.0, el objetivo acordado es **escrituras fiables para
+Para la entrega 4.10.0, el objetivo acordado fue **escrituras fiables para
 testkits**, además del soporte PyMongo 4.19 ya implementado. El
 [plan acotado](docs/plan-write-parity.md) define corpus, cobertura actual,
 criterios de aceptación y bloques. El [resultado de implementación](docs/write-parity-validation.md)
@@ -198,12 +205,10 @@ Orden de las demás líneas de evolución después de esa entrega:
 3. preparar publicación si el objetivo es sacar versión;
 4. dejar Rust como línea futura, no como trabajo inmediato.
 
-## 8. Pensando 5.0
+## 8. Criterios considerados para 5.0
 
-El siguiente major solo debe cerrarse tras completar la transicion verificable
-de [roadmap 5.0](docs/roadmap-5.0.md). Una correccion incompatible del contrato
-publico tambien puede exigirlo por Semantic Versioning, pero no debe mezclarse
-con ampliaciones compatibles del subset local.
+El [roadmap histórico](docs/roadmap-5.0.md) recoge las alternativas de esa
+etapa. Las [notas de 5.0](docs/release-5.0.0.md) describen la decisión adoptada.
 
 Líneas a vigilar:
 

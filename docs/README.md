@@ -1,6 +1,8 @@
 # Mongoeco documentation
 
 Start with application tests, then choose local persistence or search as needed.
+The [6.1 release notes and upgrade from 6.0](release-6.1.0.md) cover lost
+commit replies, logical backups and existing SQLite indexes.
 The [6.0.0 release notes](release-6.0.0.md) cover the storage and query changes.
 See the [6.0 migration guide](migrating-to-6.0.md) for local `$where` filters and SQLite concurrency.
 The [5.2.0 release notes](release-5.2.0.md) describe UUID compatibility and
@@ -24,7 +26,7 @@ Python/PyMongo versions.
 - [Pytest fixtures](pytest.md): native sync/async PyMongo clients, a local URI,
   runner setup, backend selection and cleanup.
 - [Wire diagnostics](wire-diagnostics.md): bounded metadata, failure reports
-  after teardown and controlled timeout recovery.
+  after teardown, controlled timeouts and lost write or commit replies.
 - [Comparisons](comparisons.md): choose between a local runtime and MongoDB tests.
 
 ## Check compatibility
@@ -67,7 +69,7 @@ Python/PyMongo versions.
   differential diagnostics, capture reuse and prepared resource loading.
 - [Index and Search validation](index-search-validation.md): shared conflict
   comparison, Memory `near` optimization and the compound probe.
-- [Pre-release performance plan](performance-5.0.0-plan.md): verified attribution,
+- [Historical 5.0 performance plan](performance-5.0.0-plan.md): verified attribution,
   bounded optimizations, semantic guarantees and a finite evaluation budget.
 
 - [Semantic parity correction and refactoring plan](plan-semantic-parity-refactor.md):

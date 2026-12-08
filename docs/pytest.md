@@ -1,6 +1,6 @@
 # Pytest con clientes PyMongo reales
 
-El kit se incorpora en Mongoeco **4.10.0**, con el extra `pytest`.
+El kit está disponible desde MongoEco **4.10.0**, con el extra `pytest`.
 Para adaptar una aplicación existente,
 consulta la [guía de pruebas](use-cases/test-runtime.md) o la
 [entrada desde mongomock](migrating-from-mongomock.md).
@@ -19,6 +19,12 @@ def test_insert(mongoeco_client):
     coll.insert_one({"_id": "a", "value": 1})
     assert coll.find_one({"_id": "a"})["value"] == 1
 ```
+
+Desde 6.1 puedes usar `mongoeco_uri` para probar qué hace PyMongo cuando
+pierde la respuesta de una escritura o de `commitTransaction`. El ejemplo
+de confirmación muestra en qué momento otro cliente puede ver el cambio.
+[Fallos después de escribir](wire-diagnostics.md#perder-la-respuesta-de-una-escritura-aplicada)
+· [Reintento de commit](wire-diagnostics.md#perder-la-respuesta-de-una-confirmación)
 
 ## Clientes async
 

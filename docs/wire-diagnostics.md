@@ -124,19 +124,40 @@ diagnósticos del proxy.
 
 ## Perder la respuesta de una confirmación
 
-Con PyMongo y un URI de MongoEco, activa el fallo antes de llamar a
-`session.with_transaction(callback)`:
+En 6.1 puedes ejecutar esta prueba con `mongoeco_uri` y
+`pytest --mongoeco-backend=both`. Usa un segundo cliente para leer el efecto
+confirmado tras perder la primera respuesta.
 
 ```python
-client.admin.command({
-    "configureFailPoint": "failCommand",
-    "mode": {"times": 1},
-    "data": {
-        "failCommands": ["commitTransaction"],
-        "mongoecoPhase": "afterCommit",
-        "closeConnection": True,
-    },
-})
+from pymongo import MongoClient, timeout
+
+
+def test_commit_con_respuesta_perdida(mongoeco_uri):
+    with MongoClient(mongoeco_uri) as client, MongoClient(mongoeco_uri) as observer:
+        items = client.demo.items
+        items.insert_one({"_id": 1, "n": 0})
+        client.admin.command({
+            "configureFailPoint": "failCommand",
+            "mode": {"times": 1},
+            "data": {
+                "failCommands": ["commitTransaction"],
+                "mongoecoPhase": "afterCommit",
+                "closeConnection": True,
+            },
+        })
+
+        calls = 0
+
+        def increment(session):
+            nonlocal calls
+            calls += 1
+            items.update_one({"_id": 1}, {"$inc": {"n": 1}}, session=session)
+
+        with client.start_session() as session, timeout(15):
+            session.with_transaction(increment)
+
+        assert calls == 1
+        assert observer.demo.items.find_one(1)["n"] == 1
 ```
 
 El proxy cierra la conexión después de confirmar la transacción en Memory o

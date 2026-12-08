@@ -1,6 +1,10 @@
 # Roadmap verificable hacia MongoEco 5.0
 
-## Estado actual: SPI v3 aparcado, sin versión comprometida
+La [entrega 5.0](release-5.0.0.md) documenta lo que se publicó. Este roadmap
+conserva las alternativas y las condiciones consideradas en 4.x. Para las
+prioridades vigentes, consulta el [backlog](../TODO.md).
+
+## Decisión registrada en 4.10.1
 
 Revisado desde 4.10.1, 2026-10-17. SPI v1 se retiró en 4.7; SPI v2 es el
 único contrato vigente. SPI v3 y Search v2 no están implementados ni publicados.

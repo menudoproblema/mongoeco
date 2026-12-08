@@ -1,5 +1,8 @@
 # Roadmap 4.0
 
+The [4.0 release record](release-4.0.0.md) describes the delivered changes.
+This document preserves the product goals considered for that release.
+
 ## Intent
 
 `mongoeco 4.0` should only happen if the project makes its public promise

@@ -8,6 +8,10 @@ usa Semantic Versioning.
 
 ## [Unreleased]
 
+## [6.1.0] - 2026-12-08
+
+[Release notes and upgrade from 6.0](docs/release-6.1.0.md)
+
 ### Added
 
 - Local `failCommand` accepts `mongoecoPhase: "afterWrite"` to drop a wire
@@ -20,7 +24,6 @@ usa Semantic Versioning.
 - `mongoeco.errors.unsupported_capability(error)` exposes operation, option,
   engine and dialect for explicitly diagnosed local capability limits,
   including through PyMongo on the wire.
-
 - Native Memory and SQLite databases support transactional logical export and
   restore through `mongoeco.backup`, including BSON types, collection options
   and index definitions.
@@ -36,7 +39,9 @@ usa Semantic Versioning.
 ### Fixed
 
 - Local indexes preserve `wildcardProjection` and apply it to indexed paths,
-  including after reopening SQLite files. Catalog readback retains BSON numeric
+  including after reopening SQLite files. If an earlier version discarded the
+  projection, recreate that index from its original definition.
+  Catalog readback retains BSON numeric
   and boolean types. Hinted reads check the leading compound key and projected paths.
 - Cursor-local `read_at` leaves TTL expiration on the client clock. Logical archives
   preserve BSON int64 catalog values across SDK-free restores. SQLite reports
