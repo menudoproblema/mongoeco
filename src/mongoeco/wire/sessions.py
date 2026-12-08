@@ -13,6 +13,8 @@ from mongoeco.session_guards import check_transaction_command
 from mongoeco.wire._session_identity import wire_principal_key, wire_session_key
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from mongoeco.api import AsyncMongoClient
     from mongoeco.session import ClientSession
     from mongoeco.wire.capabilities import WireCommandCapability
@@ -194,7 +196,11 @@ class WireSessionStore:
         return {"ok": 1.0}
 
     def commit_transaction(
-        self, body: dict[str, Any], *, connection: WireConnectionContext | None = None
+        self,
+        body: dict[str, Any],
+        *,
+        connection: WireConnectionContext | None = None,
+        on_committed: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         record = self._require_session(body, connection)
         if record.state != "committed":
@@ -205,6 +211,8 @@ class WireSessionStore:
                     record.state = "aborted"
                 raise
             record.state = "committed"
+            if on_committed is not None:
+                on_committed()
         return {"ok": 1.0}
 
     def abort_transaction(

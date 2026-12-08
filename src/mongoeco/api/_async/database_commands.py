@@ -402,7 +402,7 @@ class _FailCommandInjection:
     error_labels: tuple[str, ...]
     write_concern_error: dict[str, object] | None = None
     namespaces: frozenset[str] | None = None
-    after_write: bool = False
+    phase: str = "beforeCommand"
     close_connection: bool = False
     block_time_ms: int = 0
     remaining_times: int | None = None
@@ -424,7 +424,7 @@ class _CommandFailPointState:
         error_labels: tuple[str, ...],
         write_concern_error: dict[str, object] | None = None,
         namespaces: tuple[str, ...] | None = None,
-        after_write: bool = False,
+        phase: str = "beforeCommand",
         close_connection: bool = False,
         block_time_ms: int = 0,
     ) -> dict[str, object]:
@@ -451,7 +451,7 @@ class _CommandFailPointState:
                     else None
                 ),
                 namespaces=normalized_namespaces,
-                after_write=after_write,
+                phase=phase,
                 close_connection=close_connection,
                 block_time_ms=block_time_ms,
                 remaining_times=times if mode == "times" else None,
@@ -469,8 +469,14 @@ class _CommandFailPointState:
                 data["writeConcernError"] = _clone_write_concern_error(
                     write_concern_error
                 )
-            if after_write:
-                data["mongoecoPhase"] = "afterWrite"
+            if phase == "afterCommit":
+                data = {
+                    "failCommands": list(fail_commands),
+                    "errorMessage": error_message,
+                    "closeConnection": close_connection,
+                }
+            if phase != "beforeCommand":
+                data["mongoecoPhase"] = phase
             if normalized_namespaces:
                 sorted_namespaces = sorted(normalized_namespaces)
                 if len(sorted_namespaces) == 1:
@@ -490,7 +496,7 @@ class _CommandFailPointState:
         command_name: str,
         *,
         namespace: str | None = None,
-        after_write: bool = False,
+        phase: str = "beforeCommand",
     ) -> _FailCommandInjection | None:
         if self._fail_command is None:
             return None
@@ -498,7 +504,7 @@ class _CommandFailPointState:
             fail_command = self._fail_command
             if fail_command is None or command_name not in fail_command.command_names:
                 return None
-            if fail_command.after_write != after_write:
+            if fail_command.phase != phase:
                 return None
             if (
                 fail_command.namespaces is not None
@@ -860,7 +866,7 @@ class AsyncDatabaseCommandService:
         error_labels: tuple[str, ...] = ()
         write_concern_error: dict[str, object] | None = None
         namespaces: tuple[str, ...] | None = None
-        after_write: bool = False
+        phase: str = "beforeCommand"
         close_connection: bool = False
         block_time_ms: int = 0
 
@@ -946,7 +952,7 @@ class AsyncDatabaseCommandService:
         tuple[str, ...],
         dict[str, object] | None,
         tuple[str, ...] | None,
-        bool,
+        str,
         bool,
         int,
     ]:
@@ -962,7 +968,7 @@ class AsyncDatabaseCommandService:
                 (),
                 None,
                 None,
-                False,
+                "beforeCommand",
                 False,
                 0,
             )
@@ -1110,11 +1116,25 @@ class AsyncDatabaseCommandService:
             )
 
         phase = data_spec.get("mongoecoPhase", "beforeCommand")
-        if phase not in ("beforeCommand", "afterWrite"):
-            message = "mongoecoPhase must be beforeCommand or afterWrite"
+        if phase not in ("beforeCommand", "afterWrite", "afterCommit"):
+            message = "mongoecoPhase must be beforeCommand, afterWrite or afterCommit"
             raise TypeError(message)
-        after_write = phase == "afterWrite"
-        if after_write:
+        if phase == "afterCommit":
+            if fail_commands != ("commitTransaction",) or not close_connection:
+                message = (
+                    "afterCommit requires commitTransaction and closeConnection=true"
+                )
+                raise TypeError(message)
+            allowed = {
+                "failCommands",
+                "mongoecoPhase",
+                "closeConnection",
+                "errorMessage",
+            }
+            if extra := data_spec.keys() - allowed:
+                message = f"afterCommit does not accept {min(extra)}"
+                raise TypeError(message)
+        if phase == "afterWrite":
             if not _POST_WRITE_COMMANDS.issuperset(fail_commands):
                 message = "afterWrite requires CRUD write commands"
                 raise TypeError(message)
@@ -1134,7 +1154,7 @@ class AsyncDatabaseCommandService:
             error_labels,
             write_concern_error,
             namespaces,
-            after_write,
+            phase,
             close_connection,
             block_time_ms,
         )
@@ -1255,7 +1275,7 @@ class AsyncDatabaseCommandService:
                 error_labels,
                 write_concern_error,
                 namespaces,
-                after_write,
+                phase,
                 close_connection,
                 block_time_ms,
             ) = self._normalize_fail_command_data(
@@ -1275,7 +1295,7 @@ class AsyncDatabaseCommandService:
                 error_labels=error_labels,
                 write_concern_error=write_concern_error,
                 namespaces=namespaces,
-                after_write=after_write,
+                phase=phase,
                 close_connection=close_connection,
                 block_time_ms=block_time_ms,
             )
@@ -1479,7 +1499,7 @@ class AsyncDatabaseCommandService:
                 error_labels=command.error_labels,
                 write_concern_error=command.write_concern_error,
                 namespaces=command.namespaces,
-                after_write=command.after_write,
+                phase=command.phase,
                 close_connection=command.close_connection,
                 block_time_ms=command.block_time_ms,
             )  # type: ignore[return-value]
@@ -1762,7 +1782,7 @@ class AsyncDatabaseCommandService:
             fault = self._failpoints.consume_fail_command(
                 parsed.command_name,
                 namespace=f"{parsed.db_name}.{parsed.spec[parsed.command_name]}",
-                after_write=True,
+                phase="afterWrite",
             )
             if fault is not None:
                 if fault.close_connection:

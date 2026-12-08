@@ -130,6 +130,12 @@ class ConnectionFailure(PyMongoError, _ConnectionFailureBase):
 class _LostWriteReply(ConnectionFailure):
     """The write completed and the local wire transport must discard its reply."""
 
+    close_reason = "failpoint_after_write"
+
+
+class _LostCommitReply(_LostWriteReply):
+    close_reason = "failpoint_after_commit"
+
 
 class ServerSelectionTimeoutError(ConnectionFailure, _ServerSelectionTimeoutErrorBase):
     """Se produce cuando no hay ningún servidor elegible antes del timeout de selección."""

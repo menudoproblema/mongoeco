@@ -12,6 +12,9 @@ usa Semantic Versioning.
 
 - Local `failCommand` accepts `mongoecoPhase: "afterWrite"` to drop a wire
   response or return a write concern error after an acknowledged CRUD command.
+- Local wire `failCommand` accepts `mongoecoPhase: "afterCommit"` to close the
+  connection after a successful transaction commit. PyMongo can retry the same
+  commit and observe one persisted change.
 - Sync and async databases expose native cursors for collectionless
   `$documents` pipelines, with initial batch size and explicit close.
 - `mongoeco.errors.unsupported_capability(error)` exposes operation, option,

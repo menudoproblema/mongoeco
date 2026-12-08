@@ -271,8 +271,8 @@ class AsyncMongoEcoProxyServer:
                         connection_id=connection.connection_id,
                         request_id=header.request_id,
                     )
-        except _LostWriteReply:
-            close_reason = "failpoint_after_write"
+        except _LostWriteReply as error:
+            close_reason = error.close_reason
         except (asyncio.IncompleteReadError, ConnectionError):
             close_reason = "connection_lost"
             self._diagnostics.record(

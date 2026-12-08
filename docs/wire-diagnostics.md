@@ -122,6 +122,33 @@ servidor. Para comprobar cuántas respuestas descartó el failpoint, cuenta
 los eventos `connection_closed` con `reason="failpoint_after_write"` en los
 diagnósticos del proxy.
 
+## Perder la respuesta de una confirmación
+
+Con PyMongo y un URI de MongoEco, activa el fallo antes de llamar a
+`session.with_transaction(callback)`:
+
+```python
+client.admin.command({
+    "configureFailPoint": "failCommand",
+    "mode": {"times": 1},
+    "data": {
+        "failCommands": ["commitTransaction"],
+        "mongoecoPhase": "afterCommit",
+        "closeConnection": True,
+    },
+})
+```
+
+El proxy cierra la conexión después de confirmar la transacción en Memory o
+SQLite y antes de enviar la respuesta. Otro cliente ya puede leer el cambio.
+PyMongo puede repetir `commitTransaction` con los mismos `lsid` y `txnNumber`.
+MongoEco reconoce esa confirmación y responde con éxito. Un aborto, un error
+al confirmar o una confirmación repetida dejan el contador disponible para la
+siguiente transacción que se confirme por primera vez. El diagnóstico del
+cierre lleva `reason="failpoint_after_commit"`. Esta extensión prueba la pérdida
+de la respuesta en el transporte local. Las garantías de réplica se prueban
+con MongoDB físico.
+
 ## Provocar un timeout controlado
 
 Mongoeco ya admite el failpoint local `failCommand`. Esta receta comprueba el

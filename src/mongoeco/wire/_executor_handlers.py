@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from mongoeco.errors import OperationFailure
+from mongoeco.errors import OperationFailure, _LostCommitReply
 from mongoeco.wire._executor_passthrough import execute_passthrough_command
 from mongoeco.wire.handshake import WireHandshakeService
 
@@ -128,8 +128,17 @@ class WireSpecialCommandHandlers:
         self, context: WireRequestContext
     ) -> dict[str, object]:
         return self._session_store.commit_transaction(
-            context.raw_body, connection=context.connection
+            context.raw_body,
+            connection=context.connection,
+            on_committed=self._after_commit,
         )
+
+    def _after_commit(self) -> None:
+        state = getattr(self._client._engine, "_command_failpoint_state", None)
+        if state is not None:
+            fault = state.consume_fail_command("commitTransaction", phase="afterCommit")
+            if fault is not None:
+                raise _LostCommitReply(fault.error_message)
 
     async def _handle_abort_transaction(
         self, context: WireRequestContext
