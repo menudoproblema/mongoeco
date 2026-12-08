@@ -3,6 +3,8 @@ from __future__ import annotations
 import sqlite3
 import unittest
 
+from unittest.mock import patch
+
 from mongoeco import AsyncMongoClient, MongoClient
 from mongoeco.compat.base import MongoDialect70, MongoDialect80, MongoDialect90
 from mongoeco.engines.memory import MemoryEngine
@@ -258,3 +260,95 @@ def test_filtered_window_falls_back_when_compiled_parameters_exceed_the_limit():
                         assert [r["_id"] for r in cursor.skip(1).limit(2)] == [3, 4]
             finally:
                 conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, old)
+
+
+# Insertion order opposes _id order. One quarter of the rows are candidates.
+_MEMBERSHIP_DOCS = [
+    {"_id": 255 - n, "n": n, "keep": n % 3 != 0, "tier": "text" if n % 8 else 1}
+    for n in range(256)
+]
+_MEMBERSHIP = {"$in": [*range(0, 1600, 4), 8]}
+_CANDIDATE_COUNT = 64
+_MEMBERSHIP_CASES = (
+    ({"n": _MEMBERSHIP}, [("_id", 1)], 0, 0),
+    ({"n": _MEMBERSHIP}, [("_id", -1)], 5, 3),
+    ({"n": _MEMBERSHIP, "keep": True}, [], 0, 0),
+    ({"keep": True, "n": _MEMBERSHIP}, [], 3, 5),
+    ({"$and": [{"keep": True}, {"n": _MEMBERSHIP}]}, [("tier", 1), ("_id", 1)], 3, 5),
+    ({"n": _MEMBERSHIP, "keep": False}, [("_id", 1)], 65, 1),
+)
+
+
+def _membership_cursor(coll, spec, sort, skip, limit):
+    cursor = coll.find(spec, {"_id": 1, "n": 1})
+    if sort:
+        cursor.sort(sort)
+    return cursor.skip(skip).limit(limit)
+
+
+def _check_membership_page(rows, expected, decoded, case):
+    _, sort, skip, limit = case
+    assert rows == expected
+    # Sorting or fully draining visits each of the 64 candidates exactly once.
+    # A finite unsorted window may finish as soon as the residual accepts it.
+    if sort or not limit:
+        assert decoded == _CANDIDATE_COUNT
+    else:
+        assert skip + len(rows) <= decoded <= _CANDIDATE_COUNT
+
+
+def test_compact_membership_sync_filters_candidates_before_sort_and_window():
+    engine = SQLiteEngine()
+    with (
+        MongoClient(engine) as sqlite_client,
+        MongoClient(MemoryEngine()) as memory_client,
+    ):
+        sqlite_coll = sqlite_client.db.items
+        memory_coll = memory_client.db.items
+        for coll in (sqlite_coll, memory_coll):
+            coll.insert_many(_MEMBERSHIP_DOCS)
+        for case in _MEMBERSHIP_CASES:
+            expected = _membership_cursor(memory_coll, *case).to_list()
+            with patch.object(
+                engine, "_deserialize_document", wraps=engine._deserialize_document
+            ) as decode:
+                rows = _membership_cursor(sqlite_coll, *case).to_list()
+            _check_membership_page(rows, expected, decode.call_count, case)
+
+
+class AsyncCompactMembershipTests(unittest.IsolatedAsyncioTestCase):
+    async def test_indexed_candidates_preserve_bson_order_and_residual_window(self):
+        engine = SQLiteEngine()
+        async with (
+            AsyncMongoClient(engine) as sqlite_client,
+            AsyncMongoClient(MemoryEngine()) as memory_client,
+        ):
+            sqlite_coll = sqlite_client.db.items
+            memory_coll = memory_client.db.items
+            for coll in (sqlite_coll, memory_coll):
+                await coll.insert_many(_MEMBERSHIP_DOCS)
+                await coll.create_index("n")
+            for case in _MEMBERSHIP_CASES:
+                with self.subTest(case=case):
+                    expected = await _membership_cursor(memory_coll, *case).to_list()
+                    with patch.object(
+                        engine,
+                        "_deserialize_document",
+                        wraps=engine._deserialize_document,
+                    ) as decode:
+                        rows = await _membership_cursor(sqlite_coll, *case).to_list()
+                    _check_membership_page(rows, expected, decode.call_count, case)
+
+
+def test_compact_membership_keeps_or_branches_and_multikey_matches():
+    with MongoClient(SQLiteEngine()) as client:
+        coll = client.db.items
+        coll.insert_many([{"_id": 1, "n": 0}, {"_id": 2, "n": 1}])
+        assert coll.find({"$or": [{"n": _MEMBERSHIP}, {"_id": 2}]}).sort(
+            "_id"
+        ).to_list() == [{"_id": 1, "n": 0}, {"_id": 2, "n": 1}]
+        spec = {"n": _MEMBERSHIP, "enabled": None}
+        assert [doc["_id"] for doc in coll.find(spec).sort("_id")] == [1]
+        coll.insert_many([{"_id": 3, "n": [8]}, {"_id": 4, "n": False}])
+        assert [doc["_id"] for doc in coll.find(spec).sort("_id")] == [1, 3]
+        assert coll.count_documents(spec, skip=1, limit=1) == 1

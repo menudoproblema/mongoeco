@@ -32,6 +32,9 @@ usa Semantic Versioning.
 
 ### Changed
 
+- SQLite prefilters large scalar `$in` queries that exceed the SQL expansion
+  budget, including reads with a sort or a second equality predicate. The
+  remaining filter and BSON order are resolved before applying skip and limit.
 - SQLite loads its USearch backend on demand. USearch ships with the base,
   wire and pytest installations, preserving vector queries on existing SQLite
   files when upgrading from 6.0.0. The explicit `vector` extra is also accepted.

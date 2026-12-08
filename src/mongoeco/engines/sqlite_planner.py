@@ -52,8 +52,8 @@ class SQLiteReadExecutionPlan(EngineReadExecutionPlan):
         )
 
     @classmethod
-    def identity_prefilter(cls, semantics, statement, params):
-        reason = "BSON identity lookup"
+    def prefilter(cls, semantics, statement, *, residual, operation, reason):
+        sql, params = statement
         return cls(
             semantics=semantics,
             strategy="sql-prefilter",
@@ -62,15 +62,31 @@ class SQLiteReadExecutionPlan(EngineReadExecutionPlan):
                 *_python_lineage(semantics, reason)[1:],
             ),
             physical_plan=(
-                PhysicalPlanStep(runtime="sql", operation="identity-lookup"),
+                PhysicalPlanStep(runtime="sql", operation=operation),
                 *_python_physical_plan(semantics, reason)[1:],
             ),
             use_sql=True,
-            sql="SELECT document FROM (" + statement + ")",  # noqa: S608 - planner SQL
-            params=params,
+            sql=sql,
+            params=tuple(params),
             apply_python_residual=True,
-            residual_query_plan=semantics.query_plan,
+            residual_query_plan=residual,
             apply_python_sort=bool(semantics.sort),
+        )
+
+    @classmethod
+    def with_python_sort(cls, semantics, sql, params):
+        return cls(
+            semantics=semantics,
+            strategy="hybrid",
+            execution_lineage=_hybrid_lineage(
+                semantics, "Sort requires Python fallback"
+            ),
+            physical_plan=_hybrid_physical_plan(semantics, "sort"),
+            use_sql=True,
+            sql=sql,
+            params=tuple(params),
+            apply_python_sort=True,
+            fallback_reason="Sort requires Python fallback",
         )
 
     def __post_init__(self) -> None:
@@ -415,19 +431,7 @@ def compile_sqlite_read_execution_plan(  # noqa: PLR0911, PLR0913
                 use_sql=False,
                 fallback_reason="Sort requires Python fallback",
             )
-        return SQLiteReadExecutionPlan(
-            semantics=semantics,
-            strategy="hybrid",
-            execution_lineage=_hybrid_lineage(
-                semantics, "Sort requires Python fallback"
-            ),
-            physical_plan=_hybrid_physical_plan(semantics, "sort"),
-            use_sql=True,
-            sql=sql,
-            params=tuple(params),
-            apply_python_sort=True,
-            fallback_reason="Sort requires Python fallback",
-        )
+        return SQLiteReadExecutionPlan.with_python_sort(semantics, sql, params)
     try:
         sql, params = build_select_sql(
             db_name,

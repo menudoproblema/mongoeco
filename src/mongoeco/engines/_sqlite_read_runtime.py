@@ -181,13 +181,12 @@ _PREDICATE_DEPTH_RESERVE = 16
 _TAGGED_VALUE_PROBE_PARAMETERS = 5
 
 
-def _compact_membership(engine, db_name, coll_name, semantics, node):
+def _membership_fragment(engine, db_name, coll_name, semantics, node):
     """Match scalar keys on their original SQLite values with one JSON parameter."""
     if (
         len(node.values) < _COMPACT_MEMBERSHIP_MIN
         or node.field == "_id"
         or "." in node.field
-        or semantics.sort
         or semantics.collation
         or not uses_builtin_comparison(semantics.dialect)
     ):
@@ -204,20 +203,48 @@ def _compact_membership(engine, db_name, coll_name, semantics, node):
     kind, value = index_expressions_sql(node.field)
     # Both expressions quote the JSON path. Candidate values use a bound parameter.
     membership = f"{kind} = '' AND {value} IN (SELECT value FROM json_each(?))"  # noqa: S608
+    return membership, [json_dumps_compact(values)]
+
+
+def _compact_membership(engine, db_name, coll_name, semantics, *, over_budget):
+    # Keep regular SQL plans for sorted or compound predicates that fit. Only a
+    # mandatory $in can restrict candidates without discarding other matches.
+    match semantics.query_plan:
+        case InCondition() as node if not semantics.sort or over_budget:
+            residual = None
+        case AndCondition(clauses=(
+            (InCondition() as node, EqualsCondition() as equality)
+            | (EqualsCondition() as equality, InCondition() as node)
+        )) if over_budget:
+            residual = equality
+        case _:
+            return None
+    fragment = _membership_fragment(engine, db_name, coll_name, semantics, node)
+    if fragment is None:
+        return None
+    # The window belongs after the residual predicate and the BSON sort.
+    python_window = residual is not None or bool(semantics.sort)
     sql, params = build_select_statement_with_custom_order(
         select_clause="document",
         from_clause="documents",
         namespace_sql="db_name = ? AND coll_name = ?",
         namespace_params=(db_name, coll_name),
-        where_fragment=(membership, [json_dumps_compact(values)]),
+        where_fragment=fragment,
         order_sql=" ORDER BY rowid",
-        skip=semantics.skip,
-        limit=semantics.limit,
+        skip=0 if python_window else semantics.skip,
+        limit=None if python_window else semantics.limit,
     )
     if len(params) > engine._require_connection().getlimit(
         sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER
     ):
         return None
+    if residual is not None:
+        return SQLiteReadExecutionPlan.prefilter(
+            semantics, (sql, params), residual=residual,
+            operation="membership", reason="scalar membership",
+        )
+    if semantics.sort:
+        return SQLiteReadExecutionPlan.with_python_sort(semantics, sql, params)
     return SQLiteReadExecutionPlan(
         semantics=semantics,
         strategy="sql",
@@ -233,26 +260,22 @@ def _compact_membership(engine, db_name, coll_name, semantics, node):
     )
 
 
-def _predicate_budget_fallback(semantics, depth, variables):
-    terms, operands = _predicate_expansion(semantics.query_plan)
+def _predicate_budget_excess(node, depth, variables):
+    terms, operands = _predicate_expansion(node)
     if terms > 1 or operands:
         # Reserve space for the outer query and the type checks in each term.
         if terms > 1 and (
             (terms + operands) * 8 + 8 > variables
             or (depth and (terms + operands) * 2 + _PREDICATE_DEPTH_RESERVE > depth)
         ):
-            return SQLiteReadExecutionPlan.python_fallback(
-                semantics, "Predicate expansion exceeds SQL budget", "predicate"
-            )
+            return "Predicate expansion exceeds SQL budget", "predicate"
         # Each value expands to scalar + array branches and, for multikey,
         # additional index parameters. Reserve room for the enclosing SELECT.
         budget = min(32, (variables - 8) // 8)
         if depth:
             budget = min(budget, (depth - 16) // 2)
         if operands > budget:
-            return SQLiteReadExecutionPlan.python_fallback(
-                semantics, "Membership expansion exceeds SQL budget", "membership"
-            )
+            return "Membership expansion exceeds SQL budget", "membership"
     return None
 
 
@@ -268,7 +291,11 @@ def _identity_lookup(conn, namespace, semantics, values):
     ):
         return None
     statement, params = candidate_rows_sql(*namespace, values, semantics.collation)
-    return SQLiteReadExecutionPlan.identity_prefilter(semantics, statement, params)
+    sql = "SELECT document FROM (" + statement + ")"  # noqa: S608 - planner SQL
+    return SQLiteReadExecutionPlan.prefilter(
+        semantics, (sql, params), residual=node,
+        operation="identity-lookup", reason="BSON identity lookup",
+    )
 
 
 def compile_count_execution_plan(engine, db_name, coll_name, semantics):
@@ -319,12 +346,15 @@ def compile_read_execution_plan(
         plan = _identity_lookup(conn, (db_name, coll_name), semantics, node.values)
         if plan is not None:
             return plan
-        compact = _compact_membership(engine, db_name, coll_name, semantics, node)
+    excess = _predicate_budget_excess(node, depth, variables)
+    if not hint and select_clause == "document":
+        compact = _compact_membership(
+            engine, db_name, coll_name, semantics, over_budget=excess is not None,
+        )
         if compact is not None:
             return compact
-    fallback = _predicate_budget_fallback(semantics, depth, variables)
-    if fallback is not None:
-        return fallback
+    if excess is not None:
+        return SQLiteReadExecutionPlan.python_fallback(semantics, *excess)
     execution = _sqlite_compile_read_execution_plan(
         db_name=db_name,
         coll_name=coll_name,

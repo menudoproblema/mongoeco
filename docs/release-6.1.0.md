@@ -48,7 +48,9 @@ MongoDB real. [Configuración y ejemplos](wire-diagnostics.md#perder-la-respuest
 
 ## Evidencia del candidato
 
-Estado al preparar estas notas: candidato integrado en `main`, pendiente de etiquetar.
+La validación de CI registrada aquí es anterior al prefiltrado de `$in` con
+orden o igualdad adicional en SQLite. El SHA que incluya esa mejora requiere
+su propia validación antes de etiquetar.
 
 La CI de `main` pasó en `c3ce9588055004bffa882a066c0f05cabe13dab3`. Verificó
 el wheel en Python 3.13, 3.14 y 3.15, la matriz de doce combinaciones del kit
