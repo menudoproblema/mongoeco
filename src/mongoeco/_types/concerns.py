@@ -54,6 +54,10 @@ class WriteConcern:
         object.__setattr__(self, "wtimeout", wtimeout)
 
     @property
+    def acknowledged(self) -> bool:
+        return self.w != 0
+
+    @property
     def document(self) -> dict[str, object]:
         document: dict[str, object] = {}
         if self.w is not None:
@@ -261,6 +265,9 @@ class TransactionOptions:
             write_concern = WriteConcern()
         elif not isinstance(write_concern, WriteConcern):
             raise TypeError("write_concern must be a WriteConcern")
+        if not write_concern.acknowledged:
+            message = "transactions do not support unacknowledged write concern"
+            raise ConfigurationError(message)
         if read_preference is None:
             read_preference = ReadPreference()
         elif not isinstance(read_preference, ReadPreference):

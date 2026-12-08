@@ -14,9 +14,8 @@ La fuente de verdad de operadores sigue siendo
 `core/_search_contract.py`. Este documento fija los invariantes que no deben
 depender del backend fisico.
 
-La propuesta [search-v1](search-contract-v2-proposal.md) no altera este
-contrato ni esta activa en 4.7. Una futura minor debera ofrecer convivencia
-opt-in antes de que 5.0 pueda retirar aliases v1.
+La propuesta [search-v2](search-contract-v2-proposal.md) describe un diseño futuro.
+La versión publicada del contrato en MongoEco 6.0 sigue siendo `search-v1`.
 
 ## Conservación de candidatos
 

@@ -321,6 +321,8 @@ def _encoded_bulk_batches(  # noqa: PLR0913 - one command header owns its frame 
             max_message_size=_CLASSIC_BULK_MESSAGE_LIMIT
             - (_CLASSIC_BULK_SESSION_BYTES if acknowledged else 0),
         ):
+            if specs is None:
+                return
             frame = batch[offset : offset + len(specs)]
             offset += len(specs)
             yield frame, {**header, "operations": specs}

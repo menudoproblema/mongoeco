@@ -274,6 +274,17 @@ def test_ttl_revalidates_candidate_after_external_change(tmp_path, monkeypatch, 
     asyncio.run(exercise())
 
 
+async def _assert_purge_fails(invoke, session, calls, deferred):
+    if deferred:
+        assert await invoke({"_id": 3}, session=session) is None
+        assert calls == []
+        with pytest.raises(RuntimeError, match="TTL index cleanup failed"):
+            session.commit_transaction()
+    else:
+        with pytest.raises(RuntimeError, match="TTL index cleanup failed"):
+            await invoke({"_id": 3}, session=session)
+
+
 @pytest.mark.parametrize(
     "mode", [(False, False), (False, True), (True, False), (True, True)]
 )
@@ -315,13 +326,18 @@ def test_failed_ttl_batch_restores_documents_and_all_index_entries(
                     if operation == "read"
                     else collection.insert_one
                 )
-                with pytest.raises(RuntimeError, match="TTL index cleanup failed"):
-                    await invoke({"_id": 3}, session=session)
+                deferred = file_backed and transactional and operation == "read"
+                await _assert_purge_fails(invoke, session, calls, deferred)
                 assert len(calls) == _TTL_DOCUMENT_COUNT
                 assert _ordered_storage(conn) == before
                 if session is not None:
                     assert session.in_transaction
-                    session.commit_transaction()
+                    if deferred:
+                        # Commit failed while staging cleanup. Roll back the
+                        # reader exactly as any caller can after this error.
+                        session.abort_transaction()
+                    else:
+                        session.commit_transaction()
                 assert not conn.in_transaction
                 assert engine._session_runtime._write_states == {}
                 monkeypatch.setattr(engine, method, original)

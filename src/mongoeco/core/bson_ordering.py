@@ -8,6 +8,7 @@ from decimal import Decimal, localcontext
 from typing import TYPE_CHECKING, Any
 
 from mongoeco.core.bson_scalars import (
+    BsonDateMillis,
     is_bson_numeric,
     normalize_utc_bson_datetime,
     numeric_comparison_decimal,
@@ -40,7 +41,8 @@ def bson_type_rank(value: Any, type_order: Mapping[type, int]) -> int:
     """Use explicit dialect ranks before recognizing numeric wrapper types."""
     if is_object_id_like(value):
         return type_order.get(ObjectId, 100)
-    rank = type_order.get(type(value))
+    bson_type = datetime.datetime if isinstance(value, BsonDateMillis) else type(value)
+    rank = type_order.get(bson_type)
     if rank is not None:
         return rank
     if document_mapping(value) is not None:
@@ -138,6 +140,8 @@ def bson_engine_key(value: Any) -> Any:
         return ("uuid", value)
     if is_object_id_like(value):
         return ("objectid", normalize_object_id(value))
+    if isinstance(value, BsonDateMillis):
+        return ("datetime_ms", value.milliseconds)
     if isinstance(value, datetime.datetime):
         return ("datetime", normalize_utc_bson_datetime(value))
     if isinstance(value, Timestamp):

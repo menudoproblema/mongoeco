@@ -37,6 +37,7 @@ from mongoeco.errors import (
     OperationFailure,
     WriteError,
 )
+from mongoeco.session_guards import transaction_statement
 from mongoeco.types import (
     BulkWriteErrorDetails,
     InsertManyResult,
@@ -97,12 +98,14 @@ async def execute_insert_many(  # noqa: PLR0913 - collection options
     errors = []
     offset = 0
     result_ids = [doc["_id"] for doc in originals]
-    try:
-        for encoded, frame in frames:
-            originals_in_frame = deepcopy(originals[offset : offset + len(frame)])
-            result_ids[offset : offset + len(frame)] = [
-                doc["_id"] for doc in originals_in_frame
-            ]
+    for encoded, frame in frames:
+        if frame is None:
+            break
+        originals_in_frame = deepcopy(originals[offset : offset + len(frame)])
+        result_ids[offset : offset + len(frame)] = [
+            doc["_id"] for doc in originals_in_frame
+        ]
+        try:
             result = await _execute_collection_frame(
                 collection,
                 frame,
@@ -112,18 +115,23 @@ async def execute_insert_many(  # noqa: PLR0913 - collection options
                 comment=encoded.get("comment"),
                 public_documents=originals_in_frame,
             )
-            inserted_count += result.count
-            if result.write_errors:
-                errors.extend(
-                    replace(error, index=offset + error.index)
-                    for error in result.write_errors
-                )
-                if ordered or (session is not None and session._transaction_aborted):
-                    break
+        except OperationFailure:
+            # Ordered frames stop at the first rejection, even for w=0.
+            if acknowledged:
+                raise
+            if ordered:
+                break
             offset += len(frame)
-    except OperationFailure:
-        if acknowledged or not ordered:
-            raise
+            continue
+        inserted_count += result.count
+        if result.write_errors:
+            errors.extend(
+                replace(error, index=offset + error.index)
+                for error in result.write_errors
+            )
+            if ordered or (session is not None and session._transaction_aborted):
+                break
+        offset += len(frame)
     if acknowledged and errors:
         message = "batch insert failed"
         raise BulkWriteError(
@@ -230,7 +238,7 @@ async def execute_insert_batch(  # noqa: PLR0913, PLR0915 - one admitted command
     inserted_count = 0
 
     def failed(index, error):
-        if session is not None and isinstance(error, DuplicateKeyError):
+        if session is not None:
             session._abort_server_transaction()
         errors.append(
             WriteErrorEntry(
@@ -341,11 +349,12 @@ async def execute_insert_batch(  # noqa: PLR0913, PLR0915 - one admitted command
             collection._notify_instrumented_insert_outcome(outcome, session=session)
 
     try:
-        while pending and (not ordered or not errors):
-            batch, offset = pending.pop()
-            await insert_batch(batch, offset)
-            if session is not None and session._transaction_aborted:
-                break
+        with transaction_statement(collection._engine, session):
+            while pending and (not ordered or not errors):
+                batch, offset = pending.pop()
+                await insert_batch(batch, offset)
+                if session is not None and session._transaction_aborted:
+                    break
     finally:
         record_insert_attempts(collection._engine, inserted_count + len(errors))
     return WriteCommandResult(count=inserted_count, write_errors=errors or None)

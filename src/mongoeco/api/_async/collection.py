@@ -146,6 +146,7 @@ from mongoeco.errors import (
     WriteError,
 )
 from mongoeco.session import ClientSession  # noqa: TC001
+from mongoeco.session_guards import check_transaction_pipeline, transaction_statement
 from mongoeco.types import (
     ArrayFilters,
     BulkWriteResult,
@@ -882,6 +883,9 @@ class AsyncCollection:
                 raise materialize_write_error(
                     error, codec_options=self._codec_options
                 ) from error
+        except OperationFailure:
+            if acknowledged:
+                raise
         return InsertOneResult(
             inserted_id=DocumentCodec.to_pymongo(original["_id"]),
             acknowledged=acknowledged,
@@ -911,7 +915,8 @@ class AsyncCollection:
         )
         original = self._prepare_insert_document(document)
         record_insert_attempts(self._engine, 1)
-        assert_valid_root_document_id(original["_id"])
+        with transaction_statement(self._engine, session):
+            assert_valid_root_document_id(original["_id"])
         doc = document_with_id_first(DocumentCodec.to_internal(deepcopy(original)))
 
         def _insert_one_profile_command() -> dict[str, object]:
@@ -1225,19 +1230,26 @@ class AsyncCollection:
             profile=self._pymongo_profile,
         )
         options = encode_operation_bson(options, codec_options=self._codec_options)
-        operation = compile_aggregate_operation(
-            DocumentCodec.to_internal(options["pipeline"]),
-            collection=self._collection_name,
-            collation=options.get("collation"),
-            hint=options.get("hint"),
-            comment=options.get("comment"),
-            max_time_ms=options.get("max_time_ms"),
-            batch_size=options.get("batch_size"),
-            allow_disk_use=options.get("allow_disk_use"),
-            let=self._normalize_let(options.get("let")),
-            dialect=self._mongodb_dialect,
-            planning_mode=self._planning_mode,
+        check_transaction_pipeline(
+            self._engine,
+            options.get("session"),
+            options["pipeline"],
+            self._mongodb_dialect,
         )
+        with transaction_statement(self._engine, options.get("session")):
+            operation = compile_aggregate_operation(
+                DocumentCodec.to_internal(options["pipeline"]),
+                collection=self._collection_name,
+                collation=options.get("collation"),
+                hint=options.get("hint"),
+                comment=options.get("comment"),
+                max_time_ms=options.get("max_time_ms"),
+                batch_size=options.get("batch_size"),
+                allow_disk_use=options.get("allow_disk_use"),
+                let=self._normalize_let(options.get("let")),
+                dialect=self._mongodb_dialect,
+                planning_mode=self._planning_mode,
+            )
         return self._build_aggregation_cursor(operation, session=options.get("session"))
 
     def find_raw_batches(

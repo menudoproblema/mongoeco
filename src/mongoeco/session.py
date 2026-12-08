@@ -365,24 +365,19 @@ class ClientSession:
             if max_commit_time_ms is None
             else max_commit_time_ms
         )
-        self._state.transaction.number += 1
-        self._state.transaction.active = True
-        self._state.transaction._server_aborted = False
-        self._state.transaction.options = TransactionOptions(
+        if not resolved_write_concern.acknowledged:
+            message = "transactions do not support unacknowledged write concern w=0"
+            raise InvalidOperation(message)
+        options = TransactionOptions(
             read_concern=resolved_read_concern,
             write_concern=resolved_write_concern,
             read_preference=resolved_read_preference,
             max_commit_time_ms=resolved_max_commit_time_ms,
         )
-        if (
-            resolved_write_concern.w is not None
-            and isinstance(resolved_write_concern.w, int)
-            and resolved_write_concern.w == 0
-        ):
-            self._state.transaction.active = False
-            self._state.transaction.number -= 1
-            self._state.transaction.options = None
-            raise InvalidOperation("transactions do not support unacknowledged write concern w=0")
+        self._state.transaction.number += 1
+        self._state.transaction.active = True
+        self._state.transaction._server_aborted = False
+        self._state.transaction.options = options
         try:
             self._run_transaction_phase("start")
         except Exception:

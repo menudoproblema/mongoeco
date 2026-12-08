@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from mongoeco.api._change_delivery import prepare_change_watch
 from mongoeco.api.operations import compile_find_operation
 from mongoeco.change_streams import (
     AsyncChangeStreamCursor,
@@ -52,6 +53,7 @@ def open_collection_change_stream(
 ) -> AsyncChangeStreamCursor:
     if session is not None:
         raise InvalidOperation("watch does not support explicit sessions")
+    prepare_change_watch(collection._runtime._engine_spi, collection._change_hub)
     return AsyncChangeStreamCursor(
         collection._change_hub,
         scope=ChangeStreamScope(db_name=collection._db_name, coll_name=collection._collection_name),

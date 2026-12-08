@@ -85,8 +85,8 @@ class CollectionRuntimeCoordinator:
             else EngineSpiAdapter(getattr(collection, "_engine", object()))
         )
         try:
-            self._engine_spi.prepare_change_delivery(
-                getattr(collection, "_change_hub", None)
+            self._engine_spi._prepare_change_delivery(
+                getattr(collection, "_change_hub", None), read_only=True
             )
         except RuntimeError:
             # Lazy clients register immediately before their first write.
@@ -97,11 +97,12 @@ class CollectionRuntimeCoordinator:
         operation_context: OperationContext | None,
         *,
         session: ClientSession | None = None,
-    ) -> None:
+    ) -> bool:
         if operation_context is not None:
             session = operation_context.session
-        prepare_change_delivery(
-            self._engine_spi, self._collection._change_hub, session=session
+        return prepare_change_delivery(
+            self._engine_spi, self._collection._change_hub,
+            session=session, read_only=True,
         )
 
     @contextmanager
@@ -110,12 +111,14 @@ class CollectionRuntimeCoordinator:
         operation_context: OperationContext | None = None,
         *,
         session: ClientSession | None = None,
+        read_only: bool = False,
     ) -> Iterator[None]:
         if operation_context is not None:
             session = operation_context.session
         with (
             change_delivery_scope(
-                self._engine_spi, self._collection._change_hub, session=session
+                self._engine_spi, self._collection._change_hub,
+                session=session, read_only=read_only,
             ),
             transaction_statement(self._collection._engine, session),
         ):
@@ -582,7 +585,11 @@ class CollectionRuntimeCoordinator:
             for item in documents
         ]
         try:
-            with self._engine_change_delivery_scope(operation_context):
+            # Batch preflight may reject an untouched frame. Its caller owns
+            # statement failure once it can identify the first failed item.
+            with change_delivery_scope(
+                self._engine_spi, self._collection._change_hub, session=session
+            ):
                 return await self._engine_spi.insert_many_outcomes(
                     self._collection._db_name,
                     self._collection._collection_name,
@@ -646,16 +653,17 @@ class CollectionRuntimeCoordinator:
         operation_context: OperationContext,
     ) -> ReadSnapshot:
         """One lazy read boundary, including foreign aggregation collections."""
-        self._prepare_engine_change_delivery(operation_context)
+        prepared = self._prepare_engine_change_delivery(operation_context)
         snapshot = self._engine_spi.open_read_snapshot(
             self._collection._db_name,
             collection_name,
             semantics,
             operation_context=operation_context,
         )
-        snapshot._set_first_read_callback(
-            lambda: self._dispatch_engine_changes(operation_context)
-        )
+        if prepared:
+            snapshot._set_first_read_callback(
+                lambda: self._dispatch_engine_changes(operation_context)
+            )
         return snapshot
 
     async def engine_get_document(
@@ -665,7 +673,7 @@ class CollectionRuntimeCoordinator:
         projection: Projection | None,
         operation_context: OperationContext,
     ) -> Document | None:
-        with self._engine_change_delivery_scope(operation_context):
+        with self._engine_change_delivery_scope(operation_context, read_only=True):
             return await self._engine_spi.get_document(
                 self._collection._db_name,
                 self._collection._collection_name,
@@ -756,7 +764,7 @@ class CollectionRuntimeCoordinator:
             operation,
             dialect=self._collection._mongodb_dialect,
         )
-        with self._engine_change_delivery_scope(operation.context):
+        with self._engine_change_delivery_scope(operation.context, read_only=True):
             count = await self._engine_spi.count_documents(
                 self._collection._db_name,
                 self._collection._collection_name,

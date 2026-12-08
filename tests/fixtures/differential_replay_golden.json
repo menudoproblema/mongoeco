@@ -742,6 +742,386 @@
       "ordered"
     ],
     "insert_rejects_root_array_id": "error",
+    "transaction_statement_effects": {
+      "ordered": {
+        "statement": [
+          "BulkWriteError",
+          [
+            [
+              1,
+              121
+            ]
+          ],
+          1
+        ],
+        "next": [
+          "OperationFailure",
+          251
+        ],
+        "commit": [
+          "OperationFailure",
+          251
+        ],
+        "visible": 0,
+        "rows": 3,
+        "index": true
+      },
+      "unordered": {
+        "statement": [
+          "BulkWriteError",
+          [
+            [
+              1,
+              121
+            ]
+          ],
+          1
+        ],
+        "next": [
+          "OperationFailure",
+          251
+        ],
+        "commit": [
+          "OperationFailure",
+          251
+        ],
+        "visible": 0,
+        "rows": 3,
+        "index": true
+      },
+      "singleton": {
+        "statement": [
+          "BulkWriteError",
+          [
+            [
+              0,
+              121
+            ]
+          ],
+          0
+        ],
+        "next": [
+          "OperationFailure",
+          251
+        ],
+        "commit": [
+          "OperationFailure",
+          251
+        ],
+        "visible": 0,
+        "rows": 3,
+        "index": true
+      },
+      "divide": {
+        "statement": [
+          "OperationFailure",
+          2
+        ],
+        "next": [
+          "OperationFailure",
+          251
+        ],
+        "commit": [
+          "OperationFailure",
+          251
+        ],
+        "visible": 0,
+        "rows": 3,
+        "index": true
+      },
+      "later_batch": {
+        "statement": [
+          "OperationFailure",
+          2
+        ],
+        "next": [
+          "OperationFailure",
+          251
+        ],
+        "commit": [
+          "OperationFailure",
+          251
+        ],
+        "visible": 0,
+        "rows": 3,
+        "index": true
+      },
+      "convert": {
+        "statement": [
+          "OperationFailure",
+          241
+        ],
+        "next": [
+          "OperationFailure",
+          251
+        ],
+        "commit": [
+          "OperationFailure",
+          251
+        ],
+        "visible": 0,
+        "rows": 3,
+        "index": true
+      },
+      "out": {
+        "statement": [
+          "OperationFailure",
+          263
+        ],
+        "next": [
+          "OperationFailure",
+          251
+        ],
+        "commit": [
+          "OperationFailure",
+          251
+        ],
+        "visible": 0,
+        "rows": 3,
+        "index": true
+      },
+      "array_id": {
+        "statement": [
+          "WriteError",
+          53
+        ],
+        "next": [
+          "OperationFailure",
+          251
+        ],
+        "commit": [
+          "OperationFailure",
+          251
+        ],
+        "visible": 0,
+        "rows": 3,
+        "index": true
+      },
+      "upsert_id": {
+        "statement": [
+          "WriteError",
+          66
+        ],
+        "next": [
+          "OperationFailure",
+          251
+        ],
+        "commit": [
+          "OperationFailure",
+          251
+        ],
+        "visible": 0,
+        "rows": 3,
+        "index": true
+      },
+      "stage_shape": {
+        "statement": [
+          "OperationFailure",
+          40323
+        ],
+        "next": [
+          "ok"
+        ],
+        "commit": [
+          "ok"
+        ],
+        "visible": 2,
+        "rows": 3,
+        "index": true
+      },
+      "raw_stage_shape": {
+        "statement": [
+          "OperationFailure",
+          40323
+        ],
+        "next": [
+          "ok"
+        ],
+        "commit": [
+          "ok"
+        ],
+        "visible": 2,
+        "rows": 3,
+        "index": true
+      },
+      "late_stage_shape": {
+        "statement": [
+          "OperationFailure",
+          40323
+        ],
+        "next": [
+          "ok"
+        ],
+        "commit": [
+          "ok"
+        ],
+        "visible": 2,
+        "rows": 3,
+        "index": true
+      },
+      "stage_name": {
+        "statement": [
+          "OperationFailure",
+          40324
+        ],
+        "next": [
+          "ok"
+        ],
+        "commit": [
+          "ok"
+        ],
+        "visible": 2,
+        "rows": 3,
+        "index": true
+      },
+      "stage_argument": {
+        "statement": [
+          "OperationFailure",
+          5107201
+        ],
+        "next": [
+          "OperationFailure",
+          251
+        ],
+        "commit": [
+          "OperationFailure",
+          251
+        ],
+        "visible": 0,
+        "rows": 3,
+        "index": true
+      },
+      "missing_documents": {
+        "statement": [
+          "OperationFailure",
+          40414
+        ],
+        "next": [
+          "ok"
+        ],
+        "commit": [
+          "ok"
+        ],
+        "visible": 2,
+        "rows": 3,
+        "index": true
+      },
+      "missing_documents_bad_order": {
+        "statement": [
+          "OperationFailure",
+          14
+        ],
+        "next": [
+          "ok"
+        ],
+        "commit": [
+          "ok"
+        ],
+        "visible": 2,
+        "rows": 3,
+        "index": true
+      },
+      "insert_shape": {
+        "statement": [
+          "OperationFailure",
+          14
+        ],
+        "next": [
+          "ok"
+        ],
+        "commit": [
+          "ok"
+        ],
+        "visible": 2,
+        "rows": 3,
+        "index": true
+      },
+      "insert_item": {
+        "statement": [
+          "reply",
+          [
+            [
+              0,
+              53
+            ]
+          ],
+          0
+        ],
+        "next": [
+          "OperationFailure",
+          251
+        ],
+        "commit": [
+          "OperationFailure",
+          251
+        ],
+        "visible": 0,
+        "rows": 3,
+        "index": true
+      },
+      "distinct": {
+        "statement": [
+          "OperationFailure",
+          2
+        ],
+        "next": [
+          "OperationFailure",
+          251
+        ],
+        "commit": [
+          "OperationFailure",
+          251
+        ],
+        "visible": 0,
+        "rows": 3,
+        "index": true
+      },
+      "empty_command": {
+        "statement": [
+          "StopIteration",
+          null
+        ],
+        "next": [
+          "ok"
+        ],
+        "commit": [
+          "ok"
+        ],
+        "visible": 2,
+        "rows": 3,
+        "index": true
+      },
+      "drop_command": {
+        "statement": [
+          "OperationFailure",
+          263
+        ],
+        "next": [
+          "ok"
+        ],
+        "commit": [
+          "ok"
+        ],
+        "visible": 2,
+        "rows": 3,
+        "index": true
+      },
+      "rename_command": {
+        "statement": [
+          "OperationFailure",
+          263
+        ],
+        "next": [
+          "ok"
+        ],
+        "commit": [
+          "ok"
+        ],
+        "visible": 2,
+        "rows": 3,
+        "index": true
+      }
+    },
     "transaction_failure_states": {
       "inc": {
         "first": [

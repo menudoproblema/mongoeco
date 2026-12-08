@@ -104,6 +104,25 @@ class _WriteResult:
             raise InvalidOperation(message)
         return object.__getattribute__(self, name)
 
+    def __eq__(self, other):
+        if type(self) is not type(other):
+            return NotImplemented
+        if not self.acknowledged or not other.acknowledged:
+            return self is other
+        return self._comparison_fields() == other._comparison_fields()
+
+    def _comparison_fields(self):
+        return tuple(getattr(self, f.name) for f in fields(self))
+
+    def __hash__(self):
+        if not self.acknowledged:
+            return object.__hash__(self)
+        return hash(self._comparison_fields())
+
+    def __copy__(self):
+        values = {f.name: object.__getattribute__(self, f.name) for f in fields(self)}
+        return type(self)(**values)
+
     def __repr__(self):
         if self.acknowledged:
             values = ", ".join(
@@ -128,7 +147,7 @@ _REPLY_FIELDS = frozenset(
 )
 
 
-@dataclass(frozen=True, slots=True, repr=False)
+@dataclass(frozen=True, slots=True, repr=False, eq=False)
 class UpdateResult[T](_WriteResult):
     matched_count: int
     modified_count: int
@@ -143,13 +162,13 @@ class UpdateResult[T](_WriteResult):
             object.__setattr__(self, "did_upsert", True)
 
 
-@dataclass(frozen=True, slots=True, repr=False)
+@dataclass(frozen=True, slots=True, repr=False, eq=False)
 class DeleteResult(_WriteResult):
     deleted_count: int
     acknowledged: bool = True
 
 
-@dataclass(frozen=True, slots=True, repr=False)
+@dataclass(frozen=True, slots=True, repr=False, eq=False)
 class BulkWriteResult[T](_WriteResult):
     inserted_count: int
     matched_count: int

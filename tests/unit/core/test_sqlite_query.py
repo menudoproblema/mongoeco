@@ -203,7 +203,7 @@ class SQLiteQueryTranslationTests(unittest.TestCase):
             _translate_json_each_value_plan(
                 RegexCondition('value', '^Ada$', '')
             ),
-            ("json_each.type = 'text' AND json_each.value = ?", ['Ada']),
+            ("json_each.type = 'text' AND json_each.value IN (?, ?)", ['Ada', 'Ada\n']),
         )
         self.assertIsNone(
             _translate_json_each_value_plan(
@@ -249,8 +249,8 @@ class SQLiteQueryTranslationTests(unittest.TestCase):
                 RegexCondition('value', '^Ada', '')
             ),
             (
-                "json_each.type = 'text' AND substr(json_each.value, 1, length(?)) = ?",
-                ['Ada', 'Ada'],
+                "json_each.type = 'text' AND instr(json_each.value, ?) = 1",
+                ['Ada'],
             ),
         )
         self.assertEqual(
@@ -258,8 +258,12 @@ class SQLiteQueryTranslationTests(unittest.TestCase):
                 RegexCondition('value', 'Ada$', '')
             ),
             (
-                "json_each.type = 'text' AND substr(json_each.value, -length(?)) = ?",
-                ['Ada', 'Ada'],
+                (
+                    "json_each.type = 'text' AND "
+                    "(substr(CAST(json_each.value AS BLOB), -length(?)) = ? "
+                    "OR substr(CAST(json_each.value AS BLOB), -length(?)) = ?)"
+                ),
+                [b'Ada', b'Ada', b'Ada\n', b'Ada\n'],
             ),
         )
         self.assertEqual(
@@ -520,7 +524,7 @@ class SQLiteQueryTranslationTests(unittest.TestCase):
         self.assertIn(
             "json_type(document, '$.value') IN ('true', 'false')", sql
         )
-        self.assertIn("= 'datetime'", sql)
+        self.assertIn("IN ('datetime', 'datetime_ms')", sql)
         self.assertIn("json_type(document, '$.value') = 'null'", sql)
         self.assertIn('BETWEEN -2147483648 AND 2147483647', sql)
         self.assertIn('> 2147483647', sql)

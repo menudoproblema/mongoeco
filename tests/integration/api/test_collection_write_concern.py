@@ -1,5 +1,7 @@
 """Public session and local admission rules for unacknowledged writes."""
 
+import copy
+
 import pytest
 
 from mongoeco import MongoClient
@@ -56,3 +58,27 @@ def test_unacknowledged_options_are_checked_before_writes(dialect):
                 _ = result.did_upsert
             assert repr(result) == "UpdateResult(acknowledged=False)"
             assert coll.find_one(0)["v"] == 1
+
+
+@pytest.mark.parametrize("engine", [MemoryEngine, SQLiteEngine])
+def test_acknowledged_results_preserve_value_comparison_and_dict_lookup(engine):
+    with MongoClient(engine()) as client:
+        coll = client.db.rows
+        coll.insert_many([{"_id": 1}, {"_id": 2}])
+        first = coll.update_one({"_id": 1}, {"$set": {"seen": True}})
+        equal = coll.update_one({"_id": 2}, {"$set": {"seen": True}})
+        unchanged = coll.update_one({"_id": 1}, {"$set": {"seen": True}})
+        deletion = coll.delete_one({"_id": 1})
+
+        assert first.acknowledged
+        assert equal.acknowledged
+        assert first is not equal
+        assert first == equal
+        assert {first: "updated"}[equal] == "updated"
+        assert unchanged != first
+        assert deletion != first
+        assert {deletion: "deleted"}[copy.copy(deletion)] == "deleted"
+        bulk = coll.bulk_write([InsertOne({"_id": 3})])
+        assert bulk == copy.copy(bulk)
+        with pytest.raises(TypeError, match="unhashable"):
+            hash(bulk)

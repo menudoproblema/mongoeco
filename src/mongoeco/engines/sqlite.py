@@ -31,9 +31,8 @@ from mongoeco.api.operations import (
 from mongoeco.compat import (
     MONGODB_DIALECT_70,
     MongoDialect,
-    MongoDialect70,
-    MongoDialect80,
 )
+from mongoeco.compat.base import uses_builtin_comparison
 from mongoeco.core.aggregation.cost import AggregationCostPolicy
 from mongoeco.core.aggregation.spill import AggregationSpillPolicy
 from mongoeco.core.bson_ordering import (
@@ -1176,7 +1175,7 @@ class SQLiteEngine(AsyncStorageEngine):
         self._session_runtime.rollback_write(conn, context)
 
     def _dialect_requires_python_fallback(self, dialect: MongoDialect) -> bool:
-        return type(dialect) not in (MongoDialect70, MongoDialect80)
+        return not uses_builtin_comparison(dialect)
 
     _coerce_ttl_datetime = staticmethod(coerce_ttl_datetime)
 
@@ -1265,11 +1264,18 @@ class SQLiteEngine(AsyncStorageEngine):
         if not ttl_indexes:
             return 0
         collection_id = self._lookup_collection_id(conn, db_name, coll_name)
-        if collection_id is None:
-            return 0
-        candidate_storage_keys = self._scheduled_expirations(conn, collection_id, now)
+        candidate_storage_keys = (
+            self._scheduled_expirations(conn, collection_id, now)
+            if collection_id is not None else []
+        )
         if not candidate_storage_keys:
             return 0
+        if defer_if_busy and self._session_runtime.defer_reader_purge(
+            context, db_name, coll_name, now,
+        ):
+            # A transactional reader cannot collect TTL garbage without
+            # upgrading its snapshot to the single WAL writer.
+            return None
         removed = 0
         with ExitStack() as owner:
             scope = self._write_scope(conn, context)
@@ -1655,23 +1661,22 @@ class SQLiteEngine(AsyncStorageEngine):
     ) -> dict[str, Document]:
         if not storage_keys:
             return {}
-        placeholders = ", ".join("?" for _ in storage_keys)
         conn = self._require_connection()
-        cursor = conn.execute(
-            f"""
-            SELECT storage_key, document
-            FROM documents
-            WHERE db_name = ? AND coll_name = ? AND storage_key IN ({placeholders})
-            """,
-            (db_name, coll_name, *storage_keys),
-        )
-        try:
-            return {
-                storage_key: self._deserialize_document(document)
-                for storage_key, document in cursor
-            }
-        finally:
-            cursor.close()
+        budget = conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+        if len(storage_keys) + 2 <= budget:
+            marks = ", ".join("?" for _ in storage_keys)
+            predicate = f"db_name=? AND coll_name=? AND storage_key IN ({marks})"
+            params = (db_name, coll_name, *storage_keys)
+        else:
+            # One bound document includes the namespace and every candidate key.
+            predicate = (
+                "db_name=json_extract(?1,'$[0]') AND coll_name=json_extract(?1,'$[1]') "
+                "AND storage_key IN (SELECT value FROM json_each(?1,'$[2]'))"
+            )
+            params = (json.dumps([db_name, coll_name, storage_keys]),)
+        sql = f"SELECT storage_key, document FROM documents WHERE {predicate}"  # noqa: S608
+        with closing(conn.execute(sql, params)) as cursor:
+            return {key: self._deserialize_document(raw) for key, raw in cursor}
 
     def _build_select_sql(
         self,
@@ -2968,7 +2973,7 @@ class SQLiteEngine(AsyncStorageEngine):
                     field,
                     (
                         "int32", "int64", "double", "decimal",
-                        "decimal128", "decimal128_public",
+                        "decimal128", "decimal128_public", "datetime_ms",
                     ),
                 )
                 for field in self._plan_fields(plan)
@@ -4697,7 +4702,13 @@ class SQLiteEngine(AsyncStorageEngine):
                     "SQLite data transaction"
                 )
                 raise InvalidOperation(message)
-            yield conn
+            inherited_transaction = conn.in_transaction
+            try:
+                yield conn
+            except BaseException:
+                if not inherited_transaction and conn.in_transaction:
+                    conn.rollback()
+                raise
 
     def register_change_consumer(
         self,
@@ -4709,32 +4720,69 @@ class SQLiteEngine(AsyncStorageEngine):
         if not durable:
             self._ensure_ephemeral_registration_heartbeat()
         with self._change_delivery_storage(
-            allow_transactional_registration=True,
+            allow_transactional_registration=True
         ) as conn:
-            was_in_transaction = conn.in_transaction
-            checkpoint = _sqlite_reusable_consumer_checkpoint(
+            checkpoint = self._persist_change_consumer(
+                conn, consumer_id, initial_checkpoint, durable=durable
+            )
+        with self._lock:
+            self._change_outbox_checkpoints[consumer_id] = checkpoint
+            self._registered_change_consumers[consumer_id] = durable
+        return checkpoint
+
+    def _registered_read_consumer(self, consumer_id, *, initial_checkpoint, durable):
+        with self._change_delivery_storage(
+            allow_transactional_registration=True
+        ) as conn:
+            return _sqlite_reusable_consumer_checkpoint(
+                conn, consumer_id, initial_checkpoint=initial_checkpoint,
+                durable=durable, owner_instance=self._change_dispatch_owner,
+            )
+
+    def _register_transaction_change_consumer(
+        self, session, consumer_id, *, initial_checkpoint, durable
+    ):
+        # A control-connection commit would invalidate the writer's read snapshot.
+        with self._lock:
+            txn = self._session_runtime._transactions[session.session_id]
+            conn = self._require_connection(session)
+            with self._bind_connection(conn), self._write_scope(conn, session):
+                checkpoint = self._persist_change_consumer(
+                    conn, consumer_id, initial_checkpoint, durable=durable
+                )
+            txn.provisional_consumers[consumer_id] = checkpoint
+
+    def _provisional_change_checkpoint(self, consumer_id):
+        with self._lock:
+            for txn in self._session_runtime._transactions.values():
+                if consumer_id in txn.provisional_consumers:
+                    return txn.provisional_consumers[consumer_id]
+        return None
+
+    def _persist_change_consumer(
+        self, conn, consumer_id, initial_checkpoint, *, durable
+    ) -> int:
+        was_in_transaction = conn.in_transaction
+        checkpoint = _sqlite_reusable_consumer_checkpoint(
+            conn,
+            consumer_id,
+            initial_checkpoint=initial_checkpoint,
+            durable=durable,
+            owner_instance=self._change_dispatch_owner,
+        )
+        if checkpoint is None:
+            checkpoint = _sqlite_register_consumer(
                 conn,
                 consumer_id,
                 initial_checkpoint=initial_checkpoint,
                 durable=durable,
-                owner_instance=self._change_dispatch_owner,
+                owner_instance=(None if durable else self._change_dispatch_owner),
+                ephemeral_ttl_seconds=(
+                    None if durable else _EPHEMERAL_CHANGE_CONSUMER_TTL_SECONDS
+                ),
             )
-            if checkpoint is None:
-                checkpoint = _sqlite_register_consumer(
-                    conn,
-                    consumer_id,
-                    initial_checkpoint=initial_checkpoint,
-                    durable=durable,
-                    owner_instance=(None if durable else self._change_dispatch_owner),
-                    ephemeral_ttl_seconds=(
-                        None if durable else _EPHEMERAL_CHANGE_CONSUMER_TTL_SECONDS
-                    ),
-                )
-                if not was_in_transaction:
-                    conn.commit()
-        with self._lock:
-            self._change_outbox_checkpoints[consumer_id] = checkpoint
-            self._registered_change_consumers[consumer_id] = durable
+            if not was_in_transaction:
+                conn.commit()
         return checkpoint
 
     def _ensure_ephemeral_registration_heartbeat(self) -> None:
@@ -6028,6 +6076,7 @@ class SQLiteEngine(AsyncStorageEngine):
             and semantics.sort is None
             and semantics.skip == 0
             and semantics.limit == 1
+            and uses_builtin_comparison(semantics.dialect)
             and semantics.collation is None
             and isinstance(semantics.query_plan, EqualsCondition)
             and "." not in semantics.query_plan.field

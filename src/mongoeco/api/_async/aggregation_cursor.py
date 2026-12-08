@@ -107,7 +107,7 @@ from mongoeco.core.server_errors import (
 from mongoeco.engines.adapter import EngineSpiAdapter
 from mongoeco.errors import DuplicateKeyError, OperationFailure, WriteError
 from mongoeco.session import ClientSession
-from mongoeco.session_guards import ensure_session_can_use_engine
+from mongoeco.session_guards import ensure_session_can_use_engine, transaction_statement
 from mongoeco.types import (
     AggregateExplanation,
     Document,
@@ -288,7 +288,8 @@ class AsyncAggregationCursor:
             return await self._next_source_document()
 
         try:
-            batch = await self._response_reader.read(pull, maximum, initial=initial)
+            with transaction_statement(self._collection._engine, self._session):
+                batch = await self._response_reader.read(pull, maximum, initial=initial)
             if (
                 self._response_rows.source_eof
                 and self._response_reader._pending is None

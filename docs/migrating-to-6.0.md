@@ -28,6 +28,8 @@ un campo almacenado con ese nombre. Los pasajes quedan en `highlights`.
 
 El catálogo de intercambio de 6.0 usa el pin `org.mongoeco:mongodb@3.0.0`.
 Para requisitos externos, adopta los perfiles y el snapshot de la misma versión.
+Para actualizar el catálogo, el snapshot y los perfiles juntos, consulta la
+[adopción del catálogo CXP 3.0.0](cxp-exchange.md#catalog-300-adoption).
 La instalación base mantiene CXP, su intercambio y las demás dependencias.
 Puedes verificar las migraciones de colección y del proveedor con
 `python -m pytest tests/integration/api/test_search_regressions.py tests/unit/core/test_search_execution.py`.
@@ -99,3 +101,44 @@ if result.acknowledged:
 Para recibir el documento de `find_one_and_update`, usa una colección con
 `WriteConcern(w=1)`. Con `w=0` el retorno público es `None` incluso cuando se
 ha realizado el cambio. [Contrato de escritura](../COMPATIBILITY.md#frontera-bson-publica)
+
+
+Un error de validación de documento dentro de un lote transaccional se comunica
+en la llamada a `insert_many`. Al procesar un cursor de agregación, un error de
+ejecución también puede surgir durante la iteración. Maneja la excepción al
+consumir el cursor y reinicia la transacción si el servidor la ha abortado.
+Un rechazo 263 indica que la operación solicitada está prohibida en esa
+transacción. El estado posterior depende del comando.
+
+MongoEco permite `collection.drop(session=s)` y `collection.rename(nombre, session=s)`
+en sus colecciones nativas de Memory y SQLite como extensión local. El cambio
+de catálogo resulta visible a otros clientes al confirmar y se deshace al
+abortar. Con PyMongo y un replica set MongoDB, esos métodos envían los comandos
+`drop` y `renameCollection`. El servidor los rechaza con el código 263 y permite
+continuar la transacción. MongoEco reproduce ese rechazo al invocar los comandos
+mediante `database.command` o el protocolo wire.
+
+## Fechas BSON fuera del rango de Python
+
+El motor conserva los milisegundos con signo de las fechas que genera una
+conversión, incluso si representan un año fuera del rango de `datetime`.
+Para leer uno de esos valores con el códec predeterminado, proyecta los
+milisegundos en el servidor local antes de materializar el documento en Python.
+
+```python
+row = next(iter(records.aggregate([
+    {"$match": {"_id": record_id}},
+    {"$project": {"_id": 0, "millis": {"$toLong": "$date"}}},
+])))
+```
+
+Una lectura directa de una fecha fuera del rango de `datetime` produce
+`InvalidBSON` con el códec predeterminado. En una proyección, `$toString`
+admite años UTC de cuatro cifras, incluido el año bisiesto `0000`. Fuera
+de ese intervalo, el formato de fecha produce el error 18537. Ese error
+también llega al llamador si se utiliza `$convert` con `onError`.
+
+Para una fecha fuera del calendario de Python, MongoEco admite aritmética en
+milisegundos, segundos, minutos y horas UTC dentro del intervalo BSON. Las
+operaciones que necesitan un calendario fuera del dominio admitido, como
+sumar meses, producen el error 241.

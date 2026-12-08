@@ -5,6 +5,7 @@ import sqlite3
 import time
 import uuid
 
+from datetime import UTC
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import partial
@@ -147,6 +148,7 @@ class _SQLiteSearchRuntimeEngine(Protocol):
         *,
         name: str | None = None,
     ) -> list[tuple[SearchIndexDefinition, str | None, float | None]]: ...
+    def _expired_keys_in_read_view(self, conn, db_name, coll_name, now) -> set[str]: ...
     def _require_connection(
         self,
         context: ClientSession | None = None,
@@ -554,6 +556,24 @@ def ensure_search_backend_sync(
         conn.commit()
     engine._ensured_search_backends.add(resolved_physical_name)
     return resolved_physical_name
+
+
+def _read_search_backend(engine, conn, definition, physical_name):
+    """Use a committed FTS table without rebuilding it inside a reader."""
+    if definition.index_type == "vectorSearch" or (
+        physical_name and engine._sqlite_table_exists(conn, physical_name)
+    ):
+        return physical_name
+    # Older databases without an FTS table can still use the semantic scan.
+    return None
+
+
+def _expired_search_keys(engine, conn, db_name, coll_name, operation_context):
+    if operation_context is None:
+        return set()
+    return engine._expired_keys_in_read_view(
+        conn, db_name, coll_name, operation_context.expressions.now.replace(tzinfo=UTC),
+    )
 
 
 def _load_candidate_documents(
@@ -1273,13 +1293,19 @@ def ensure_vector_search_backend_sync(
     definition: SearchIndexDefinition,
     physical_name: str,
     path: str,
+    hidden: set[str] | None = None,
 ) -> SQLiteVectorBackendState:
     if isinstance(conn, SQLiteConnection) and engine._path != ":memory:":
         conn.refresh_vector_validity()
     cache_key = (physical_name, path)
     collection_version = engine._search_backend_version(db_name, coll_name)
+    expired_keys = hidden or frozenset()
     cached = engine._vector_search_backends.get(cache_key)
-    if cached is not None and cached.collection_version == collection_version:
+    if (
+        cached is not None
+        and cached.expired_storage_keys == expired_keys
+        and cached.collection_version == collection_version
+    ):
         return cached
     state = build_sqlite_vector_backend(
         db_name=db_name,
@@ -1288,7 +1314,12 @@ def ensure_vector_search_backend_sync(
         physical_name=physical_name,
         path=path,
         collection_version=collection_version,
-        documents=list(engine._load_documents(db_name, coll_name)),
+        expired_storage_keys=frozenset(expired_keys),
+        documents=[
+            (key, document)
+            for key, document in engine._load_documents(db_name, coll_name)
+            if key not in expired_keys
+        ],
     )
     engine._vector_search_backends[cache_key] = state
     return state
@@ -1525,6 +1556,7 @@ def exact_vector_hits_sync(
     skip_query_filter_match: bool = False,
     skip_downstream_filter_match: bool = False,
     residuals=None,
+    hidden: set[str] | None = None,
 ) -> list[tuple[float, Document]]:
     predicate = partial(
         _lazy_filter_predicate,
@@ -1554,7 +1586,9 @@ def exact_vector_hits_sync(
         ]
     else:
         documents = engine._load_documents(db_name, coll_name)
-    for _, document in documents:
+    for key, document in documents:
+        if hidden and key in hidden:
+            continue
         if (
             not skip_query_filter_match
             and query.filter_spec is not None
@@ -1792,12 +1826,13 @@ def execute_sqlite_search_query(
         if operation_context is not None
         else None,
     )
+    hidden = _expired_search_keys(
+        engine, conn, db_name, coll_name, operation_context,
+    )
     downstream_matches = predicate(downstream_filter_spec)
-    resolved_physical_name = ensure_search_backend_sync(
+    resolved_physical_name = _read_search_backend(
         engine,
         conn,
-        db_name,
-        coll_name,
         definition,
         physical_name,
     )
@@ -1828,6 +1863,7 @@ def execute_sqlite_search_query(
                 definition,
                 resolved_physical_name,
                 query.path,
+                hidden,
             )
             prefilter_supported = supports_mql_candidate_prefilter(operation_context)
             vector_filter_storage_keys, vector_filter_description = (
@@ -1944,6 +1980,7 @@ def execute_sqlite_search_query(
             downstream_filter_spec=downstream_filter_spec,
             operation_context=operation_context,
             residuals=residuals,
+            hidden=hidden,
             skip_query_filter_match=bool(
                 query.filter_spec is None
                 or (vector_filter_storage_keys is not None and query_prefilter_exact),
@@ -1973,7 +2010,6 @@ def execute_sqlite_search_query(
         if (
             operation_context is None
             or operation_context.session is not None
-            or conn.in_transaction
             or resolved_physical_name is None
         ):
             return materialize_search_document(document, definition)
@@ -2058,6 +2094,15 @@ def execute_sqlite_search_query(
                     downstream_filter_description
                     and downstream_filter_description.get("exact"),
                 )
+    if candidate_storage_keys is not None:
+        if hidden:
+            candidate_storage_keys = [
+                key for key in candidate_storage_keys if key not in hidden
+            ]
+        if (
+            downstream_filter_storage_keys is not None
+            and not isinstance(query, SearchCompoundQuery)
+        ):
             candidate_storage_keys, _topk_prefilter = (
                 _prune_candidate_storage_keys_for_topk(
                     engine,
@@ -2072,7 +2117,6 @@ def execute_sqlite_search_query(
                     should_candidates=compound_should_candidates,
                 )
             )
-    if candidate_storage_keys is not None:
         if not candidate_storage_keys:
             return []
         if candidate_exact:
@@ -2200,7 +2244,8 @@ def execute_sqlite_search_query(
 
     documents = [
         (document, definition, materialized_search_document)
-        for _, document in engine._load_documents(db_name, coll_name)
+        for storage_key, document in engine._load_documents(db_name, coll_name)
+        if storage_key not in hidden
         if downstream_filter_spec is None or downstream_matches(document)
         if (
             materialized_search_document := materialize_search_document(
@@ -2244,7 +2289,7 @@ def search_documents_sync(
     conn = engine._require_connection(context)
     with (
         engine._bind_connection(conn),
-        sqlite_read_scope(conn if operator == "$vectorSearch" else None),
+        sqlite_read_scope(conn),
     ):
         return _sqlite_search_documents(
             db_name=db_name,
@@ -2344,13 +2389,14 @@ def collect_search_metadata_pushdown_sync(
             ready=ready,
             enforce_ready=True,
         )
-        resolved_physical_name = ensure_search_backend_sync(
+        resolved_physical_name = _read_search_backend(
             engine,
             conn,
-            db_name,
-            coll_name,
             definition,
             physical_name,
+        )
+        hidden = _expired_search_keys(
+            engine, conn, db_name, coll_name, request.operation_context,
         )
         candidate_limit = None
         if (
@@ -2378,12 +2424,22 @@ def collect_search_metadata_pushdown_sync(
                 physical_name=resolved_physical_name,
                 query=query,
                 definition=definition,
-                limit=candidate_limit,
+                # Every hidden key could precede the threshold. This bound
+                # leaves enough room while avoiding a full population scan.
+                limit=(
+                    candidate_limit + len(hidden)
+                    if candidate_limit is not None
+                    else None
+                ),
             )
         )
         if candidate_keys is None or not candidate_exact:
             return None
 
+        if hidden:
+            candidate_keys = [key for key in candidate_keys if key not in hidden]
+            if candidate_limit is not None:
+                candidate_keys = candidate_keys[:candidate_limit]
         count_value = len(candidate_keys)
         count_result = None
         if options.count is not None:
@@ -2583,8 +2639,11 @@ def explain_search_documents_sync(
     conn = engine._require_connection(context)
     with (
         engine._bind_connection(conn),
-        sqlite_read_scope(conn if operator == "$vectorSearch" else None),
+        sqlite_read_scope(conn),
     ):
+        hidden = _expired_search_keys(
+            engine, conn, db_name, coll_name, operation_context,
+        )
         rows = engine._load_search_index_rows(
             db_name,
             coll_name,
@@ -2602,11 +2661,9 @@ def explain_search_documents_sync(
             backend_materialized=False,
         )
         if is_text_search_query(query):
-            resolved_physical_name = ensure_search_backend_sync(
+            resolved_physical_name = _read_search_backend(
                 engine,
                 conn,
-                db_name,
-                coll_name,
                 definition,
                 physical_name,
             )
@@ -2682,6 +2739,10 @@ def explain_search_documents_sync(
                             downstream_filter_description
                             and downstream_filter_description.get("exact"),
                         )
+            if hidden and candidate_storage_keys:
+                candidate_storage_keys = [
+                    key for key in candidate_storage_keys if key not in hidden
+                ]
             candidate_count_before_topk = (
                 len(candidate_storage_keys)
                 if candidate_storage_keys is not None
@@ -2722,11 +2783,9 @@ def explain_search_documents_sync(
                     physical_name=decision.physical_name,
                 )
         elif isinstance(query, SearchVectorQuery):
-            resolved_physical_name = ensure_search_backend_sync(
+            resolved_physical_name = _read_search_backend(
                 engine,
                 conn,
-                db_name,
-                coll_name,
                 definition,
                 physical_name,
             )
@@ -2739,6 +2798,7 @@ def explain_search_documents_sync(
                     definition,
                     resolved_physical_name,
                     query.path,
+                    hidden,
                 )
                 if not supports_mql_candidate_prefilter(operation_context):
                     vector_filter_storage_keys, vector_filter_description = None, None
@@ -2836,6 +2896,20 @@ def explain_search_documents_sync(
                 operation_context=operation_context,
             )
             candidates_evaluated = evaluated_count
+        if is_text_search_query(query) and ready:
+            matched_documents = search_documents_sync(
+                engine,
+                db_name,
+                coll_name,
+                operator,
+                spec,
+                max_time_ms,
+                context,
+                None,
+                downstream_filter_spec,
+                search_query_for_counting(query),
+                operation_context,
+            )
     vector_filter_mode = (
         _vector_filter_mode(query.filter_spec, vector_filter_description)
         if isinstance(query, SearchVectorQuery)
@@ -3024,20 +3098,6 @@ def explain_search_documents_sync(
         if isinstance(query, SearchVectorQuery)
         else None
     )
-    if is_text_search_query(query) and ready:
-        matched_documents = search_documents_sync(
-            engine,
-            db_name,
-            coll_name,
-            operator,
-            spec,
-            max_time_ms,
-            context,
-            None,
-            downstream_filter_spec,
-            search_query_for_counting(query),
-            operation_context,
-        )
 
     observed_match_count = (
         len(matched_documents)

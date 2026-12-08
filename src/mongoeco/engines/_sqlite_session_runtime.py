@@ -5,6 +5,7 @@ import sqlite3
 from concurrent.futures import Future
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from mongoeco.core.server_errors import transaction_write_conflict
 from mongoeco.engines._sqlite_runtime import SQLiteCacheState
@@ -21,6 +22,10 @@ class SQLiteWriterPendingError(Exception):
         self.timeout_ms = timeout_ms
 
 
+if TYPE_CHECKING:
+    from datetime import datetime
+
+
 @dataclass(slots=True)
 class _WriteState:
     # None represents an owned outer transaction, names represent savepoints.
@@ -33,6 +38,8 @@ class _Transaction:
     session: ClientSession
     connection: sqlite3.Connection
     dedicated: bool
+    provisional_consumers: dict[str, int] = field(default_factory=dict)
+    pending_expirations: dict[tuple[str, str], datetime] = field(default_factory=dict)
     attempted_write: bool = False
     finished: Future[None] = field(default_factory=Future)
 
@@ -158,6 +165,35 @@ class SQLiteSessionRuntime:
             self._engine._mvcc_version += 1
             self.sync_session_state(session, transaction_active=True)
 
+    def defer_reader_purge(self, session, db_name, coll_name, now) -> bool:
+        if session is None:
+            return False
+        txn = self._transactions.get(session.session_id)
+        if txn is None or not txn.dedicated:
+            return False
+        key = (db_name, coll_name)
+        txn.pending_expirations[key] = max(now, txn.pending_expirations.get(key, now))
+        return True
+
+    def _collect_pending_expirations(self, txn: _Transaction) -> None:
+        if not txn.pending_expirations:
+            return
+        conn = txn.connection
+        # The dedicated connection uses busy_timeout=0. A newer snapshot or
+        # active writer defers maintenance to the next reader, never its commit.
+        try:
+            conn.execute("DELETE FROM ttl_index_entries WHERE 0")
+        except sqlite3.OperationalError as error:
+            if getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_BUSY:
+                return
+            raise
+        with self.bind_connection(conn):
+            for (db, coll), now in txn.pending_expirations.items():
+                self._engine._purge_expired_documents_sync(
+                    conn, db, coll, context=txn.session, now=now,
+                )
+        txn.pending_expirations.clear()
+
     def commit_session_transaction(self, session: ClientSession) -> None:
         with self._engine._lock:
             if self._engine._connection is None:
@@ -181,6 +217,7 @@ class SQLiteSessionRuntime:
             if state is not None and state.frames:
                 msg = "Cannot commit during an active SQLite write scope"
                 raise InvalidOperation(msg)
+            self._collect_pending_expirations(txn)
             conn.commit()
             if context is not None:
                 context.metadata["last_committed_transaction"] = (
@@ -201,7 +238,15 @@ class SQLiteSessionRuntime:
             txn = self._transactions.get(session.session_id)
             if txn is None or txn.session is not session:
                 return
-            txn.connection.rollback()
+            try:
+                txn.connection.rollback()
+            except sqlite3.Error:
+                if txn.dedicated:
+                    # SQLite closes a dedicated connection by rolling back its
+                    # uncommitted transaction, even if explicit rollback failed.
+                    self._finish_transaction(txn)
+                    self.sync_session_state(session, transaction_active=False)
+                raise
             if not txn.dedicated:
                 self._clear_rollback_sensitive_caches()
             self._finish_transaction(txn)

@@ -155,7 +155,11 @@ class DatabaseAdminWriteCommandService:
         collection_name = self._admin._require_collection_name(
             spec.get("insert"), "insert"
         )
-        documents = self._admin._normalize_insert_documents(spec.get("documents"))
+        documents = (
+            self._admin._normalize_insert_documents(spec["documents"])
+            if "documents" in spec
+            else None
+        )
         ordered = self._admin._normalize_ordered_from_command(spec.get("ordered", True))
         bypass_document_validation = spec.get("bypassDocumentValidation", False)
         bypass_document_validation = command_boolean(
@@ -164,6 +168,11 @@ class DatabaseAdminWriteCommandService:
         acknowledged = write_command_acknowledged(
             spec, dialect=self._admin._mongodb_dialect.key
         )
+        if documents is None:
+            message = "BSON field 'insert.documents' is missing but a required field"
+            raise server_error(
+                message, code=_MISSING_REQUIRED_FIELD, scope=ErrorScope.COMMAND
+            )
         collection = self._admin._database.get_collection(collection_name)
         result = await execute_insert_batch(
             collection, documents, ordered=ordered,

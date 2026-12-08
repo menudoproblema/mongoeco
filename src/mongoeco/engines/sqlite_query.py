@@ -129,7 +129,7 @@ def parse_safe_literal_regex(
     anchored_end = body.endswith('$')
     if anchored_end:
         body = body[:-1]
-    if anchored_start and body.endswith('.*'):
+    if anchored_start and not anchored_end and body.endswith('.*'):
         body = body[:-2]
         anchored_end = False
     if not body:
@@ -562,6 +562,11 @@ def _translate_all_condition(
     return array_clause, params
 
 
+def _regex_suffix_sql(value_expr: str) -> str:
+    # SQLite's text substr stops at NUL. BSON strings may contain NUL.
+    return f"substr(CAST({value_expr} AS BLOB), -length(?)) = ?"
+
+
 def _translate_json_each_value_plan(plan: QueryNode) -> SqlFragment | None:
     match plan:
         case EqualsCondition(field='value', value=value):
@@ -587,26 +592,28 @@ def _translate_json_each_value_plan(plan: QueryNode) -> SqlFragment | None:
             if safe_regex is None:
                 return None
             mode, literal, ignore_case = safe_regex
-            if ignore_case and not literal.isascii():
+            if ignore_case:
+                # SQLite lower() only folds ASCII; array elements may be Unicode.
                 return None
-            value_expr = (
-                'lower(json_each.value)' if ignore_case else 'json_each.value'
-            )
-            literal_param = literal.lower() if ignore_case else literal
+            value_expr = 'json_each.value'
+            literal_param = literal
             if mode == 'exact':
                 return (
-                    f"json_each.type = 'text' AND {value_expr} = ?",
-                    [literal_param],
+                    f"json_each.type = 'text' AND {value_expr} IN (?, ?)",
+                    [literal_param, literal_param + "\n"],
                 )
             if mode == 'prefix':
                 return (
-                    f"json_each.type = 'text' AND substr({value_expr}, 1, length(?)) = ?",
-                    [literal_param, literal_param],
+                    f"json_each.type = 'text' AND instr({value_expr}, ?) = 1",
+                    [literal_param],
                 )
             if mode == 'suffix':
+                ending = literal.encode()
+                final_lf = ending + b"\n"
+                suffix = _regex_suffix_sql(value_expr)
                 return (
-                    f"json_each.type = 'text' AND substr({value_expr}, -length(?)) = ?",
-                    [literal_param, literal_param],
+                    f"json_each.type = 'text' AND ({suffix} OR {suffix})",
+                    [ending, ending, final_lf, final_lf],
                 )
             if mode == 'contains':
                 return (
@@ -857,7 +864,7 @@ def _type_alias_predicate(alias, *, json_type_sql, value_sql, tag_sql):
     tagged = {
         'binData': "IN ('bytes', 'binary', 'uuid')",
         'objectId': "= 'objectid'",
-        'date': "= 'datetime'",
+        'date': "IN ('datetime', 'datetime_ms')",
         'undefined': "= 'undefined'",
         'decimal': "IN ('decimal', 'decimal128', 'decimal128_public')",
     }

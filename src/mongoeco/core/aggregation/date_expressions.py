@@ -11,6 +11,8 @@ from zoneinfo import ZoneInfo
 from mongoeco.compat import MONGODB_DIALECT_70, MongoDialect
 from mongoeco.core.bson_scalars import (
     INT64_MAX,
+    INT64_MIN,
+    BsonDateMillis,
     BsonInt64,
     bson_datetime_from_milliseconds,
     bson_datetime_milliseconds,
@@ -23,6 +25,11 @@ from mongoeco.types import Document, Timestamp, is_object_id_like, normalize_obj
 
 
 type ExpressionEvaluator = Callable[[Document, object, dict[str, Any] | None], Any]
+
+
+_SUBDAY_MILLISECONDS = {
+    "millisecond": 1, "second": 1000, "minute": 60000, "hour": 3600000,
+}
 
 
 DATE_EXPRESSION_OPERATORS = frozenset(
@@ -105,7 +112,10 @@ def evaluate_date_expression(
         if "timezone" in spec and timezone is None:
             return None
         timezone = _resolve_timezone(operator, timezone)
-        start_of_week = evaluate_expression(document, spec["startOfWeek"], variables) if "startOfWeek" in spec else "sunday"
+        start_of_week = (
+            evaluate_expression(document, spec["startOfWeek"], variables)
+            if "startOfWeek" in spec else "sunday"
+        )
         if unit == "week" and start_of_week is None:
             return None
         if unit != "week":
@@ -121,8 +131,8 @@ def evaluate_date_expression(
         value = evaluate_expression(document, spec["startDate"], variables)
         if value is None:
             return None
-        value = _date_operand(value)
-        if not isinstance(value, datetime.datetime):
+        value = _date_operand(value, allow_extended=True)
+        if not isinstance(value, (datetime.datetime, BsonDateMillis)):
             raise OperationFailure(f"{operator} requires a datetime startDate")
         unit = evaluate_expression(document, spec["unit"], variables)
         if unit is None:
@@ -144,8 +154,20 @@ def evaluate_date_expression(
             operator,
             evaluate_expression(document, spec["timezone"], variables) if "timezone" in spec else None,
         )
-        localized = _localize_datetime(value, timezone)
         signed_amount = amount if operator == "$dateAdd" else -amount
+        if isinstance(value, BsonDateMillis):
+            if unit not in _SUBDAY_MILLISECONDS:
+                message = f"{operator} requires a representable calendar date for {unit}"
+                raise server_error(message, code=241)
+            millis = value.milliseconds + signed_amount * _SUBDAY_MILLISECONDS[unit]
+            if not INT64_MIN <= millis <= INT64_MAX:
+                message = f"{operator} exceeds the signed BSON date range"
+                raise server_error(message, code=159)
+            try:
+                return bson_datetime_from_milliseconds(millis)
+            except OverflowError:
+                return BsonDateMillis(millis)
+        localized = _localize_datetime(value, timezone)
         try:
             updated = _add_date_unit(localized, unit, signed_amount)
         except (OverflowError, ValueError) as error:
@@ -334,8 +356,10 @@ def evaluate_date_expression(
         end_date = evaluate_expression(document, spec["endDate"], variables)
         if start_date is None or end_date is None:
             return None
-        start_date, end_date = _date_operand(start_date), _date_operand(end_date)
-        if not isinstance(start_date, datetime.datetime) or not isinstance(end_date, datetime.datetime):
+        start_date = _date_operand(start_date, allow_extended=True)
+        end_date = _date_operand(end_date, allow_extended=True)
+        date_types = (datetime.datetime, BsonDateMillis)
+        if not isinstance(start_date, date_types) or not isinstance(end_date, date_types):
             raise OperationFailure("$dateDiff requires datetime startDate and endDate")
         unit = evaluate_expression(document, spec["unit"], variables)
         if unit is None:
@@ -350,13 +374,33 @@ def evaluate_date_expression(
             operator,
             evaluate_expression(document, spec["timezone"], variables) if "timezone" in spec else None,
         )
-        start_of_week = evaluate_expression(document, spec["startOfWeek"], variables) if "startOfWeek" in spec else "sunday"
+        start_of_week = (
+            evaluate_expression(document, spec["startOfWeek"], variables)
+            if "startOfWeek" in spec else "sunday"
+        )
         if unit == "week":
             if start_of_week is None:
                 return None
             _week_day(start_of_week)
         else:
             start_of_week = "sunday"
+        if isinstance(start_date, BsonDateMillis) or isinstance(
+            end_date, BsonDateMillis
+        ):
+            if unit not in _SUBDAY_MILLISECONDS or (
+                unit == "hour" and timezone != datetime.UTC
+            ):
+                message = f"{operator} needs calendar dates for these boundaries"
+                raise server_error(message, code=241)
+            width = _SUBDAY_MILLISECONDS[unit]
+            difference = (
+                bson_datetime_milliseconds(end_date) // width
+                - bson_datetime_milliseconds(start_date) // width
+            )
+            if not INT64_MIN <= difference <= INT64_MAX:
+                message = "$dateDiff exceeds the signed BSON long range"
+                raise server_error(message, code=5166308)
+            return BsonInt64(difference)
         localized_start = _localize_datetime(start_date, timezone)
         localized_end = _localize_datetime(end_date, timezone)
         return BsonInt64(_date_diff_units(
@@ -366,7 +410,10 @@ def evaluate_date_expression(
     raise OperationFailure(f"Unsupported date expression operator: {operator}")
 
 
-def _date_operand(value):
+def _date_operand(value, *, allow_extended=False):
+    if isinstance(value, BsonDateMillis) and not allow_extended:
+        message = "Date is outside the supported calendar range"
+        raise server_error(message, code=241)
     if isinstance(value, Timestamp):
         return bson_datetime_from_milliseconds(value.time * 1000)
     if is_object_id_like(value):
@@ -772,10 +819,9 @@ def _add_calendar_months(value: datetime.datetime, months: int) -> datetime.date
 def _add_date_unit(
     value: datetime.datetime, unit: str, amount: int
 ) -> datetime.datetime:
-    durations = {"millisecond": 1, "second": 1000, "minute": 60000, "hour": 3600000}
-    if unit in durations:
+    if unit in _SUBDAY_MILLISECONDS:
         result = bson_datetime_from_milliseconds(
-            bson_datetime_milliseconds(value) + amount * durations[unit]
+            bson_datetime_milliseconds(value) + amount * _SUBDAY_MILLISECONDS[unit]
         )
         return (
             result

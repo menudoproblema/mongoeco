@@ -343,6 +343,18 @@ publica el borrado en la misma transacción que elimina la fila. Un rollback
 conserva ambos para el siguiente intento. Las escrituras de aplicación siguen
 respetando su plazo de espera configurado.
 
+Una transacción lectora dedicada mantiene el escritor libre al consultar una
+colección TTL. Al confirmar, intenta recoger sus vencimientos pendientes con
+el reloj observado. Si otro escritor sigue activo o el snapshot ya quedó
+atrás, la agenda queda disponible para el siguiente mantenimiento. Abortar
+descarta esa solicitud. Search evalúa la visibilidad en su snapshot antes de
+clasificar hits o agrupar buckets. Una búsqueda puede ocultar un vencimiento
+que se publicará cuando la purga física consiga la escritura. Un índice FTS
+ya persistido se usa al reabrir sin reconstruirlo dentro del lector. Cada
+conexión conserva un único índice vectorial materializado por índice y ruta.
+Su reutilización requiere la misma versión y el mismo conjunto de claves
+vencidas, incluso si el reloj de la operación retrocede.
+
 Los scopes de escritura pertenecen a la conexion, no al hilo. Una escritura
 anidada usa un savepoint y no confirma la transaccion exterior. Cada scope
 retira exclusivamente su frame al deshacer; un fallo interior no cambia el
@@ -725,6 +737,14 @@ activos. Los consumidores durables no tienen TTL y solo se retiran de forma
 explicita.
 El esquema del outbox usa pasos versionados dentro de una transaccion o
 savepoint. Versiones futuras se rechazan antes de mutar la base.
+
+Una lectura sin suscriptores ni journal comprueba si el consumidor ya existe
+sin escribir en el outbox. Al abrir un stream se establece su checkpoint. Si
+la primera escritura de un cliente llega después de leer en una transacción,
+el alta participa en esa transacción para conservar su snapshot WAL. Un
+stream abierto antes de que termine la escritura conserva su posición al
+confirmar o abortar. La apertura física de un motor de fichero sigue
+adquiriendo el escritor para verificar y migrar el esquema.
 
 Preparar la entrega antes de cada operacion no renueva el registro si ya
 existe y sigue siendo valido. SQLite comprueba mediante lecturas su checkpoint,

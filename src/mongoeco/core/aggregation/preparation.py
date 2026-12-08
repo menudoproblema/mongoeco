@@ -539,18 +539,46 @@ def _validate_stage_expression_roots(operator, spec, dialect):
         raise server_error(message, code=code, reason="expression_unknown")
 
 
-def _validate_stage_structure(operator, spec, dialect):
-    if operator in UNIMPLEMENTED_AGGREGATION_STAGES:
-        message = f"{operator} is recognized but outside Mongoeco's supported subset"
-        raise server_error(message, code=115, reason="capability_unsupported")
-    # Recognition is distinct from a physical dialect's capabilities. Search
-    # stages are parsed by their existing local planner, not Community Server.
+def _require_known_stage(operator):
     if (
         operator not in SUPPORTED_AGGREGATION_STAGES
+        and operator not in UNIMPLEMENTED_AGGREGATION_STAGES
         and operator not in SEARCH_STAGE_OPERATORS
     ):
         message = f"Unrecognized pipeline stage name: '{operator}'"
         raise server_error(message, code=40324)
+
+
+def admit_transaction_pipeline(pipeline):
+    """Recognize every stage before any stage executes or aborts the transaction."""
+    write_stage = None
+    for index, stage in enumerate(pipeline):
+        if not isinstance(stage, dict):
+            message = "Each element of the 'pipeline' array must be an object"
+            raise server_error(message, code=14)
+        operator, _ = _require_stage(stage)
+        if get_registered_aggregation_stage_registration(operator) is None:
+            _require_known_stage(operator)
+        if write_stage is None and operator in {"$out", "$merge"}:
+            write_stage = index
+    return write_stage
+
+
+def reject_transaction_write_stage(pipeline, index, dialect):
+    for stage in pipeline[:index]:
+        operator, spec = next(iter(stage.items()))
+        if get_registered_aggregation_stage_registration(operator) is None:
+            _validate_stage_structure(operator, spec, dialect)
+    operator = next(iter(pipeline[index]))
+    message = f"{operator} cannot be used in a transaction"
+    raise server_error(message, code=263)
+
+
+def _validate_stage_structure(operator, spec, dialect):
+    _require_known_stage(operator)
+    if operator in UNIMPLEMENTED_AGGREGATION_STAGES:
+        message = f"{operator} is recognized but outside Mongoeco's supported subset"
+        raise server_error(message, code=115, reason="capability_unsupported")
     if operator == "$limit":
         _require_non_negative_int(operator, spec)
     if operator == "$match" and not isinstance(spec, dict):

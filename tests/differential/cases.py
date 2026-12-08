@@ -7,6 +7,7 @@ from typing import Any
 
 from tests.differential.collection_unacknowledged_cases import collection_write_concern
 from tests.differential.transaction_failure_cases import transaction_failure_states
+from tests.differential.transaction_statement_cases import transaction_statement_effects
 
 
 RealParityAction = Callable[[Any], Any]
@@ -830,6 +831,12 @@ REAL_PARITY_CASES: tuple[RealParityCase, ...] = (
         name="collection_write_concern",
         seed_documents=[{"_id": 0, "v": 0}],
         action=collection_write_concern,
+    ),
+    RealParityCase(
+        name="transaction_statement_effects",
+        seed_documents=[{"_id": "seed"}],
+        action=transaction_statement_effects,
+        requires_replica_set=True,
     ),
     RealParityCase(
         name="transaction_failure_states",
