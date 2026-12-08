@@ -114,7 +114,7 @@ def test_wildcard_projection_rejected_before_index_batch_side_effects(
     engine = MemoryEngine() if backend == "memory" else SQLiteEngine()
     models = [
         IndexModel("a", name="would_be_created"),
-        IndexModel("$**", wildcardProjection={"a": 1}),
+        IndexModel("$**", wildcardProjection={"a": 1, "b": 0}),
     ]
     if surface == "sync":
         with MongoClient(engine, mongodb_dialect=DIALECT9) as client:
@@ -124,7 +124,7 @@ def test_wildcard_projection_rejected_before_index_batch_side_effects(
 
             def action():
                 if route == "single":
-                    collection.create_index("$**", wildcard_projection={"a": 1})
+                    collection.create_index("$**", wildcard_projection={"a": 1, "b": 0})
                 elif route == "models":
                     collection.create_indexes(models)
                 else:
@@ -135,7 +135,7 @@ def test_wildcard_projection_rejected_before_index_batch_side_effects(
                         }
                     )
 
-            with pytest.raises(OperationFailure, match="supported index subset"):
+            with pytest.raises(OperationFailure, match="mix inclusion and exclusion"):
                 action()
             assert list(collection.list_indexes()) == before
             assert client.test.list_collection_names() == names_before
@@ -150,7 +150,7 @@ def test_wildcard_projection_rejected_before_index_batch_side_effects(
                 async def action():
                     if route == "single":
                         await collection.create_index(
-                            "$**", wildcard_projection={"a": 1}
+                            "$**", wildcard_projection={"a": 1, "b": 0}
                         )
                     elif route == "models":
                         await collection.create_indexes(models)
@@ -162,7 +162,9 @@ def test_wildcard_projection_rejected_before_index_batch_side_effects(
                             }
                         )
 
-                with pytest.raises(OperationFailure, match="supported index subset"):
+                with pytest.raises(
+                    OperationFailure, match="mix inclusion and exclusion"
+                ):
                     await action()
                 assert await collection.list_indexes().to_list() == before
                 assert await client.test.list_collection_names() == names_before

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import math
 
-from datetime import UTC
 from copy import deepcopy
 from dataclasses import replace
 from functools import partial
@@ -413,7 +412,7 @@ async def execute_search_documents(
         if operation_context is not None:
             engine._purge_expired_documents_locked(
                 db_name, coll_name, context=context,
-                now=operation_context.expressions.now.replace(tzinfo=UTC),
+                now=operation_context.expressions.ttl_now,
             )
         indexes = deepcopy(
             engine._search_indexes_view(context).get(db_name, {}).get(coll_name, []),
@@ -686,7 +685,7 @@ async def explain_search_documents(
         if operation_context is not None:
             engine._purge_expired_documents_locked(
                 db_name, coll_name, context=context,
-                now=operation_context.expressions.now.replace(tzinfo=UTC),
+                now=operation_context.expressions.ttl_now,
             )
         indexes = deepcopy(
             engine._search_indexes_view(context).get(db_name, {}).get(coll_name, []),

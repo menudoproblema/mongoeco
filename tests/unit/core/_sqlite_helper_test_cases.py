@@ -239,11 +239,11 @@ class SQLiteInternalHelperTests(unittest.TestCase):
         )
         self.assertEqual(
             vector_backend._metric_kind("dotProduct").name,
-            vector_backend.MetricKind.IP.name,
+            vector_backend.require_vector_backend().MetricKind.IP.name,
         )
         self.assertEqual(
             vector_backend._metric_kind("euclidean").name,
-            vector_backend.MetricKind.L2sq.name,
+            vector_backend.require_vector_backend().MetricKind.L2sq.name,
         )
         self.assertEqual(vector_backend._optional_positive_int(None), None)
         self.assertEqual(vector_backend._optional_positive_int(2), 2)

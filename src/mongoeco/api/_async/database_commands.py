@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 
+from functools import partial
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Generic, TypeVar
@@ -37,18 +38,22 @@ from mongoeco.core.collation import collation_backend_info
 from mongoeco.core.error_documents import (
     check_command_response,
     command_error_document,
+    command_error_type,
     command_errors,
     error_message,
 )
 from mongoeco.core.expression_context import ExpressionExecutionContext
+from mongoeco.core.bson_scalars import truncate_bson_int64
 from mongoeco.core.json_compat import get_json_backend_name
 from mongoeco.core.server_errors import ErrorScope, command_not_found, server_error
+from mongoeco.core.server_errors import storage_engine_name as _storage_engine_name
 from mongoeco.driver.topology import sdam_capabilities_info
 
 # Public annotation introspection resolves these names at runtime.
 from mongoeco.engines.base import AsyncStorageEngine  # noqa: TC001
 from mongoeco.errors import (
     ConnectionFailure,
+    _LostWriteReply,
     OperationFailure,
 )
 from mongoeco.session import ClientSession  # noqa: TC001
@@ -386,6 +391,9 @@ class ConnectionStatusResult:
         }
 
 
+_POST_WRITE_COMMANDS = frozenset({"insert", "update", "delete", "findAndModify"})
+
+
 @dataclass(slots=True)
 class _FailCommandInjection:
     command_names: frozenset[str]
@@ -394,6 +402,7 @@ class _FailCommandInjection:
     error_labels: tuple[str, ...]
     write_concern_error: dict[str, object] | None = None
     namespaces: frozenset[str] | None = None
+    after_write: bool = False
     close_connection: bool = False
     block_time_ms: int = 0
     remaining_times: int | None = None
@@ -415,6 +424,7 @@ class _CommandFailPointState:
         error_labels: tuple[str, ...],
         write_concern_error: dict[str, object] | None = None,
         namespaces: tuple[str, ...] | None = None,
+        after_write: bool = False,
         close_connection: bool = False,
         block_time_ms: int = 0,
     ) -> dict[str, object]:
@@ -441,6 +451,7 @@ class _CommandFailPointState:
                     else None
                 ),
                 namespaces=normalized_namespaces,
+                after_write=after_write,
                 close_connection=close_connection,
                 block_time_ms=block_time_ms,
                 remaining_times=times if mode == "times" else None,
@@ -458,6 +469,8 @@ class _CommandFailPointState:
                 data["writeConcernError"] = _clone_write_concern_error(
                     write_concern_error
                 )
+            if after_write:
+                data["mongoecoPhase"] = "afterWrite"
             if normalized_namespaces:
                 sorted_namespaces = sorted(normalized_namespaces)
                 if len(sorted_namespaces) == 1:
@@ -477,36 +490,32 @@ class _CommandFailPointState:
         command_name: str,
         *,
         namespace: str | None = None,
+        after_write: bool = False,
     ) -> _FailCommandInjection | None:
+        if self._fail_command is None:
+            return None
         with self._lock:
             fail_command = self._fail_command
             if fail_command is None or command_name not in fail_command.command_names:
+                return None
+            if fail_command.after_write != after_write:
                 return None
             if (
                 fail_command.namespaces is not None
                 and namespace not in fail_command.namespaces
             ):
                 return None
-            consumed = _FailCommandInjection(
-                command_names=fail_command.command_names,
-                error_code=fail_command.error_code,
-                error_message=fail_command.error_message,
-                error_labels=fail_command.error_labels,
-                write_concern_error=(
-                    _clone_write_concern_error(fail_command.write_concern_error)
-                    if fail_command.write_concern_error is not None
-                    else None
-                ),
-                namespaces=fail_command.namespaces,
-                close_connection=fail_command.close_connection,
-                block_time_ms=fail_command.block_time_ms,
-                remaining_times=fail_command.remaining_times,
-            )
+            consumed = replace(fail_command)
             if fail_command.remaining_times is not None:
                 fail_command.remaining_times -= 1
                 if fail_command.remaining_times <= 0:
                     self._fail_command = None
             return consumed
+
+
+def _unacknowledged_command(spec):
+    concern = spec.get("writeConcern")
+    return isinstance(concern, dict) and truncate_bson_int64(concern.get("w")) == 0
 
 
 def _clone_write_concern_error(
@@ -551,15 +560,6 @@ def hello_result(
         build_info=build_info_result(mongodb_dialect),
         legacy_name=legacy_name,
     )
-
-
-def _storage_engine_name(engine: AsyncStorageEngine) -> str:
-    engine_name = type(engine).__name__.lower()
-    if "sqlite" in engine_name:
-        return "sqlite"
-    if "memory" in engine_name:
-        return "memory"
-    return type(engine).__name__
 
 
 def server_status_document(
@@ -860,6 +860,7 @@ class AsyncDatabaseCommandService:
         error_labels: tuple[str, ...] = ()
         write_concern_error: dict[str, object] | None = None
         namespaces: tuple[str, ...] | None = None
+        after_write: bool = False
         close_connection: bool = False
         block_time_ms: int = 0
 
@@ -946,6 +947,7 @@ class AsyncDatabaseCommandService:
         dict[str, object] | None,
         tuple[str, ...] | None,
         bool,
+        bool,
         int,
     ]:
         if data_spec is None:
@@ -960,6 +962,7 @@ class AsyncDatabaseCommandService:
                 (),
                 None,
                 None,
+                False,
                 False,
                 0,
             )
@@ -1106,6 +1109,24 @@ class AsyncDatabaseCommandService:
                 "configureFailPoint data.blockConnection=true requires blockTimeMS > 0"
             )
 
+        phase = data_spec.get("mongoecoPhase", "beforeCommand")
+        if phase not in ("beforeCommand", "afterWrite"):
+            message = "mongoecoPhase must be beforeCommand or afterWrite"
+            raise TypeError(message)
+        after_write = phase == "afterWrite"
+        if after_write:
+            if not _POST_WRITE_COMMANDS.issuperset(fail_commands):
+                message = "afterWrite requires CRUD write commands"
+                raise TypeError(message)
+            if close_connection == (write_concern_error is not None):
+                message = (
+                    "afterWrite requires either closeConnection or writeConcernError"
+                )
+                raise TypeError(message)
+            if block_connection or "errorCode" in data_spec:
+                message = "afterWrite cannot combine with blockConnection or errorCode"
+                raise TypeError(message)
+
         return (
             fail_commands,
             error_code,
@@ -1113,6 +1134,7 @@ class AsyncDatabaseCommandService:
             error_labels,
             write_concern_error,
             namespaces,
+            after_write,
             close_connection,
             block_time_ms,
         )
@@ -1233,6 +1255,7 @@ class AsyncDatabaseCommandService:
                 error_labels,
                 write_concern_error,
                 namespaces,
+                after_write,
                 close_connection,
                 block_time_ms,
             ) = self._normalize_fail_command_data(
@@ -1252,6 +1275,7 @@ class AsyncDatabaseCommandService:
                 error_labels=error_labels,
                 write_concern_error=write_concern_error,
                 namespaces=namespaces,
+                after_write=after_write,
                 close_connection=close_connection,
                 block_time_ms=block_time_ms,
             )
@@ -1455,6 +1479,7 @@ class AsyncDatabaseCommandService:
                 error_labels=command.error_labels,
                 write_concern_error=command.write_concern_error,
                 namespaces=command.namespaces,
+                after_write=command.after_write,
                 close_connection=command.close_connection,
                 block_time_ms=command.block_time_ms,
             )  # type: ignore[return-value]
@@ -1667,7 +1692,22 @@ class AsyncDatabaseCommandService:
             command,
             session=session,
             execution_context=execution_context,
-            cursor_response=cursor_response,
+            respond=partial(self._document_response, cursor_response=cursor_response),
+        )
+
+    async def open_aggregate_cursor(self, command, *, session, batch_size):
+        async def open_cursor(parsed, *, session, execution_context):
+            bound = self._bind_execution_context(parsed, execution_context)
+            cursor = self._admin._read_commands.build_aggregate_cursor(
+                bound.collection_name,
+                bound.operation,
+                session=session,
+                apply_codec_options=True,
+            )
+            return await cursor._open_driver_cursor(batch_size)
+
+        return await self._execute_admitted_command(
+            command, session=session, execution_context=None, respond=open_cursor
         )
 
     async def _execute_admitted_command(
@@ -1677,7 +1717,7 @@ class AsyncDatabaseCommandService:
         session,
         execution_context,
         command_options=None,
-        cursor_response=None,
+        respond=None,
     ):
         prepared = isinstance(command, self.AdminCommand)
         statement_session = session
@@ -1704,15 +1744,41 @@ class AsyncDatabaseCommandService:
                 if prepared
                 else self.parse_raw_command(command, **(command_options or {}))
             )
-            return await self._execute_prepared_document(
+            response = await self._execute_prepared_document(
                 parsed,
                 session=session,
                 execution_context=execution_context,
-                cursor_response=cursor_response,
+                respond=respond or self._document_response,
             )
 
+        if (
+            parsed.command_name in _POST_WRITE_COMMANDS
+            and (session is None or not session.in_transaction)
+            and not _unacknowledged_command(parsed.spec)
+            and response.get("ok")
+            and not response.get("writeErrors")
+            and not response.get("writeConcernError")
+        ):
+            fault = self._failpoints.consume_fail_command(
+                parsed.command_name,
+                namespace=f"{parsed.db_name}.{parsed.spec[parsed.command_name]}",
+                after_write=True,
+            )
+            if fault is not None:
+                if fault.close_connection:
+                    raise _LostWriteReply(
+                        fault.error_message, error_labels=fault.error_labels
+                    )
+                if fault.write_concern_error is not None:
+                    response["writeConcernError"] = _clone_write_concern_error(
+                        fault.write_concern_error
+                    )
+                if fault.error_labels:
+                    response["errorLabels"] = list(fault.error_labels)
+        return response
+
     async def _execute_prepared_document(
-        self, parsed, *, session, execution_context, cursor_response=None
+        self, parsed, *, session, execution_context, respond
     ):
         if execution_context is None:
             execution_context = _command_execution_context(self._admin)
@@ -1759,7 +1825,7 @@ class AsyncDatabaseCommandService:
                             details=failure_details,
                             error_labels=fail_command.error_labels,
                         )
-                    raise OperationFailure(
+                    raise command_error_type(fail_command.error_code)(
                         fail_command.error_message,
                         code=fail_command.error_code,
                         details=failure_details,
@@ -1784,21 +1850,9 @@ class AsyncDatabaseCommandService:
                 if should_track
                 else _null_operation_tracker() as _opid
             ):
-                try:
-                    execute_options = {
-                        "session": session,
-                        "execution_context": execution_context,
-                    }
-                    if cursor_response is not None:
-                        execute_options["cursor_response"] = cursor_response
-                    result = await self.execute(parsed, **execute_options)
-                except TypeError as exc:
-                    if cursor_response is not None or "execution_context" not in str(
-                        exc
-                    ):
-                        raise
-                    result = await self.execute(parsed, session=session)
-                serialized = self.serialize_result(result)
+                serialized = await respond(
+                    parsed, session=session, execution_context=execution_context
+                )
         except Exception as exc:
             if parsed.command_name != "profile":
                 _record_command_profile_event(
@@ -1823,6 +1877,23 @@ class AsyncDatabaseCommandService:
             )
         self._record_command_session_metadata(parsed, session)
         return serialized
+
+    async def _document_response(
+        self, parsed, *, session, execution_context, cursor_response=None
+    ):
+        try:
+            execute_options = {
+                "session": session,
+                "execution_context": execution_context,
+            }
+            if cursor_response is not None:
+                execute_options["cursor_response"] = cursor_response
+            result = await self.execute(parsed, **execute_options)
+        except TypeError as exc:
+            if cursor_response is not None or "execution_context" not in str(exc):
+                raise
+            result = await self.execute(parsed, session=session)
+        return self.serialize_result(result)
 
     async def command(
         self,

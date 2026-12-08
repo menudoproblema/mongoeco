@@ -169,6 +169,7 @@ from mongoeco.engines.snapshots import (
     SnapshotPolicy,
     _ImmediateOwnedReadSnapshot,
 )
+from mongoeco.engines._wildcard_index import covers_path, projected_leaves
 from mongoeco.engines.virtual_indexes import (
     UniqueIndexBuild,
     array_paths_for_index_field,
@@ -1717,7 +1718,7 @@ class MemoryEngine(AsyncStorageEngine):
                 )
             if not document_in_virtual_index(doc, index):
                 continue
-            for key in self._index_keys(doc, index["fields"]):
+            for key in self._record_index_keys(doc, index):
                 index_map.add(
                     key,
                     storage_key,
@@ -1795,7 +1796,7 @@ class MemoryEngine(AsyncStorageEngine):
                 )
             if action == "insert" and not document_in_virtual_index(document, index):
                 continue
-            for key in self._index_keys(document, index["fields"]):
+            for key in self._record_index_keys(document, index):
                 self._record_index_membership_undo_locked(
                     db_name,
                     coll_name,
@@ -1980,37 +1981,23 @@ class MemoryEngine(AsyncStorageEngine):
             )
 
         for index in indexes:
-            if isinstance(hint, str):
-                if index["name"] == hint:
-                    if index.get("hidden"):
-                        raise OperationFailure(
-                            "hint does not correspond to a usable index for this query",
-                        )
-                    if plan is not None and not query_can_use_index(
-                        index,
-                        plan,
-                        dialect=dialect,
-                        collation=collation,
-                    ):
-                        raise OperationFailure(
-                            "hint does not correspond to a usable index for this query",
-                        )
-                    return deepcopy(index)
-            elif index["key"] == normalized_hint:
-                if index.get("hidden"):
-                    raise OperationFailure(
-                        "hint does not correspond to a usable index for this query",
-                    )
-                if plan is not None and not query_can_use_index(
-                    index,
-                    plan,
-                    dialect=dialect,
-                    collation=collation,
-                ):
-                    raise OperationFailure(
-                        "hint does not correspond to a usable index for this query",
-                    )
-                return deepcopy(index)
+            matches = (
+                index["name"] == hint if isinstance(hint, str)
+                else index["key"] == normalized_hint
+            )
+            if not matches:
+                continue
+            if index.get("hidden") or (
+                plan is not None
+                and not query_can_use_index(
+                    index, plan, dialect=dialect, collation=collation
+                )
+            ):
+                raise OperationFailure(
+                    "hint does not correspond to a usable index for this query",
+                    code=291 if index.get("wildcard_projection") is not None else None,
+                )
+            return deepcopy(index)
 
         raise OperationFailure("hint does not correspond to an existing index", code=2)
 
@@ -2856,6 +2843,14 @@ class MemoryEngine(AsyncStorageEngine):
     ) -> tuple[Any, ...]:
         return tuple(self._index_value(document, field) for field in fields)
 
+    def _record_index_keys(self, document, index):
+        if index.wildcard_projection is None:
+            return self._index_keys(document, index.fields)
+        return {
+            (path, self._index_equality_key(value))
+            for path, value in projected_leaves(document, index.wildcard_projection)
+        }
+
     def _index_keys(
         self,
         document: Document,
@@ -3141,7 +3136,17 @@ class MemoryEngine(AsyncStorageEngine):
         ) -> _MemoryIndexedCandidates | None:
             if isinstance(node, EqualsCondition) and not node.null_matches_undefined:
                 for index in indexes:
-                    if index["key"] != [(node.field, 1)]:
+                    wildcard = covers_path(index.wildcard_projection, node.field)
+                    if wildcard and (
+                        node.value is None
+                        or isinstance(node.value, (list, dict))
+                        or any(part.isdecimal() for part in node.field.split("."))
+                    ):
+                        continue
+                    if not wildcard and (
+                        index.wildcard_projection is not None
+                        or index["key"] != [(node.field, 1)]
+                    ):
                         continue
                     if not query_can_use_index(
                         index,
@@ -3154,6 +3159,8 @@ class MemoryEngine(AsyncStorageEngine):
                     if index_map is None:
                         continue
                     index_key = (self._index_equality_key(node.value),)
+                    if wildcard:
+                        index_key = (node.field, *index_key)
                     return _MemoryIndexedCandidates(
                         index_map.get(index_key, set()),
                         index_map=(
@@ -3302,9 +3309,7 @@ class MemoryEngine(AsyncStorageEngine):
                 now=(
                     self._ttl_now()
                     if operation_context is None
-                    else operation_context.expressions.now.replace(
-                        tzinfo=datetime.UTC,
-                    )
+                    else operation_context.expressions.ttl_now
                 ),
             )
             with self._document_state_rollback_locked(
@@ -3550,9 +3555,7 @@ class MemoryEngine(AsyncStorageEngine):
                 now=(
                     self._ttl_now()
                     if operation_context is None
-                    else operation_context.expressions.now.replace(
-                        tzinfo=datetime.UTC,
-                    )
+                    else operation_context.expressions.ttl_now
                 ),
             )
             with self._meta_lock:
@@ -3799,9 +3802,7 @@ class MemoryEngine(AsyncStorageEngine):
                 now=(
                     self._ttl_now()
                     if operation_context is None
-                    else operation_context.expressions.now.replace(
-                        tzinfo=datetime.UTC,
-                    )
+                    else operation_context.expressions.ttl_now
                 ),
             )
             storage_key = self._storage_key(doc_id)
@@ -4009,9 +4010,7 @@ class MemoryEngine(AsyncStorageEngine):
                     indexes_view=self._indexes_view(context),
                     index_data_view=self._index_data_view(context),
                     storage_view=self._storage_view(context),
-                    now=semantics.variables.now.replace(
-                        tzinfo=datetime.UTC,
-                    ),
+                    now=semantics.variables.ttl_now,
                 )
                 if semantics.text_query is None:
                     self._resolve_hint_index(
@@ -4144,9 +4143,7 @@ class MemoryEngine(AsyncStorageEngine):
                 indexes_view=indexes_view,
                 index_data_view=index_data_view,
                 storage_view=storage_view,
-                now=semantics.variables.now.replace(
-                    tzinfo=datetime.UTC,
-                ),
+                now=semantics.variables.ttl_now,
             )
             indexes = indexes_view.get(db_name, {}).get(coll_name, [])
             self._resolve_hint_index(
@@ -4523,7 +4520,7 @@ class MemoryEngine(AsyncStorageEngine):
                 indexes_view=indexes_view,
                 index_data_view=index_data_view,
                 storage_view=storage_view,
-                now=variables.now.replace(tzinfo=datetime.UTC),
+                now=variables.ttl_now,
             )
             indexes = indexes_view.get(db_name, {}).get(coll_name, [])
             self._resolve_hint_index(
@@ -4704,9 +4701,7 @@ class MemoryEngine(AsyncStorageEngine):
                 indexes_view=self._indexes_view(context),
                 index_data_view=self._index_data_view(context),
                 storage_view=self._storage_view(context),
-                now=semantics.variables.now.replace(
-                    tzinfo=datetime.UTC,
-                ),
+                now=semantics.variables.ttl_now,
             )
             if semantics.text_query is None:
                 self._resolve_hint_index(
@@ -4767,6 +4762,7 @@ class MemoryEngine(AsyncStorageEngine):
         partial_filter_expression: Filter | None = None,
         expire_after_seconds: int | None = None,
         weights: dict[str, int] | None = None,
+        wildcard_projection: Filter | None = None,
         default_language: str | None = None,
         language_override: str | None = None,
         min_value: float | None = None,
@@ -4791,6 +4787,7 @@ class MemoryEngine(AsyncStorageEngine):
                 partial_filter_expression=partial_filter_expression,
                 expire_after_seconds=expire_after_seconds,
                 weights=weights,
+                wildcard_projection=wildcard_projection,
                 default_language=default_language,
                 language_override=language_override,
                 min_value=min_value,
@@ -4889,6 +4886,7 @@ class MemoryEngine(AsyncStorageEngine):
                     ),
                     expire_after_seconds=expire_after_seconds,
                     weights=deepcopy(index_definition.weights),
+                    wildcard_projection=index_definition.wildcard_projection,
                     default_language=index_definition.default_language,
                     language_override=index_definition.language_override,
                     min_value=index_definition.min_value,

@@ -65,9 +65,9 @@ La conversión JSON/EJSON a objetos o arrays, conversiones `binData`, opciones
 `format`, `byteOrder` y opciones de target como `subtype` quedan fuera del
 subset. En 9.0 se rechazan explícitamente, incluso con `onError`, entrada
 vacía o pipelines anidados. Un target dinámico también se valida al resolverlo.
-`wildcardProjection` se rechaza antes de crear cualquier índice de un lote;
-es un límite de Mongoeco bajo 9.0: el servidor real sí lo soporta. Los
-dialectos 7.0/8.0 conservan su aceptación histórica sin efecto.
+Hasta 6.0.0, el dialecto 9.0 rechazaba `wildcardProjection` y los dialectos
+7.0/8.0 la aceptaban sin aplicarla. El soporte actual de Memory y SQLite
+se describe en el [contrato de índices wildcard](../COMPATIBILITY.md#índices-wildcard-y-copias-lógicas-locales).
 
 La extracción geodésica de claves de índices 2dsphere está fuera del subset
 planar local. El cambio de error del servidor 9.0 a `GeoKeyExtractionFailed`

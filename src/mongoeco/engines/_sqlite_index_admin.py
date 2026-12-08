@@ -91,6 +91,7 @@ def create_index(
     validate_ttl_index_candidates: Callable[[list[EngineIndexRecord]], None]
     | None = None,
     weights: dict[str, int] | None = None,
+    wildcard_projection: Filter | None = None,
     default_language: str | None = None,
     language_override: str | None = None,
     min_value: float | None = None,
@@ -115,6 +116,7 @@ def create_index(
             partial_filter_expression=partial_filter_expression,
             expire_after_seconds=expire_after_seconds,
             weights=weights,
+            wildcard_projection=wildcard_projection,
             default_language=default_language,
             language_override=language_override,
             min_value=min_value,
@@ -158,11 +160,12 @@ def create_index(
         return "_id_"
     if index_name == "_id_":
         raise OperationFailure("Conflicting index definition for '_id_'")
-    ordered_index = is_ordered_index_spec(normalized_keys)
+    projected = definition.wildcard_projection is not None
+    ordered_index = is_ordered_index_spec(normalized_keys) and not projected
     # Persist the physical owner independently of renameable namespaces.
-    owner = uuid4().hex if ordered_index else None
+    owner = uuid4().hex if ordered_index or projected else None
     physical_name = f"idx_{owner}" if ordered_index else None
-    multikey = ordered_index and supports_multikey_index(fields, unique)
+    multikey = projected or (ordered_index and supports_multikey_index(fields, unique))
     multikey_physical_name = f"mkidx_{owner}" if multikey else None
     scalar_physical_name = (
         f"scidx_{owner}" if ordered_index and len(fields) == 1 else None
@@ -194,6 +197,7 @@ def create_index(
         partial_filter_expression=deepcopy(partial_filter_expression),
         expire_after_seconds=expire_after_seconds,
         weights=deepcopy(definition.weights),
+        wildcard_projection=definition.wildcard_projection,
         default_language=definition.default_language,
         language_override=definition.language_override,
         min_value=definition.min_value,
@@ -263,7 +267,8 @@ def create_index(
                     bucket_size, multikey_flag, multikey_physical_name,
                     scalar_physical_name
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     db_name,
@@ -271,7 +276,15 @@ def create_index(
                     index_name,
                     physical_name,
                     json_dumps_compact(fields),
-                    json_dumps_compact(normalized_keys),
+                    json_dumps_compact(
+                        {
+                            "key": normalized_keys,
+                            "wildcardProjection": DocumentCodec.encode(
+                                wildcard_projection
+                            ),
+                        }
+                        if projected else normalized_keys
+                    ),
                     1 if unique else 0,
                     1 if sparse else 0,
                     1 if hidden else 0,

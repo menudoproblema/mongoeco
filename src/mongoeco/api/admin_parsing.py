@@ -64,7 +64,7 @@ CREATE_INDEXES_SPEC_ALIASES = MappingProxyType(
     }
 )
 CREATE_INDEXES_ACCEPTED_NOOP_SPEC_FIELDS = frozenset(
-    {"background", "wildcardProjection", "wildcard_projection"}
+    {"background"}
 )
 
 

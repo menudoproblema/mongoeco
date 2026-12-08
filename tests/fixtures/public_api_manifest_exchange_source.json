@@ -7564,6 +7564,16 @@
         },
         {
          "annotation": {
+          "nullable": true,
+          "rendered": "'datetime | None'"
+         },
+         "default": "None",
+         "kind": "keyword_only",
+         "name": "read_at",
+         "required": false
+        },
+        {
+         "annotation": {
           "nullable": false,
           "rendered": "'object'"
          },
@@ -9046,6 +9056,16 @@
          "default": "None",
          "kind": "keyword_only",
          "name": "session",
+         "required": false
+        },
+        {
+         "annotation": {
+          "nullable": true,
+          "rendered": "'datetime | None'"
+         },
+         "default": "None",
+         "kind": "keyword_only",
+         "name": "read_at",
          "required": false
         },
         {
@@ -11056,6 +11076,57 @@
      "fields": [],
      "kind": "class",
      "members": {
+      "aggregate": {
+       "async": true,
+       "kind": "method",
+       "parameters": [
+        {
+         "annotation": {
+          "nullable": null,
+          "rendered": null
+         },
+         "default": null,
+         "kind": "positional_or_keyword",
+         "name": "self",
+         "required": true
+        },
+        {
+         "annotation": {
+          "nullable": false,
+          "rendered": "'Pipeline'"
+         },
+         "default": null,
+         "kind": "positional_or_keyword",
+         "name": "pipeline",
+         "required": true
+        },
+        {
+         "annotation": {
+          "nullable": true,
+          "rendered": "'ClientSession | None'"
+         },
+         "default": "None",
+         "kind": "positional_or_keyword",
+         "name": "session",
+         "required": false
+        },
+        {
+         "annotation": {
+          "nullable": false,
+          "rendered": "'object'"
+         },
+         "default": null,
+         "kind": "var_keyword",
+         "name": "options",
+         "required": true
+        }
+       ],
+       "return": {
+        "nullable": false,
+        "rendered": "'AsyncAggregationCursor'"
+       },
+       "signatureAvailable": true
+      },
       "change_stream_backend_info": {
        "async": false,
        "kind": "method",
@@ -14000,6 +14071,16 @@
         },
         {
          "annotation": {
+          "nullable": true,
+          "rendered": "datetime.datetime | None"
+         },
+         "default": "None",
+         "kind": "keyword_only",
+         "name": "read_at",
+         "required": false
+        },
+        {
+         "annotation": {
           "nullable": false,
           "rendered": "object"
          },
@@ -15482,6 +15563,16 @@
          "default": "None",
          "kind": "keyword_only",
          "name": "session",
+         "required": false
+        },
+        {
+         "annotation": {
+          "nullable": true,
+          "rendered": "datetime.datetime | None"
+         },
+         "default": "None",
+         "kind": "keyword_only",
+         "name": "read_at",
          "required": false
         },
         {
@@ -17382,6 +17473,57 @@
      "fields": [],
      "kind": "class",
      "members": {
+      "aggregate": {
+       "async": false,
+       "kind": "method",
+       "parameters": [
+        {
+         "annotation": {
+          "nullable": null,
+          "rendered": null
+         },
+         "default": null,
+         "kind": "positional_or_keyword",
+         "name": "self",
+         "required": true
+        },
+        {
+         "annotation": {
+          "nullable": false,
+          "rendered": "'Pipeline'"
+         },
+         "default": null,
+         "kind": "positional_or_keyword",
+         "name": "pipeline",
+         "required": true
+        },
+        {
+         "annotation": {
+          "nullable": true,
+          "rendered": "'ClientSession | None'"
+         },
+         "default": "None",
+         "kind": "positional_or_keyword",
+         "name": "session",
+         "required": false
+        },
+        {
+         "annotation": {
+          "nullable": false,
+          "rendered": "'object'"
+         },
+         "default": null,
+         "kind": "var_keyword",
+         "name": "options",
+         "required": true
+        }
+       ],
+       "return": {
+        "nullable": false,
+        "rendered": "'AggregationCursor'"
+       },
+       "signatureAvailable": true
+      },
       "change_stream_backend_info": {
        "async": false,
        "kind": "method",
@@ -19186,6 +19328,70 @@
      "kind": "value",
      "qualifiedName": "TypeAliasType",
      "valueType": "TypeAliasType"
+    }
+   }
+  },
+  "mongoeco.backup": {
+   "exports": [
+    "export_database",
+    "restore_database"
+   ],
+   "symbols": {
+    "export_database": {
+     "async": false,
+     "definedIn": "mongoeco.backup",
+     "kind": "function",
+     "parameters": [
+      {
+       "annotation": {
+        "nullable": false,
+        "rendered": "'Database'"
+       },
+       "default": null,
+       "kind": "positional_or_keyword",
+       "name": "database",
+       "required": true
+      }
+     ],
+     "qualifiedName": "export_database",
+     "return": {
+      "nullable": false,
+      "rendered": "'dict[str, Any]'"
+     },
+     "signatureAvailable": true
+    },
+    "restore_database": {
+     "async": false,
+     "definedIn": "mongoeco.backup",
+     "kind": "function",
+     "parameters": [
+      {
+       "annotation": {
+        "nullable": false,
+        "rendered": "'Database'"
+       },
+       "default": null,
+       "kind": "positional_or_keyword",
+       "name": "database",
+       "required": true
+      },
+      {
+       "annotation": {
+        "nullable": false,
+        "rendered": "'dict[str, Any]'"
+       },
+       "default": null,
+       "kind": "positional_or_keyword",
+       "name": "archive",
+       "required": true
+      }
+     ],
+     "qualifiedName": "restore_database",
+     "return": {
+      "nullable": true,
+      "rendered": "'None'"
+     },
+     "signatureAvailable": true
     }
    }
   },
@@ -25847,6 +26053,16 @@
         {
          "annotation": {
           "nullable": true,
+          "rendered": "Filter | None"
+         },
+         "default": "None",
+         "kind": "keyword_only",
+         "name": "wildcard_projection",
+         "required": false
+        },
+        {
+         "annotation": {
+          "nullable": true,
           "rendered": "str | None"
          },
          "default": "None",
@@ -28805,6 +29021,16 @@
          "default": "None",
          "kind": "keyword_only",
          "name": "weights",
+         "required": false
+        },
+        {
+         "annotation": {
+          "nullable": true,
+          "rendered": "'Filter | None'"
+         },
+         "default": "None",
+         "kind": "keyword_only",
+         "name": "wildcard_projection",
          "required": false
         },
         {
@@ -32230,6 +32456,16 @@
          "default": "None",
          "kind": "keyword_only",
          "name": "weights",
+         "required": false
+        },
+        {
+         "annotation": {
+          "nullable": true,
+          "rendered": "Filter | None"
+         },
+         "default": "None",
+         "kind": "keyword_only",
+         "name": "wildcard_projection",
          "required": false
         },
         {
@@ -38100,7 +38336,7 @@
    }
   }
  },
- "packageVersion": "6.0.0",
+ "packageVersion": "6.1.0",
  "resources": [
   "py.typed",
   "compat/resources/deprecations-v1.json",

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime
 import sqlite3
 import sys
 import threading
@@ -155,7 +154,7 @@ class SQLiteScanReader:
                         self.db_name,
                         self.coll_name,
                         context=self.context,
-                        now=self.semantics.variables.now.replace(tzinfo=datetime.UTC),
+                        now=self.semantics.variables.ttl_now,
                         defer_if_busy=True,
                     )
                     self.deferred_expiration = purged is None

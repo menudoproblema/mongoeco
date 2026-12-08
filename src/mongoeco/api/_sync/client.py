@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from mongoeco.api._async.client import AsyncMongoClient
 from mongoeco.api._sync._finalization import finalize_best_effort
+from mongoeco.api._sync.aggregation_cursor import AggregationCursor  # noqa: TC001
 from mongoeco.api._sync.collection import Collection
 from mongoeco.api._sync.database_admin import DatabaseAdminService
 from mongoeco.api._sync.listing_cursor import (  # noqa: TC001 - runtime get_type_hints contract
@@ -46,6 +47,7 @@ from mongoeco.errors import (
     InvalidOperation,
     ServerSelectionTimeoutError,
 )
+from mongoeco.core.aggregation import Pipeline  # noqa: TC001 - public annotations
 from mongoeco.session import (
     ClientSession,  # noqa: TC001 - runtime get_type_hints contract
 )
@@ -565,6 +567,18 @@ class Database:
             session=session,
             comment=comment,
         )
+
+    def aggregate(
+        self,
+        pipeline: Pipeline,
+        session: ClientSession | None = None,
+        **options: object,
+    ) -> AggregationCursor:
+        """Open a collectionless aggregation cursor over a $documents source."""
+        cursor = self._client._run(
+            self._async_database().aggregate(pipeline, session, **options)
+        )
+        return AggregationCursor(self._client, cursor)
 
     def command(
         self,

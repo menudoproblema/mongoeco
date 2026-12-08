@@ -1631,6 +1631,56 @@ bins usan la referencia nativa de 2000 y las zonas IANA disponibles en el sistem
 No se promete todo BSON Date ni todo formato del servidor. Casing conserva su
 subset de caracteres y trim su conjunto explícito, sin extender soporte PCRE.
 
+### Cursor de agregación de base de datos
+
+`db.aggregate(pipeline, batchSize=1)` devuelve un cursor nativo de agregación.
+Con `AsyncDatabase`, se abre con `await db.aggregate(...)`. En ambos casos
+la primera respuesta se prepara al abrir el cursor. `batchSize=0` permite
+posponer la lectura de filas. También se admite `cursor={"batchSize": n}` para
+el lote inicial. Si se facilitan ambas opciones, prevalece `batchSize`. Cada
+lectura posterior de otro lote requiere la misma transacción de apertura.
+Las filas que ya llegaron al cliente se pueden consumir. El cursor admite iteración, `to_list` y cierre
+explícito. Se aplican las opciones BSON de la base y el origen admitido es
+`$documents`.
+
+```python
+cursor = await db.aggregate([{"$documents": [{"n": 1}, {"n": 2}]}], batchSize=1)
+try:
+    async for row in cursor:
+        print(row["n"])
+finally:
+    await cursor.close()
+```
+
+### Diagnóstico público de capacidades locales
+
+`mongoeco.errors.unsupported_capability(error)` devuelve un
+`UnsupportedCapability` cuando MongoEco identifica la operación y la opción
+que exceden su implementación. El diagnóstico incluye el motor y el dialecto
+cuando se conocen. Funciona con errores nativos y con excepciones PyMongo
+recibidas del proxy. Un resultado `None` deja la excepción disponible para
+su tratamiento habitual.
+
+```python
+from mongoeco.errors import unsupported_capability
+
+try:
+    db.create_collection("events", capped=True, size=8192)
+except Exception as error:
+    limitation = unsupported_capability(error)
+    if limitation is None:
+        raise
+    print(limitation.operation, limitation.option, limitation.engine, limitation.dialect)
+```
+
+Entre los diagnósticos explícitos están las colecciones capped y vistas,
+`returnKey` y `showRecordId` en comandos, la etapa `$out`, orígenes de
+agregación de base como `$currentOp` y el renombrado entre bases. El campo
+BSON del error es `mongoecoUnsupportedCapability`. Un error de validación,
+un operador desconocido o el código 115 por sí solo carecen de esa señal.
+En peticiones compuestas solo se emite el diagnóstico cuando MongoEco ha
+validado también las opciones acompañantes.
+
 ### Predicados locales con `$where`
 
 El filtro local acepta expresiones como `this.age >= 18 and doc["enabled"]`.
@@ -1652,3 +1702,52 @@ produce `OperationFailure` durante la evaluación.
 El intérprete limita cada expresión a 4.096 caracteres y 128 nodos sintácticos.
 Las funciones Python, las llamadas, la aritmética y el JavaScript quedan fuera
 del subconjunto. Para cálculos sobre campos se puede usar `$expr`.
+
+### Índices wildcard y copias lógicas locales
+
+Memory y SQLite conservan `wildcardProjection` en los índices con clave
+`$**` de los dialectos 7.0, 8.0 y 9.0. Tanto `list_indexes()` como
+`index_information()` devuelven la proyección instalada. Los índices admiten
+rutas punteadas y proyecciones anidadas. Una proyección de exclusión omite los
+subcampos de la ruta excluida. La inclusión de `_id` es explícita. Los planes
+locales pueden usar las entradas de campo y valor en búsquedas de igualdad.
+SQLite conserva el catálogo tras reabrir el fichero. Si una versión anterior
+omitió la proyección, hay que recrear el índice con la definición original.
+
+`mongoeco.backup.export_database` captura en una transacción las colecciones
+nativas, incluidas las vacías, sus opciones, los índices ordinarios y Search
+y los documentos. El archivo lógico es un diccionario versionado con valores
+BSON etiquetados. Al serializar el diccionario, conserva el orden de los
+campos BSON. El módulo `json` de Python lo mantiene por defecto.
+
+```python
+import json
+from mongoeco.backup import export_database, restore_database
+
+snapshot = json.dumps(export_database(source_client["catalogo"]))
+restore_database(target_client["semilla"], json.loads(snapshot))
+```
+
+La restauración admite destinos Memory y SQLite y exige que los nombres de
+colección del archivo estén libres. Ensaya la carga y contrasta el contenido
+en una base aislada del mismo motor, dialecto y perfil. Después crea todas las
+colecciones en una transacción del destino. Un error antes del commit revierte
+la carga. La copia materializa la base en memoria y conserva los documentos
+visibles según la política TTL. Los tokens de change streams, el historial y
+las sesiones pertenecen al cliente de origen.
+
+### Instante explícito de lectura
+
+`find` y `aggregate` admiten el argumento local `read_at` en las APIs
+síncrona y asíncrona de motores con reloj inyectable. El valor se normaliza a
+UTC con precisión BSON y acompaña a ese cursor hasta su consumo. Dos cursores
+de la misma colección pueden fijar instantes distintos. Sin ese argumento se
+aplica el reloj configurado en el cliente. La caducidad TTL siempre usa el
+reloj del cliente. El valor de `read_at` fija `$$NOW` para ese cursor.
+
+```python
+from datetime import UTC, datetime
+
+instant = datetime(2026, 1, 1, tzinfo=UTC)
+cursor = collection.find({"$expr": {"$lte": ["$ready", "$$NOW"]}}, read_at=instant)
+```

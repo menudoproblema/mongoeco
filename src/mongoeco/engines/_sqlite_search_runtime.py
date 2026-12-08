@@ -5,7 +5,6 @@ import sqlite3
 import time
 import uuid
 
-from datetime import UTC
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import partial
@@ -107,6 +106,7 @@ from mongoeco.engines._sqlite_search_backend import (
 from mongoeco.engines._sqlite_vector_backend import (
     SQLiteVectorBackendState,
     build_sqlite_vector_backend,
+    require_vector_backend,
     search_sqlite_vector_backend,
     vector_backend_stats_document,
     vector_filter_candidate_storage_keys,
@@ -572,7 +572,7 @@ def _expired_search_keys(engine, conn, db_name, coll_name, operation_context):
     if operation_context is None:
         return set()
     return engine._expired_keys_in_read_view(
-        conn, db_name, coll_name, operation_context.expressions.now.replace(tzinfo=UTC),
+        conn, db_name, coll_name, operation_context.expressions.ttl_now,
     )
 
 
@@ -1424,6 +1424,8 @@ def create_search_index_sync(
     max_time_ms: int | None,
     context: ClientSession | None,
 ) -> str:
+    if definition.index_type == "vectorSearch":
+        require_vector_backend()
     deadline = operation_deadline(max_time_ms)
     conn = engine._require_connection(context)
     result = _sqlite_create_search_index(

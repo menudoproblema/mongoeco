@@ -8,6 +8,37 @@ usa Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- Local `failCommand` accepts `mongoecoPhase: "afterWrite"` to drop a wire
+  response or return a write concern error after an acknowledged CRUD command.
+- Sync and async databases expose native cursors for collectionless
+  `$documents` pipelines, with initial batch size and explicit close.
+- `mongoeco.errors.unsupported_capability(error)` exposes operation, option,
+  engine and dialect for explicitly diagnosed local capability limits,
+  including through PyMongo on the wire.
+
+- Native Memory and SQLite databases support transactional logical export and
+  restore through `mongoeco.backup`, including BSON types, collection options
+  and index definitions.
+- Local sync and async `find` and `aggregate` accept an explicit `read_at`
+  instant for the lifetime of the cursor.
+
+### Changed
+
+- SQLite loads its USearch backend on demand. USearch ships with the base,
+  wire and pytest installations, preserving vector queries on existing SQLite
+  files when upgrading from 6.0.0. The explicit `vector` extra is also accepted.
+
+### Fixed
+
+- Local indexes preserve `wildcardProjection` and apply it to indexed paths,
+  including after reopening SQLite files. Catalog readback retains BSON numeric
+  and boolean types. Hinted reads check the leading compound key and projected paths.
+- Cursor-local `read_at` leaves TTL expiration on the client clock. Logical archives
+  preserve BSON int64 catalog values across SDK-free restores. SQLite reports
+  vector capabilities only when its backend is available.
+
 ## [6.0.0] - 2026-12-07
 
 ### Changed

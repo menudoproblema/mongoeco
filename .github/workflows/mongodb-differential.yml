@@ -73,7 +73,7 @@ jobs:
       - name: Install differential dependencies
         if: inputs.distribution_artifact == ''
         run: |
-          python -m pip install -c requirements/ci-constraints.txt ".[mongodb-real,pcre2]" unittest-xml-reporting pytest hypothesis
+          python -m pip install -c requirements/ci-constraints.txt ".[mongodb-real,pcre2,vector]" unittest-xml-reporting pytest hypothesis
 
       - name: Download immutable release distributions
         if: inputs.distribution_artifact != ''
@@ -94,7 +94,7 @@ jobs:
         run: |
           sha256sum -c artifact-manifest/SHA256SUMS
           WHEEL="$(find dist -name 'mongoeco-*.whl' -print -quit)"
-          python -m pip install -c requirements/ci-constraints.txt "${WHEEL}[mongodb-real,pcre2]" unittest-xml-reporting pytest hypothesis
+          python -m pip install -c requirements/ci-constraints.txt "${WHEEL}[mongodb-real,pcre2,vector]" unittest-xml-reporting pytest hypothesis
           python - <<'PY'
           from pathlib import Path
           import mongoeco
@@ -155,6 +155,9 @@ jobs:
             tests/integration/api/test_write_preflight_parity.py \
             tests/integration/api/test_signed_date_and_write_concern.py -q \
             2>&1 | tee "artifacts/${{ matrix.target }}/unacknowledged.log"
+
+      - name: Compare projected wildcard index selection with the native server
+        run: python -m pytest -q tests/integration/api/test_projected_wildcard_index.py
 
       - name: Verify ordinary and mirrored read reply suppression
         shell: bash

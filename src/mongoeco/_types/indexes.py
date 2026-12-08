@@ -155,6 +155,9 @@ def _normalize_text_index_language(value: object, *, field_name: str) -> str | N
 
 
 def _validate_wildcard_projection(value: object) -> Document:
+    # Import after public BSON types have been initialized.
+    from mongoeco.core.bson_scalars import bson_numeric_alias  # noqa: PLC0415
+
     if not isinstance(value, dict):
         raise TypeError("wildcard_projection must be a dict or None")
     normalized: Document = {}
@@ -163,19 +166,16 @@ def _validate_wildcard_projection(value: object) -> Document:
             raise TypeError(
                 "wildcard_projection field names must be non-empty strings"
             )
-        if isinstance(projection, bool):
-            normalized[field] = int(projection)
+        if isinstance(projection, dict):
+            if not projection:
+                msg = "Nested wildcard_projection must not be empty"
+                raise ValueError(msg)
+            normalized[field] = _validate_wildcard_projection(projection)
             continue
-        if (
-            isinstance(projection, int)
-            and not isinstance(projection, bool)
-            and projection in (0, 1)
-        ):
+        if isinstance(projection, bool) or bson_numeric_alias(projection) is not None:
             normalized[field] = projection
             continue
-        raise TypeError(
-            "wildcard_projection values must be booleans or 0/1 integers"
-        )
+        raise TypeError("wildcard_projection values must be booleans or numbers")
     return normalized
 
 

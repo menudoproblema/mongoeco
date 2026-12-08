@@ -50,6 +50,10 @@ Install Mongoeco 4.10 or later with the `pytest` extra:
 python -m pip install "mongoeco[pytest]>=4.10"
 ```
 
+SQLite vector indexes use USearch, included in the base distribution and
+loaded on demand. The `vector` extra is also accepted for explicit installation.
+The in-memory vector implementation uses NumPy.
+
 Load the plugin explicitly in your root `conftest.py`:
 
 ```python

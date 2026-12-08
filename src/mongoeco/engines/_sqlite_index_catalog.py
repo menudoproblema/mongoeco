@@ -109,6 +109,7 @@ class SQLiteIndexCatalog(_CatalogList["EngineIndexRecord"]):
                 collation=_freeze(index.collation),
                 partial_filter_expression=_freeze(index.partial_filter_expression),
                 weights=_freeze(index.weights),
+                wildcard_projection=_freeze(index.wildcard_projection),
             )
             for index in indexes
         )

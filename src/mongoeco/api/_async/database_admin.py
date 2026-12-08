@@ -14,7 +14,7 @@ from mongoeco.api._async._database_admin_write_commands import (
 )
 from mongoeco.api._async.database_commands import AsyncDatabaseCommandService
 from mongoeco.api._async.listing_cursor import AsyncListingCursor
-from mongoeco.api._command_bson import command_boolean
+from mongoeco.api._command_bson import command_boolean, has_only_diagnosed_fields
 from mongoeco.api.admin_parsing import (
     FindAndModifyCommandOptions,
     normalize_command_batch_size,
@@ -60,7 +60,7 @@ from mongoeco.core.bson_values import matches_bson_type
 from mongoeco.core.change_events import validate_post_image_options
 from mongoeco.core.collation import normalize_collation
 from mongoeco.core.filtering import QueryEngine
-from mongoeco.core.server_errors import ErrorScope, server_error
+from mongoeco.core.server_errors import ErrorScope, capability_error, server_error
 from mongoeco.engines.base import AsyncStorageEngine
 from mongoeco.engines.semantic_core import compile_collection_validation_semantics
 from mongoeco.errors import BulkWriteError, CollectionInvalid, OperationFailure
@@ -168,6 +168,8 @@ class AsyncDatabaseAdminService:
             if field in options and options[field] is None:
                 options.pop(field)
         for field, kind, description in (
+            ("viewOn", "string", "string"),
+            ("pipeline", "array", "array"),
             ("validator", "object", "document"),
             ("collation", "object", "document"),
             ("validationLevel", "string", "string"),
@@ -357,7 +359,25 @@ class AsyncDatabaseAdminService:
             message = (
                 "Views and capped collections are outside Mongoeco's supported subset"
             )
-            raise server_error(message, code=115, reason="capability_unsupported")
+            if "viewOn" in normalized_options:
+                diagnosed = (
+                    bool(normalized_options["viewOn"])
+                    and not normalized_options.get("pipeline")
+                    and has_only_diagnosed_fields(options, {"viewOn", "pipeline"})
+                )
+            else:
+                diagnosed = has_only_diagnosed_fields(
+                    options, {"capped", "size", "max"}
+                )
+            if not diagnosed:
+                raise server_error(message, code=115)
+            raise capability_error(
+                message,
+                "create",
+                "viewOn" if "viewOn" in normalized_options else "capped",
+                engine=self._engine,
+                dialect=self._mongodb_dialect.key,
+            )
         compile_collection_validation_semantics(
             normalized_options,
             dialect=self._mongodb_dialect,
@@ -732,7 +752,14 @@ class AsyncDatabaseAdminService:
         modifier = getattr(self._engine, "_modify_collection_options", None)
         if modifier is None:
             message = "collMod validation options require engine support"
-            raise server_error(message, code=59)
+            raise capability_error(
+                message,
+                "collMod",
+                "collectionOptions",
+                code=59,
+                engine=self._engine,
+                dialect=self._mongodb_dialect.key,
+            )
         await modifier(
             self._db_name,
             name,

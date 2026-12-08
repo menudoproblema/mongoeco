@@ -280,10 +280,10 @@ class WireProxyIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("wildcardProjection", help_document["indexSpecFields"])
             self.assertEqual(
                 help_document["acceptedNoopIndexSpecFields"],
-                ["background", "wildcardProjection", "wildcard_projection"],
+                ["background"],
             )
             self.assertEqual(outcome["result"]["ok"], 1.0)
-            self.assertNotIn("wildcardProjection", outcome["installed"])
+            self.assertEqual(outcome["installed"]["wildcardProjection"], {"private": 0})
             self.assertNotIn("background", outcome["installed"])
             self.assertIn("unsupported createIndexes options", invalid)
 

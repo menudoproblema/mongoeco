@@ -672,7 +672,7 @@ class AsyncCollectionManagementTests(AsyncCollectionHelperBase):
         with self.assertRaises(TypeError):
             asyncio.run(collection.create_index([("email", 1)], background=1))  # type: ignore[arg-type]
 
-    def test_create_index_accepts_wildcard_projection_as_compatibility_noop(
+    def test_create_index_forwards_wildcard_projection(
         self,
     ):
         class EngineStub(_SpiV2EngineStub):
@@ -689,7 +689,7 @@ class AsyncCollectionManagementTests(AsyncCollectionHelperBase):
                 wildcard_projection={"private": 0},
             )
         )
-        self.assertNotIn("wildcard_projection", engine.kwargs)
+        self.assertEqual(engine.kwargs["wildcard_projection"], {"private": 0})
 
         with self.assertRaises(TypeError):
             asyncio.run(
@@ -725,7 +725,7 @@ class AsyncCollectionManagementTests(AsyncCollectionHelperBase):
         self.assertEqual(asyncio.run(collection.create_indexes([model])), ["wild_idx"])
         self.assertEqual(len(engine.calls), 1)
         self.assertNotIn("background", engine.calls[0][1])
-        self.assertNotIn("wildcard_projection", engine.calls[0][1])
+        self.assertEqual(engine.calls[0][1]["wildcard_projection"], {"private": 0})
 
     def test_create_indexes_forwards_effective_index_model_fields(self):
         class EngineStub(_SpiV2EngineStub):

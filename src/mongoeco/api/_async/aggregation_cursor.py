@@ -100,6 +100,7 @@ from mongoeco.core.search_planning import (
     search_result_limit_hint,
 )
 from mongoeco.core.server_errors import (
+    bind_capability_error,
     response_operation_error,
     retain_diagnostic,
     server_error,
@@ -107,7 +108,11 @@ from mongoeco.core.server_errors import (
 from mongoeco.engines.adapter import EngineSpiAdapter
 from mongoeco.errors import DuplicateKeyError, OperationFailure, WriteError
 from mongoeco.session import ClientSession
-from mongoeco.session_guards import ensure_session_can_use_engine, transaction_statement
+from mongoeco.session_guards import (
+    ensure_session_can_use_engine,
+    transaction_statement,
+    validate_cursor_transaction,
+)
 from mongoeco.types import (
     AggregateExplanation,
     Document,
@@ -262,6 +267,13 @@ class AsyncAggregationCursor:
             await self._fill_response(maximum, initial=True)
         return self
 
+    async def _open_driver_cursor(self, batch_size):
+        await self._initialize()
+        # cursor.batchSize belongs to the initial command only. PyMongo uses
+        # the top-level batchSize for subsequent getMore requests.
+        self._get_more_batch_size = batch_size
+        return self
+
     async def _read_response(self, maximum, *, initial=False):
         """One server response, without the driver's getMore size promotion."""
         if initial:
@@ -272,11 +284,14 @@ class AsyncAggregationCursor:
         self._response_buffer.clear()
         return batch
 
+    def _next_batch_limit(self):
+        return max(2, self._get_more_batch_size) if self._get_more_batch_size else None
+
     async def _read_driver_response(self):
         await self._initialize()
         while True:
             batch = await self._read_response(
-                max(2, self._batch_size) if self._batch_size else None
+                self._next_batch_limit()
             )
             if batch or self._closed or self._response_failed:
                 return batch
@@ -288,6 +303,19 @@ class AsyncAggregationCursor:
             return await self._next_source_document()
 
         try:
+            number = (
+                self._session.transaction_number
+                if getattr(self._session, "in_transaction", False)
+                else None
+            )
+            if initial:
+                self._opening_transaction_number = number
+            else:
+                validate_cursor_transaction(
+                    self._opening_transaction_number,
+                    number,
+                    cursor="aggregation cursor",
+                )
             with transaction_statement(self._collection._engine, self._session):
                 batch = await self._response_reader.read(pull, maximum, initial=initial)
             if (
@@ -316,6 +344,9 @@ class AsyncAggregationCursor:
                     self._operation_context.dialect.key,
                     initial=initial,
                     namespace=getattr(self._collection, "full_name", None),
+                )
+                resolved = bind_capability_error(
+                    resolved, self._collection, self._operation_context.dialect.key
                 )
                 if resolved is not error:
                     raise resolved from error
@@ -364,7 +395,7 @@ class AsyncAggregationCursor:
         self._hint = operation.hint
         self._comment = operation.comment
         self._max_time_ms = operation.max_time_ms
-        self._batch_size = operation.batch_size
+        self._get_more_batch_size = self._batch_size = operation.batch_size
         self._response_rows = AggregationResponseRows()
         self._allow_disk_use = operation.allow_disk_use
         self._collation = normalize_collation(operation.collation)
@@ -418,6 +449,7 @@ class AsyncAggregationCursor:
         self._response_reader = ResponseBatchReader(
             dialect=self._operation_context.dialect, aggregate=True
         )
+        self._opening_transaction_number: int | None = None
         self._initialized = False
         self._response_failed = False
         self._pipeline_resources = None
@@ -2234,7 +2266,7 @@ class AsyncAggregationCursor:
                     if self._closed or self._response_failed:
                         break
                     batch = await self._read_response(
-                        max(2, self._batch_size) if self._batch_size else None
+                        self._next_batch_limit()
                     )
                     if not batch:
                         break

@@ -10,6 +10,7 @@ from mongoeco.core._public_materialization import cursor_response_document
 from mongoeco.core.server_errors import server_error
 from mongoeco.errors import OperationFailure
 from mongoeco._async_lifecycle import finish_cleanup
+from mongoeco.session_guards import validate_cursor_transaction
 from mongoeco.wire._session_identity import wire_principal_key, wire_session_key
 
 
@@ -256,25 +257,9 @@ class WireCursorStore:
                 else 50738
             )
             raise OperationFailure(message, code=code)
-        if state.transaction_number != transaction_number:
-            if transaction_number is None:
-                message = (
-                    f"Cannot run getMore on cursor {cursor_id}, which was created in "
-                    f"transaction {state.transaction_number}, without a txnNumber"
-                )
-                raise server_error(message, code=50740)
-            if state.transaction_number is None:
-                message = (
-                    f"Cannot run getMore on cursor {cursor_id}, which was not "
-                    f"created in a transaction, in transaction {transaction_number}"
-                )
-                raise server_error(message, code=50739)
-            message = (
-                f"Cannot run getMore on cursor {cursor_id}, which was created in "
-                f"transaction {state.transaction_number}, in transaction "
-                f"{transaction_number}"
-            )
-            raise server_error(message, code=50741)
+        validate_cursor_transaction(
+            state.transaction_number, transaction_number, cursor=f"cursor {cursor_id}"
+        )
         return cursor_id, batch_size, state
 
     def get_more(

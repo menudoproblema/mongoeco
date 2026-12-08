@@ -357,6 +357,17 @@ class DatabaseAdminReadCommandService:
         *,
         session: ClientSession | None = None,
     ) -> CommandCursorResult:
+        cursor = self.build_aggregate_cursor(
+            collection_name, operation, session=session, apply_codec_options=False
+        )
+        return CommandCursorResult(
+            namespace=f"{self._admin._db_name}.{collection_name}",
+            first_batch=await cursor.to_list(),
+        )
+
+    def build_aggregate_cursor(
+        self, collection_name, operation, *, session, apply_codec_options
+    ):
         collection = self._admin._database.get_collection(collection_name)
         if (
             collection_name == "$cmd.aggregate"
@@ -366,14 +377,8 @@ class DatabaseAdminReadCommandService:
                 session=session, collation=operation.collation, bindings=operation.let
             )
             operation = operation.bind(context.derive(collation=operation.collation))
-        first_batch = await collection._build_aggregation_cursor(
-            operation,
-            session=session,
-            apply_codec_options=False,
-        ).to_list()
-        return CommandCursorResult(
-            namespace=f"{self._admin._db_name}.{collection_name}",
-            first_batch=first_batch,
+        return collection._build_aggregation_cursor(
+            operation, session=session, apply_codec_options=apply_codec_options
         )
 
     async def command_explain(

@@ -18,6 +18,7 @@ PUBLIC_API_MANIFEST_SCHEMA_VERSION = "mongoeco-public-api/v1"
 PUBLIC_API_MODULES = (
     "mongoeco",
     "mongoeco.api",
+    "mongoeco.backup",
     "mongoeco.compat",
     "mongoeco.cxp.exchange",
     "mongoeco.engines",

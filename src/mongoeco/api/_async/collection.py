@@ -62,6 +62,7 @@ from mongoeco.api.argument_validation import (
     validate_hint_spec as _validate_hint_spec,
     validate_max_time_ms as _validate_max_time_ms,
 )
+from mongoeco.engines.capabilities import resolve_engine_capabilities
 from mongoeco.api.bson_input import encode_bson_request, encode_operation_bson
 from mongoeco.api.operations import (
     AggregateOperation,
@@ -217,6 +218,7 @@ class AsyncCollection:
         self._client = None
         self._engine = engine
         self._now_factory = now_factory
+        self._read_at: datetime | None = None
         self._db_name = db_name
         self._collection_name = collection_name
         self._mongodb_dialect_resolution = (
@@ -334,6 +336,19 @@ class AsyncCollection:
     def now_factory(self) -> Callable[[], datetime] | None:
         return self._now_factory
 
+    def _read_collection_at(self, instant: datetime | None):
+        if instant is None:
+            return self
+        if not isinstance(instant, datetime):
+            msg = "read_at must be a datetime"
+            raise TypeError(msg)
+        if not resolve_engine_capabilities(self._engine).injected_clock:
+            msg = "read_at requires an engine that supports injected clocks"
+            raise ValueError(msg)
+        collection = self.with_options()
+        collection._read_at = normalize_utc_bson_datetime(instant)
+        return collection
+
     def _resolve_now(self) -> datetime:
         if self._now_factory is None:
             return utc_bson_now()
@@ -341,7 +356,9 @@ class AsyncCollection:
 
     def _new_execution_context(self) -> ExpressionExecutionContext:
         now = self._resolve_now()
-        return ExpressionExecutionContext(now=now)
+        if self._read_at is None:
+            return ExpressionExecutionContext(now=now)
+        return ExpressionExecutionContext(now=self._read_at, maintenance_now=now)
 
     def _new_operation_context(
         self,
@@ -1150,6 +1167,7 @@ class AsyncCollection:
         batch_size: int | None = None,
         let: dict[str, object] | None = None,
         session: ClientSession | None = None,
+        read_at: datetime | None = None,
         **kwargs: object,
     ):
         options = normalize_public_operation_arguments(
@@ -1183,7 +1201,7 @@ class AsyncCollection:
         self._normalize_max_time_ms(options.get("max_time_ms"))
         limit, single_batch = normalize_cursor_limit(options.get("limit"))
         return AsyncCursor(
-            self,
+            self._read_collection_at(read_at),
             query,
             None,
             projection_document(options.get("projection")),
@@ -1213,6 +1231,7 @@ class AsyncCollection:
         allow_disk_use: object = ARG_UNSET,
         let: dict[str, object] | None = None,
         session: ClientSession | None = None,
+        read_at: datetime | None = None,
         **kwargs: object,
     ) -> AsyncAggregationCursor:
         options = normalize_aggregate_operation_arguments(
@@ -1250,7 +1269,9 @@ class AsyncCollection:
                 dialect=self._mongodb_dialect,
                 planning_mode=self._planning_mode,
             )
-        return self._build_aggregation_cursor(operation, session=options.get("session"))
+        return self._read_collection_at(read_at)._build_aggregation_cursor(
+            operation, session=options.get("session")
+        )
 
     def find_raw_batches(
         self,

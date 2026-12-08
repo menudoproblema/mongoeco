@@ -211,8 +211,7 @@ does not turn these operational options into CXP compatibility guarantees.
 For `createIndexes`, `supportedOptions` lists only command-level options.
 `indexSpecFields` lists the exact accepted fields of each element of
 `indexes`, including `key`; `indexSpecAliases` records the accepted Python
-spellings. `acceptedNoopIndexSpecFields` identifies `background` and both
-spellings of wildcard projection. None of these lists asserts that every
+spellings. `acceptedNoopIndexSpecFields` identifies `background`. None of these lists asserts that every
 other index field has a proven physical effect. Unknown fields and two
 non-null spellings of the same supplied field are rejected before index
 creation. The 22 fields have individual conditions and positive/negative
@@ -221,12 +220,9 @@ parser cases in
 This operational command inventory remains separate from the 16 authored
 `IndexModel` fields, its private request-presence control, and deployment
 compatibility claims.
-For the public `create_index` API, `background` and `wildcard_projection` are
-also accepted and type-checked without being passed to the engine; their owner
-catalog entries now state `accepted-noop`. The same applies when these options
-arrive inside an `IndexModel` passed to `create_indexes`. `IndexModel.document`
-reflects the authored model, including both options, and is not an observation
-of an installed index. Explicit false options retain their presence for
+For the public `create_index` and `create_indexes` APIs, Memory and SQLite
+install the authored `wildcardProjection` and use it to select indexed paths.
+The owner catalog records `background` as an accepted no-op. Explicit false options retain their presence for
 command-specific validation; `_explicit_options` is private control state and
 never appears in the BSON request or storage. The 16 authored fields and this
 private control, with the exact scope of their current
@@ -236,9 +232,8 @@ creation itself remains a local operational contract, separate from a
 deployment guarantee.
 The accessible Cosecha MongoDB provider reconstructs PyMongo `IndexModel`
 instances while restoring index dumps; Mochuelo Q2 also builds PyMongo models
-for index reconciliation. Cosecha's installed provider now rejects a snapshot
-restore when Mongoeco discards `wildcardProjection`. That check preserves the
-snapshot's meaning without claiming the option is effective. Mochuelo's Q2
+for index reconciliation. Cosecha reads the installed projection back and rejects a snapshot restore
+if the destination lost it. Mochuelo's Q2
 path still requires its own consumer gate after Q2 admission.
 
 The catalog's identity, version and SHA-256 in every requirement and snapshot

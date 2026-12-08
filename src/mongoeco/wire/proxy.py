@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from mongoeco.api import AsyncMongoClient
 from mongoeco.core.bson_size import BSON_OBJECT_TOO_LARGE
-from mongoeco.errors import OperationFailure
+from mongoeco.errors import OperationFailure, _LostWriteReply
 from mongoeco.wire._diagnostics import WireDiagnostics
 from mongoeco.wire._executor_support import normalize_legacy_query_body
 from mongoeco.wire._framing import WireProtocolError, op_msg_flags, valid_message_length
@@ -271,6 +271,8 @@ class AsyncMongoEcoProxyServer:
                         connection_id=connection.connection_id,
                         request_id=header.request_id,
                     )
+        except _LostWriteReply:
+            close_reason = "failpoint_after_write"
         except (asyncio.IncompleteReadError, ConnectionError):
             close_reason = "connection_lost"
             self._diagnostics.record(
@@ -406,6 +408,11 @@ class AsyncMongoEcoProxyServer:
             state.result = await self._executor.execute_prepared(state.context)
             state.outcome = "completed"
             return self._render_wire_result(header, request_id, state)
+        except _LostWriteReply:
+            state.outcome = "error"
+            state.disposition = "close"
+            state.response = "closed"
+            raise
         except Exception as error:
             self._wire_failure(error, header, state)
             return self._render_wire_result(header, request_id, state)

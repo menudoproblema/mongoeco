@@ -13,12 +13,14 @@ from mongoeco.api.admin_parsing import (
 )
 from mongoeco.api.bson_input import encode_bson_request
 from mongoeco.api.public_api import ARG_UNSET
+from mongoeco.core.codec import DocumentCodec
 from mongoeco.core._public_materialization import materialize_command_response
 from mongoeco.core.collation import normalize_collation
 from mongoeco.core.error_documents import command_errors
 from mongoeco.core.expression_context import execution_now_scope
 from mongoeco.core.operation_limits import enforce_deadline, operation_deadline
 from mongoeco.core.server_errors import server_error
+from mongoeco.engines._wildcard_index import validate_projection
 from mongoeco.errors import OperationFailure
 from mongoeco.session_guards import ensure_session_can_use_engine
 from mongoeco.types import (
@@ -91,14 +93,6 @@ def _admit_index_request(collection, documents, *, comment, max_time_ms):
     if comment is not None:
         command["comment"] = comment
     return encode_bson_request(command, codec_options=_INDEX_REQUEST_OPTIONS)
-
-
-def _validate_wildcard_projection(collection, projection):
-    if projection is not None and collection._mongodb_dialect.behavior_flag(
-        "rejects_unimplemented_wildcard_projection", default=False
-    ):
-        message = "wildcardProjection is outside Mongoeco's supported index subset"
-        raise OperationFailure(message)
 
 
 def _project_index_document(collection, document):
@@ -244,7 +238,6 @@ async def create_index(
         raise TypeError("background must be a bool")
     if wildcard_projection is not None and not isinstance(wildcard_projection, dict):
         raise TypeError("wildcard_projection must be a dict or None")
-    _validate_wildcard_projection(collection, wildcard_projection)
     normalized_partial_filter = (
         None
         if partial_filter_expression is None
@@ -288,6 +281,11 @@ async def create_index(
             partial_filter_expression=normalized_partial_filter,
             expire_after_seconds=expire_after_seconds,
             weights=weights,
+            **(
+                {"wildcard_projection": wildcard_projection}
+                if wildcard_projection is not None
+                else {}
+            ),
             default_language=default_language,
             language_override=language_override,
             max_time_ms=max_time_ms,
@@ -334,7 +332,7 @@ async def execute_create_indexes(
 ):
     collection._ensure_session_active(session)
     for model in models:
-        _validate_wildcard_projection(collection, model.wildcard_projection)
+        validate_projection(model.keys, model.wildcard_projection)
     max_time_ms = collection._normalize_max_time_ms(max_time_ms)
     deadline = operation_deadline(max_time_ms)
     existing = await collection._engine.index_information(
@@ -376,6 +374,11 @@ async def execute_create_indexes(
                     partial_filter_expression=normalized_partial_filter,
                     expire_after_seconds=index.expire_after_seconds,
                     weights=index.weights,
+                    **(
+                        {"wildcard_projection": index.wildcard_projection}
+                        if index.wildcard_projection is not None
+                        else {}
+                    ),
                     default_language=index.default_language,
                     language_override=index.language_override,
                     min_value=index.min_value,
@@ -429,7 +432,10 @@ def _admit_list_indexes(collection, *, comment, session):
 
 async def _public_index_documents(collection, *, session):
     return [
-        materialize_command_response(document, codec_options=_INDEX_LIST_OPTIONS)
+        materialize_command_response(
+            DocumentCodec.materialize_catalog_value(document),
+            codec_options=_INDEX_LIST_OPTIONS,
+        )
         for document in await load_index_documents(collection, session=session)
     ]
 

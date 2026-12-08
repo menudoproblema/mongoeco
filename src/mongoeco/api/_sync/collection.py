@@ -299,6 +299,7 @@ class Collection:
         batch_size: int | None = None,
         let: dict[str, object] | None = None,
         session: ClientSession | None = None,
+        read_at: datetime | None = None,
         **kwargs: object,
     ) -> Cursor:
         options = normalize_public_operation_arguments(
@@ -338,6 +339,7 @@ class Collection:
                 batch_size=options.get("batch_size"),
                 let=options.get("let"),
                 session=options.get("session"),
+                read_at=read_at,
             ),
         )
 
@@ -353,6 +355,7 @@ class Collection:
         allow_disk_use: object = ARG_UNSET,
         let: dict[str, object] | None = None,
         session: ClientSession | None = None,
+        read_at: datetime | None = None,
         **kwargs: object,
     ) -> AggregationCursor:
         options = normalize_aggregate_operation_arguments(
@@ -379,6 +382,7 @@ class Collection:
             allow_disk_use=options.get("allow_disk_use"),
             let=options.get("let"),
             session=options.get("session"),
+            read_at=read_at,
         )
         self._client._run(cursor._initialize())
         return AggregationCursor(self._client, cursor)

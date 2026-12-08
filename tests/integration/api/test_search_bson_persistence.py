@@ -2,12 +2,15 @@
 
 import asyncio
 import math
+import sys
 
 from functools import partial
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+
+from usearch.index import Index
 
 from bson import Binary
 
@@ -19,6 +22,7 @@ from mongoeco.engines import (
     _sqlite_search_runtime as sqlite_runtime,
     _sqlite_vector_backend as vector_backend,
 )
+from mongoeco.errors import OperationFailure
 from mongoeco.types import SearchIndexDefinition
 
 from tests.differential.semantic_search_bson_cases import (
@@ -59,7 +63,7 @@ _EXHAUSTIVE_CANDIDATE_COUNT = 100
 def test_exhaustive_vector_budget_survives_incomplete_ann(
     dialect, route, candidate_count, limit
 ):
-    search = vector_backend.Index.search
+    search = Index.search
     modes = []
 
     def incomplete(index, query, *, count, exact=False):
@@ -81,7 +85,7 @@ def test_exhaustive_vector_budget_survives_incomplete_ann(
         stages = pipeline({}, route, limit=limit)
         stages[0]["$vectorSearch"]["numCandidates"] = candidate_count
         with (
-            patch.object(vector_backend.Index, "search", new=incomplete),
+            patch.object(Index, "search", new=incomplete),
             patch.object(
                 sqlite_runtime,
                 "exact_vector_hits_sync",
@@ -416,3 +420,19 @@ def test_vector_residual_preparation_is_shared_with_exact_fallback(
             if call.args and set(call.args[0]) == {"v"}
         ]
         assert len(residual_calls) == 1
+
+def test_sqlite_search_with_missing_vector_backend(monkeypatch):
+    monkeypatch.setitem(sys.modules, "usearch", None)
+    caps = vector_backend.sqlite_search_capabilities()
+    assert caps.operators == {"$search"}
+    assert not caps.vector_similarities
+    with MongoClient(SQLiteEngine()) as client:
+        coll = client.search.items
+        coll.insert_one({"_id": 1, "title": "local"})
+        coll.create_search_index(SearchIndexModel(TEXT_DEFINITION, name="text"))
+        with pytest.raises(OperationFailure, match="USearch dependency"):
+            coll.create_search_index(
+                SearchIndexModel(VECTOR_DEFINITION, name="vectors", type="vectorSearch")
+            )
+        assert coll.find_one()["_id"] == 1
+        assert [idx["name"] for idx in coll.list_search_indexes()] == ["text"]

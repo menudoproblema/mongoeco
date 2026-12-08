@@ -760,7 +760,7 @@ requires-dist = [
     { name = "twine", marker = "extra == 'dev'" },
     { name = "usearch", specifier = ">=2.26.4,<3" },
 ]
-provides-extras = ["pcre2", "dev", "engine-testing", "mongodb7", "mongodb8", "mongodb9", "mongodb-real", "wire", "pytest", "json-fast"]
+provides-extras = ["vector", "pcre2", "dev", "engine-testing", "mongodb7", "mongodb8", "mongodb9", "mongodb-real", "wire", "pytest", "json-fast"]
 
 [[package]]
 name = "more-itertools"

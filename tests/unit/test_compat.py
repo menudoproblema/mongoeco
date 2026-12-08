@@ -563,7 +563,7 @@ class CompatResolutionTests(unittest.TestCase):
                 for name, option in operation_catalog['create_index'].items()
                 if option['status'] == 'accepted-noop'
             },
-            {'background', 'wildcard_projection'},
+            {'background'},
         )
         self.assertEqual(
             database_command_option_catalog['find']['batchSize']['status'],

@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 
@@ -125,6 +127,10 @@ class ConnectionFailure(PyMongoError, _ConnectionFailureBase):
         PyMongoError.__init__(self, message, error_labels=error_labels)
 
 
+class _LostWriteReply(ConnectionFailure):
+    """The write completed and the local wire transport must discard its reply."""
+
+
 class ServerSelectionTimeoutError(ConnectionFailure, _ServerSelectionTimeoutErrorBase):
     """Se produce cuando no hay ningún servidor elegible antes del timeout de selección."""
 
@@ -195,6 +201,39 @@ class OperationFailure(PyMongoError, _OperationFailureBase):
             code_name=resolved_code_name,
             pymongo_base=_OperationFailureBase,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class UnsupportedCapability:
+    """A known local runtime limitation reported by MongoEco."""
+
+    operation: str
+    option: str
+    engine: str | None
+    dialect: str | None
+
+
+def unsupported_capability(error: BaseException) -> UnsupportedCapability | None:
+    """Read MongoEco's explicit diagnostic from a local or PyMongo server error."""
+    if not isinstance(error, OperationFailure) and not (
+        _HAS_PYMONGO and isinstance(error, _OperationFailureBase)
+    ):
+        return None
+    details = getattr(error, "details", None)
+    if not isinstance(details, Mapping):
+        return None
+    data = details.get("mongoecoUnsupportedCapability")
+    if not isinstance(data, Mapping):
+        return None
+    operation, option = data.get("operation"), data.get("option")
+    engine, dialect = data.get("engine"), data.get("dialect")
+    if not isinstance(operation, str) or not isinstance(option, str):
+        return None
+    if not isinstance(engine, (str, type(None))) or not isinstance(
+        dialect, (str, type(None))
+    ):
+        return None
+    return UnsupportedCapability(operation, option, engine, dialect)
 
 
 class WriteError(OperationFailure, _WriteErrorBase):

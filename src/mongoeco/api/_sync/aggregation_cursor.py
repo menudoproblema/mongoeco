@@ -149,6 +149,9 @@ class AggregationCursor:
 
         return _AggregationCursorIterator(self, async_iterable)
 
+    def __next__(self) -> Document:
+        return next(iter(self))
+
     def to_list(self, length: int | None = None) -> list[Document]:
         self._ensure_open()
         if length is not None and length < 0:

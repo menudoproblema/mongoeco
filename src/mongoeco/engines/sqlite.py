@@ -250,6 +250,7 @@ from mongoeco.engines._sqlite_session_runtime import (
 )
 from mongoeco.engines._sqlite_vector_backend import (
     SQLiteVectorBackendState,
+    sqlite_search_capabilities,
     vector_backend_stats_document,
 )
 from mongoeco.engines._sqlite_write_ops import (
@@ -260,7 +261,6 @@ from mongoeco.engines._sqlite_write_scope import SQLiteWriteScope
 from mongoeco.engines.base import AsyncStorageEngine
 from mongoeco.engines.capabilities import (
     EngineCapabilities,
-    SearchEngineCapabilities,
 )
 from mongoeco.engines.profiling import EngineProfiler
 from mongoeco.engines.results import (
@@ -308,6 +308,7 @@ from mongoeco.engines.sqlite_query import (
     type_expression_sql,
     value_expression_sql,
 )
+from mongoeco.engines._wildcard_index import covers_path, projected_leaves
 from mongoeco.engines.virtual_indexes import (
     array_paths_for_index_field,
     collated_id_conflict,
@@ -448,13 +449,7 @@ class SQLiteEngine(AsyncStorageEngine):
         injected_clock=True,
         explicit_read_snapshots=True,
         change_delivery="transactional-outbox",
-        search=SearchEngineCapabilities(
-            metadata_collectors=True,
-            highlight=True,
-            explain_verbosity=True,
-            operators=frozenset({"$search", "$vectorSearch"}),
-            vector_similarities=frozenset({"cosine", "dotProduct", "euclidean"}),
-        ),
+        search=sqlite_search_capabilities(),
     )
     """Motor SQLite async-first usando la stdlib como backend persistente."""
 
@@ -794,6 +789,10 @@ class SQLiteEngine(AsyncStorageEngine):
                 "batchExaminedLimit": self._scan_examined_limit,
                 "executorAdmission": executor_admission_stats(self._executor),
             }
+        search = self.capabilities.search
+        vector_backend = (
+            "usearch" if search and "$vectorSearch" in search.operators else None
+        )
         return {
             "readResources": read_resources,
             "planner": {
@@ -803,11 +802,14 @@ class SQLiteEngine(AsyncStorageEngine):
                 "observed": self._runtime_metrics.planner_snapshot(),
             },
             "search": {
-                "backend": "fts5-or-usearch-or-python-fallback",
+                "backend": (
+                    "fts5-or-usearch-or-python-fallback"
+                    if vector_backend else "fts5-or-python-fallback"
+                ),
                 "fts5Available": self._fts5_available,
                 "declaredIndexCount": declared_search_index_count,
                 "pendingIndexCount": pending_search_index_count,
-                "vectorBackend": "usearch",
+                "vectorBackend": vector_backend,
                 "declaredVectorIndexCount": declared_vector_index_count,
                 "pendingVectorIndexCount": pending_vector_index_count,
                 "materializedVectorBackendCount": len(
@@ -1559,39 +1561,33 @@ class SQLiteEngine(AsyncStorageEngine):
             indexes = self._load_indexes(db_name, coll_name)
 
         for index in indexes:
-            if isinstance(hint, str):
-                if index["name"] == hint:
-                    if index.get("hidden"):
-                        raise OperationFailure(
-                            "hint does not correspond to a usable index for this query",
-                        )
-                    if plan is not None and not query_can_use_index(
-                        index,
-                        plan,
-                        dialect=dialect,
-                        collation=collation,
-                    ):
-                        raise OperationFailure(
-                            "hint does not correspond to a usable index for this query",
-                        )
-                    return deepcopy(index)
-            elif index["key"] == normalized_hint:
-                if index.get("hidden"):
-                    raise OperationFailure(
-                        "hint does not correspond to a usable index for this query",
-                    )
-                if plan is not None and not query_can_use_index(
-                    index,
-                    plan,
-                    dialect=dialect,
-                    collation=collation,
-                ):
-                    raise OperationFailure(
-                        "hint does not correspond to a usable index for this query",
-                    )
-                return deepcopy(index)
+            matches = (
+                index["name"] == hint if isinstance(hint, str)
+                else index["key"] == normalized_hint
+            )
+            if not matches:
+                continue
+            if index.get("hidden") or (
+                plan is not None
+                and not query_can_use_index(
+                    index, plan, dialect=dialect, collation=collation
+                )
+            ):
+                raise OperationFailure(
+                    "hint does not correspond to a usable index for this query",
+                    code=291 if index.get("wildcard_projection") is not None else None,
+                )
+            return deepcopy(index)
 
         raise OperationFailure("hint does not correspond to an existing index", code=2)
+
+    def _validate_read_hint(self, db_name, coll_name, semantics):
+        if semantics.hint is not None:
+            self._resolve_hint_index(
+                db_name, coll_name, semantics.hint,
+                plan=semantics.query_plan if semantics.text_query is None else None,
+                dialect=semantics.dialect, collation=semantics.collation,
+            )
 
     def _serialize_document(self, document: Document) -> str:
         return json_dumps_compact(
@@ -1963,8 +1959,10 @@ class SQLiteEngine(AsyncStorageEngine):
 
     @staticmethod
     def _supports_scalar_index(index: EngineIndexRecord) -> bool:
-        return len(index["fields"]) == 1 and is_ordered_index_spec(
-            index["key"],
+        return (
+            index.get("wildcard_projection") is None
+            and len(index["fields"]) == 1
+            and is_ordered_index_spec(index["key"])
         )
 
     def _find_multikey_index(
@@ -1972,12 +1970,23 @@ class SQLiteEngine(AsyncStorageEngine):
         db_name: str,
         coll_name: str,
         field: str,
+        *,
+        projected_equality: bool = False,
     ) -> EngineIndexRecord | None:
         for index in self._load_indexes(db_name, coll_name):
             # This field-only lookup has no proof of a partial predicate.
             if index.get("hidden") or is_virtual_index(index):
                 continue
             if not index.get("multikey"):
+                continue
+            projection = index.get("wildcard_projection")
+            if projection is not None:
+                if (
+                    projected_equality
+                    and not index.get("collation")
+                    and covers_path(projection, field)
+                ):
+                    return index
                 continue
             if index["fields"] == [field]:
                 return index
@@ -2374,6 +2383,24 @@ class SQLiteEngine(AsyncStorageEngine):
             *array_params,
         ]
 
+    def _translate_wildcard_equals(self, collection_id, index, plan):
+        element_type, element_key = self._multikey_signatures_for_query_value(
+            plan.value
+        )[0]
+        name = self._quote_identifier(str(index["multikey_physical_name"]))
+        # Path-qualified keys narrow the candidate set. The residual handles
+        # collisions in the sortable numeric representation.
+        residual, args = translate_query_plan(plan)
+        sql = (
+            "(documents.storage_key IN (SELECT storage_key FROM multikey_entries "  # noqa: S608
+            f"INDEXED BY {name} WHERE collection_id=? AND index_name=? "
+            f"AND type_score=? AND element_key=?) AND ({residual}))"
+        )
+        return sql, [
+            collection_id, index["name"], self._multikey_type_score(element_type),
+            json_dumps_compact([plan.field, element_key]), *args,
+        ]
+
     def _translate_query_plan_with_multikey(
         self,
         db_name: str,
@@ -2383,7 +2410,11 @@ class SQLiteEngine(AsyncStorageEngine):
         if isinstance(plan, MatchAll):
             return "1 = 1", []
         if isinstance(plan, EqualsCondition):
-            index = self._find_multikey_index(db_name, coll_name, plan.field)
+            index = self._find_multikey_index(
+                db_name, coll_name, plan.field,
+                projected_equality=type(plan.value) in (str, bool, int)
+                and not any(part.isdecimal() for part in plan.field.split(".")),
+            )
             if index is None:
                 if not self._field_is_top_level_array_in_collection(
                     db_name,
@@ -2403,6 +2434,8 @@ class SQLiteEngine(AsyncStorageEngine):
             )
             if collection_id is None:
                 return translate_query_plan(plan)
+            if index.get("wildcard_projection") is not None:
+                return self._translate_wildcard_equals(collection_id, index, plan)
             return self._translate_equals_with_multikey(
                 collection_id,
                 db_name,
@@ -3633,16 +3666,29 @@ class SQLiteEngine(AsyncStorageEngine):
                     isinstance(field, str) for field in parsed_fields
                 ):
                     raise server_error(message, code=301, scope=ErrorScope.COMMAND)
+                # Ordinary and historical rows store the ordered key list.
+                # Projected wildcard rows also carry their path selection.
+                key_spec = json_loads(keys) if keys is not None else parsed_fields
+                projection = None
+                if (
+                    isinstance(key_spec, dict)
+                    and isinstance(key_spec.get("key"), list)
+                    and isinstance(key_spec.get("wildcardProjection"), dict)
+                ):
+                    projection = DocumentCodec.decode_catalog_value(
+                        key_spec["wildcardProjection"]
+                    )
+                    key_spec = key_spec["key"]
                 parsed_keys = (
                     [(field, 1) for field in parsed_fields]
-                    if keys is None else normalize_index_keys(json_loads(keys))
+                    if keys is None else normalize_index_keys(key_spec)
                 )
                 collation = json_loads(collation_json) if collation_json else None
                 if collation_json is not None and not isinstance(collation, dict):
                     raise server_error(message, code=301, scope=ErrorScope.COMMAND)
                 partial_filter_expression = (
                     normalize_partial_filter_expression(
-                        DocumentCodec.decode(json_loads(partial_filter_json))
+                        DocumentCodec.decode_catalog_value(json_loads(partial_filter_json))
                     )
                     if partial_filter_json is not None else None
                 )
@@ -3663,7 +3709,7 @@ class SQLiteEngine(AsyncStorageEngine):
                 for lang in (default_language, language_override)
             ):
                 raise server_error(message, code=301, scope=ErrorScope.COMMAND)
-            if is_ordered_index_spec(parsed_keys):
+            if is_ordered_index_spec(parsed_keys) and projection is None:
                 physical_name = physical_name or self._physical_index_name(
                     db_name, coll_name, name
                 )
@@ -3690,6 +3736,7 @@ class SQLiteEngine(AsyncStorageEngine):
                         else None
                     ),
                     weights=text_weights,
+                    wildcard_projection=projection,
                     default_language=default_language,
                     language_override=language_override,
                     min_value=min_value,
@@ -3720,10 +3767,16 @@ class SQLiteEngine(AsyncStorageEngine):
             if not document_in_virtual_index(document, index):
                 continue
             field = index["fields"][0]
-            for element_type, element_key in self._extract_multikey_entries(
-                document,
-                field,
-            ):
+            projection = index.get("wildcard_projection")
+            if projection is not None:
+                entries = {
+                    (signature[0], json_dumps_compact([path, signature[1]]))
+                    for path, value in projected_leaves(document, projection)
+                    if (signature := self._multikey_value_signature(value)) is not None
+                }
+            else:
+                entries = self._extract_multikey_entries(document, field)
+            for element_type, element_key in entries:
                 rows.append(
                     (
                         str(index["name"]),
@@ -5255,7 +5308,7 @@ class SQLiteEngine(AsyncStorageEngine):
             now = (
                 self._ttl_now()
                 if operation_context is None
-                else operation_context.expressions.now.replace(tzinfo=datetime.UTC)
+                else operation_context.expressions.ttl_now
             )
             self._purge_expired_documents_sync(
                 current,
@@ -5392,9 +5445,7 @@ class SQLiteEngine(AsyncStorageEngine):
                     now=(
                         self._ttl_now()
                         if operation_context is None
-                        else operation_context.expressions.now.replace(
-                            tzinfo=datetime.UTC,
-                        )
+                        else operation_context.expressions.ttl_now
                     ),
                 )
                 with self._write_scope(conn, context):
@@ -5685,9 +5736,7 @@ class SQLiteEngine(AsyncStorageEngine):
                                 now=(
                                     self._ttl_now()
                                     if operation_context is None
-                                    else operation_context.expressions.now.replace(
-                                        tzinfo=datetime.UTC,
-                                    )
+                                    else operation_context.expressions.ttl_now
                                 ),
                             )
                         ),
@@ -5890,7 +5939,7 @@ class SQLiteEngine(AsyncStorageEngine):
         with self._lock:
             conn = self._require_connection(context)
             with self._bind_connection(conn):
-                now = operation_context.expressions.now.replace(tzinfo=datetime.UTC)
+                now = operation_context.expressions.ttl_now
                 purged = self._purge_expired_documents_sync(
                     conn,
                     db_name,
@@ -6027,9 +6076,8 @@ class SQLiteEngine(AsyncStorageEngine):
             return self._finalize_scan_source(source, python_semantics)
 
         natural_direction = natural_scan_direction(semantics.sort, semantics.hint)
+        self._validate_read_hint(db_name, coll_name, semantics)
         if natural_direction is not None or reader.deferred_expiration:
-            if natural_direction is None:
-                self._resolve_hint_index(db_name, coll_name, semantics.hint)
             source_rows = self._load_documents(
                 db_name, coll_name, natural_direction=natural_direction
             )
@@ -6043,7 +6091,7 @@ class SQLiteEngine(AsyncStorageEngine):
                     reader.connection,
                     db_name,
                     coll_name,
-                    semantics.variables.now.replace(tzinfo=datetime.UTC),
+                    semantics.variables.ttl_now,
                 )
                 source = (
                     document for key, document in source_rows if key not in hidden
@@ -6067,9 +6115,6 @@ class SQLiteEngine(AsyncStorageEngine):
             )
             return self._finalize_scan_source(source, effective)
 
-        # A Python fallback must still reject a missing index. Plan usability
-        # and classic text index selection retain their specialized checks.
-        self._resolve_hint_index(db_name, coll_name, semantics.hint)
 
         if (
             semantics.text_query is None
@@ -6352,7 +6397,7 @@ class SQLiteEngine(AsyncStorageEngine):
                                 context=context,
                                 now=ensure_expression_context(
                                     effective_variables,
-                                ).now.replace(tzinfo=datetime.UTC),
+                                ).ttl_now,
                             )
                         ),
                         select_first_document_for_plan=self._select_first_document_for_plan,
@@ -6426,7 +6471,7 @@ class SQLiteEngine(AsyncStorageEngine):
         with self._lock:
             conn = self._require_connection(context)
             with self._bind_connection(conn):
-                now = semantics.variables.now.replace(tzinfo=datetime.UTC)
+                now = semantics.variables.ttl_now
                 purged = self._purge_expired_documents_sync(
                     conn,
                     db_name,
@@ -6436,8 +6481,8 @@ class SQLiteEngine(AsyncStorageEngine):
                     defer_if_busy=True,
                 )
                 with sqlite_read_scope(conn):
+                    self._validate_read_hint(db_name, coll_name, semantics)
                     if purged is None:
-                        self._resolve_hint_index(db_name, coll_name, semantics.hint)
                         hidden = self._expired_keys_in_read_view(
                             conn, db_name, coll_name, now
                         )
@@ -6528,6 +6573,7 @@ class SQLiteEngine(AsyncStorageEngine):
         bucket_size: float | None,
         max_time_ms: int | None,
         context: ClientSession | None,
+        wildcard_projection: Filter | None = None,
     ) -> str:
         deadline = operation_deadline(max_time_ms)
         with self._lock:
@@ -6567,6 +6613,7 @@ class SQLiteEngine(AsyncStorageEngine):
                     partial_filter_expression=partial_filter_expression,
                     expire_after_seconds=expire_after_seconds,
                     weights=weights,
+                    wildcard_projection=wildcard_projection,
                     default_language=default_language,
                     language_override=language_override,
                     min_value=min_value,
@@ -7548,9 +7595,7 @@ class SQLiteEngine(AsyncStorageEngine):
                                 current_db_name,
                                 current_coll_name,
                                 context=context,
-                                now=semantics.variables.now.replace(
-                                    tzinfo=datetime.UTC,
-                                ),
+                                now=semantics.variables.ttl_now,
                             )
                         ),
                         collection_options_or_empty=collection_options_for_write,
@@ -7726,6 +7771,7 @@ class SQLiteEngine(AsyncStorageEngine):
         partial_filter_expression: Filter | None = None,
         expire_after_seconds: int | None = None,
         weights: dict[str, int] | None = None,
+        wildcard_projection: Filter | None = None,
         default_language: str | None = None,
         language_override: str | None = None,
         min_value: float | None = None,
@@ -7754,6 +7800,7 @@ class SQLiteEngine(AsyncStorageEngine):
             bucket_size,
             max_time_ms,
             context,
+            wildcard_projection,
         )
 
     @override

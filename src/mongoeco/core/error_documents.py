@@ -7,12 +7,29 @@ import math
 import re
 import uuid
 
+from typing import TYPE_CHECKING
 from datetime import UTC, datetime
 from functools import wraps
 
-from mongoeco.core.server_errors import operation_error, retain_diagnostic
+from mongoeco.core.server_errors import (
+    bind_capability_error,
+    operation_error,
+    retain_diagnostic,
+)
 from mongoeco.error_catalog import SERVER_CODE_NAMES as CODE_NAMES
 from mongoeco.errors import DuplicateKeyError, ExecutionTimeout, OperationFailure
+
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+
+def command_error_type(code, *, fallback=OperationFailure):
+    if code in (11000, 11001, 12582):
+        return DuplicateKeyError
+    if code == 50:  # noqa: PLR2004 - MongoDB MaxTimeMSExpired code
+        return ExecutionTimeout
+    return fallback
 
 
 def check_command_response(response, *, allowable_errors=None, error=None):
@@ -30,14 +47,8 @@ def check_command_response(response, *, allowable_errors=None, error=None):
             else message in allowable_errors
         )
         if not allowed:
-            kind = (
-                DuplicateKeyError
-                if code in (11000, 11001, 12582)
-                else ExecutionTimeout
-                if code == 50  # noqa: PLR2004 - MongoDB MaxTimeMSExpired code
-                else type(error)
-                if error is not None
-                else OperationFailure
+            kind = command_error_type(
+                code, fallback=type(error) if error is not None else OperationFailure
             )
             raise kind(message, code=code, details=response)
     return response
@@ -92,7 +103,8 @@ def command_error_document(error):
     return document
 
 
-def _complete_command_error(error):
+def _complete_command_error(error, owner, dialect):
+    error = bind_capability_error(error, owner, dialect)
     if error.code is None and error.details is None:
         return error
     completed = type(error)(
@@ -104,7 +116,9 @@ def _complete_command_error(error):
     return retain_diagnostic(error, completed)
 
 
-def command_errors(method):
+def command_errors[**P, R](
+    method: Callable[P, Awaitable[R]],
+) -> Callable[P, Awaitable[R]]:
     """Complete exceptions escaping a command, preserving their public family."""
 
     @wraps(method)
@@ -112,18 +126,15 @@ def command_errors(method):
         try:
             return await method(*args, **kwargs)
         except OperationFailure as error:
-            dialect = (
-                getattr(getattr(args[0], "_mongodb_dialect", None), "key", None)
-                if args
-                else None
-            )
+            owner = args[0] if args else None
+            dialect = getattr(getattr(owner, "_mongodb_dialect", None), "key", None)
             resolved = operation_error(
                 error,
                 method.__name__,
                 dialect,
-                namespace=getattr(args[0], "full_name", None) if args else None,
+                namespace=getattr(owner, "full_name", None),
             )
-            raise _complete_command_error(resolved) from error
+            raise _complete_command_error(resolved, owner, dialect) from error
 
     return invoke
 
@@ -136,18 +147,15 @@ def sync_command_errors(method):
         try:
             return method(*args, **kwargs)
         except OperationFailure as error:
-            dialect = (
-                getattr(getattr(args[0], "_mongodb_dialect", None), "key", None)
-                if args
-                else None
-            )
+            owner = args[0] if args else None
+            dialect = getattr(getattr(owner, "_mongodb_dialect", None), "key", None)
             resolved = operation_error(
                 error,
                 method.__name__,
                 dialect,
-                namespace=getattr(args[0], "full_name", None) if args else None,
+                namespace=getattr(owner, "full_name", None),
             )
-            raise _complete_command_error(resolved) from error
+            raise _complete_command_error(resolved, owner, dialect) from error
 
     return invoke
 

@@ -47,6 +47,28 @@ def transaction_statement(engine, session):
     return _active_statement(engine, session)
 
 
+def validate_cursor_transaction(opening_number, transaction_number, *, cursor):
+    if opening_number != transaction_number:
+        if transaction_number is None:
+            message = (
+                f"Cannot run getMore on {cursor}, which was created in "
+                f"transaction {opening_number}, without a txnNumber"
+            )
+            raise server_error(message, code=50740)
+        if opening_number is None:
+            message = (
+                f"Cannot run getMore on {cursor}, which was not "
+                f"created in a transaction, in transaction {transaction_number}"
+            )
+            raise server_error(message, code=50739)
+        message = (
+            f"Cannot run getMore on {cursor}, which was created in "
+            f"transaction {opening_number}, in transaction "
+            f"{transaction_number}"
+        )
+        raise server_error(message, code=50741)
+
+
 def check_transaction_command(command: str, *, in_transaction: bool) -> None:
     if in_transaction and command in {"explain", "count", "drop", "renameCollection"}:
         message = f"Cannot run '{command}' in a multi-document transaction."

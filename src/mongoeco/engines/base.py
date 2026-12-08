@@ -157,6 +157,7 @@ class AsyncIndexAdminEngine(Protocol):
         partial_filter_expression: Filter | None = None,
         expire_after_seconds: int | None = None,
         weights: dict[str, int] | None = None,
+        wildcard_projection: Filter | None = None,
         default_language: str | None = None,
         language_override: str | None = None,
         min_value: float | None = None,

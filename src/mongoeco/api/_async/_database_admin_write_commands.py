@@ -21,7 +21,7 @@ from mongoeco.api._command_bson import (
 from mongoeco.api.admin_parsing import normalize_drop_collection_name
 from mongoeco.api.public_api import ARG_UNSET
 from mongoeco.core._public_materialization import materialize_public_value
-from mongoeco.core.server_errors import ErrorScope, server_error
+from mongoeco.core.server_errors import capability_error, ErrorScope, server_error
 from mongoeco.engines.adapter import EngineSpiAdapter
 from mongoeco.engines.results import FindAndModifyOutcome
 from mongoeco.errors import OperationFailure, WriteError
@@ -124,7 +124,14 @@ class DatabaseAdminWriteCommandService:
         target_db, target_name = target
         if source_db != target_db:
             message = "renameCollection between databases is not supported locally"
-            raise server_error(message, code=20)
+            raise capability_error(
+                message,
+                "renameCollection",
+                "crossDatabase",
+                code=20,
+                engine=self._admin._engine,
+                dialect=self._admin._mongodb_dialect.key,
+            )
         database = self._admin._database
         adapter = database._validated_engine_spi
         if adapter is None:
@@ -136,7 +143,14 @@ class DatabaseAdminWriteCommandService:
             rename = getattr(self._admin._engine, "_rename_collection", None)
             if not callable(rename):
                 message = "atomic dropTarget requires engine support"
-                raise server_error(message, code=20)
+                raise capability_error(
+                    message,
+                    "renameCollection",
+                    "dropTarget",
+                    code=20,
+                    engine=self._admin._engine,
+                    dialect=self._admin._mongodb_dialect.key,
+                )
             options = {"drop_target": True}
         else:
             rename = self._admin._engine.rename_collection

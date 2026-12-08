@@ -1061,7 +1061,7 @@
           "null_query_matches_undefined": false,
           "rejects_cluster_time_expression": true,
           "rejects_empty_group_fields": true,
-          "rejects_unimplemented_wildcard_projection": true,
+          "rejects_unimplemented_wildcard_projection": false,
           "supports_array_index_variables": true,
           "supports_date_range_windows": true,
           "supports_dynamic_get_field": true,
@@ -1224,8 +1224,8 @@
     },
     {
       "after": {
-        "note": "Accepted and type-checked for API parity in dialects 7.0/8.0; the projection is not passed to the engine. Mongoeco's supported subset under dialect 9.0 rejects it before index creation; MongoDB itself supports wildcardProjection.",
-        "status": "accepted-noop"
+        "note": "Preserves wildcard field inclusion and exclusion on Memory and SQLite indexes.",
+        "status": "effective"
       },
       "operation": "add",
       "path": [

@@ -1,4 +1,8 @@
 from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from mongoeco.core.aggregation.planning import Pipeline as Pipeline
 
 _ACCUMULATOR_EXPORTS = (
     "_ACCUMULATOR_FLAGS_KEY",

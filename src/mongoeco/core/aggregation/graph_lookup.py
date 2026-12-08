@@ -26,7 +26,7 @@ from mongoeco.core.bson_values import regex_parts
 from mongoeco.core.error_documents import error_message
 from mongoeco.core.filtering import QueryEngine
 from mongoeco.core.query_plan import compile_filter
-from mongoeco.core.server_errors import server_error
+from mongoeco.core.server_errors import capability_error, server_error
 from mongoeco.core.work_control import iter_with_deadline
 from mongoeco.errors import OperationFailure
 
@@ -279,7 +279,9 @@ def graph_lookup_results(documents, spec, context: "AggregationStageContext"):
         return
     if context.collection_resolver is None:
         msg = "$graphLookup requires collection resolver support"
-        raise server_error(msg, code=115, reason="capability_unsupported")
+        raise capability_error(
+            msg, "aggregate", "$graphLookup", dialect=context.dialect.key
+        )
     restriction = compile_graph_restriction(
         spec, dialect=context.dialect, variables=context.variables
     )

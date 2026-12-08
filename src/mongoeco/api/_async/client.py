@@ -10,9 +10,12 @@ from typing import TYPE_CHECKING
 from mongoeco._async_lifecycle import finish_cleanup
 from mongoeco.api._change_delivery import change_delivery_scope, prepare_change_watch
 from mongoeco.api._async._collection_watch import lookup_change_document
+from mongoeco.api._async.aggregation_cursor import AsyncAggregationCursor  # noqa: TC001
 from mongoeco.api._async.collection import AsyncCollection
 from mongoeco.api._async.database_admin import AsyncDatabaseAdminService
 from mongoeco.api._async.database_commands import build_info_document
+from mongoeco.api.argument_validation import validate_batch_size
+from mongoeco.api.bson_input import encode_bson_request
 from mongoeco.api.public_api import ARG_UNSET
 from mongoeco.change_streams import (
     AsyncChangeStreamCursor,
@@ -29,6 +32,7 @@ from mongoeco.compat import (
 )
 from mongoeco.core.bson_scalars import normalize_utc_bson_datetime, utc_bson_now
 from mongoeco.core._public_materialization import materialize_public_document
+from mongoeco.core.error_documents import command_errors
 from mongoeco.core.expression_context import ExpressionExecutionContext
 from mongoeco.driver import (
     AsyncCommandTransport,
@@ -56,6 +60,7 @@ from mongoeco.engines.base import (  # noqa: TC001 - public annotations are intr
 )
 from mongoeco.engines.capabilities import resolve_engine_capabilities
 from mongoeco.errors import InvalidOperation
+from mongoeco.core.aggregation import Pipeline  # noqa: TC001 - public annotations
 from mongoeco.session import ClientSession
 from mongoeco.types import (
     BuildInfoDocument,
@@ -373,6 +378,44 @@ class AsyncDatabase:
             background=background,
             session=session,
             comment=comment,
+        )
+
+    @command_errors
+    async def aggregate(
+        self,
+        pipeline: Pipeline,
+        session: ClientSession | None = None,
+        **options: object,
+    ) -> AsyncAggregationCursor:
+        """Open a collectionless aggregation cursor over a $documents source."""
+        if not isinstance(pipeline, list):
+            message = "pipeline must be a list"
+            raise TypeError(message)
+        unsupported = options.keys() - {
+            "batchSize",
+            "cursor",
+            "collation",
+            "hint",
+            "comment",
+            "maxTimeMS",
+            "allowDiskUse",
+            "let",
+        }
+        if unsupported:
+            message = f"Unknown database aggregate option: {min(unsupported)}"
+            raise TypeError(message)
+        batch_size = options.pop("batchSize", None)
+        cursor_options = options.pop("cursor", {})
+        if batch_size is not None:
+            validate_batch_size(batch_size)
+            if isinstance(cursor_options, dict):
+                cursor_options = {**cursor_options, "batchSize": batch_size}
+        spec = encode_bson_request(
+            {"aggregate": 1, "pipeline": pipeline, "cursor": cursor_options, **options},
+            codec_options=self._codec_options,
+        )
+        return await self._admin._commands.open_aggregate_cursor(
+            spec, session=session, batch_size=batch_size
         )
 
     async def command(

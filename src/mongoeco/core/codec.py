@@ -170,6 +170,23 @@ def _own_internal_bson_scalar(data: Any) -> Any:
     return data
 
 
+class _CatalogInt64(int):
+    """Integer accepted by option parsers while retaining the stored BSON width."""
+
+
+def _preserve_catalog_int64(value):
+    if isinstance(value, BsonInt64):
+        return _CatalogInt64(value.value)
+    if isinstance(value, dict):
+        mapping = SON if isinstance(value, SON) else dict
+        return mapping(
+            (key, _preserve_catalog_int64(child)) for key, child in value.items()
+        )
+    if isinstance(value, list):
+        return [_preserve_catalog_int64(child) for child in value]
+    return value
+
+
 def _materialize_public_int64(data: Any) -> Any:
     if not isinstance(data, BsonInt64):
         return data
@@ -347,7 +364,9 @@ class DocumentCodec:
                 str(data.to_decimal()),
             )
 
-        if BsonInt64Public is not None and isinstance(data, BsonInt64Public):
+        if isinstance(data, _CatalogInt64) or (
+            BsonInt64Public is not None and isinstance(data, BsonInt64Public)
+        ):
             return DocumentCodec._tagged_value("int64", int(data))
 
         if isinstance(data, Decimal128):
@@ -740,6 +759,19 @@ class DocumentCodec:
                 continue
             decoded_items.append(value)
         return decoded_items
+
+    @staticmethod
+    def decode_catalog_value(data: Any) -> Any:
+        """Materialize tagged catalog values with their public BSON number types."""
+        decoded = DocumentCodec.decode(data, preserve_bson_wrappers=True)
+        return DocumentCodec.materialize_catalog_value(decoded)
+
+    @staticmethod
+    def materialize_catalog_value(decoded: Any) -> Any:
+        """Keep stored integer widths during catalog materialization."""
+        if BsonInt64Public is None:
+            decoded = _preserve_catalog_int64(decoded)
+        return DocumentCodec.to_public(decoded)
 
     @staticmethod
     def to_public(data: Any) -> Any:

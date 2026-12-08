@@ -1069,7 +1069,9 @@ class AsyncCursor:
             and self._let.command_let is not None
         ):
             expressions = ExpressionExecutionContext(
-                self._let.command_let_base or {}, now=self._let.now
+                self._let.command_let_base or {},
+                now=self._let.now,
+                maintenance_now=self._let.maintenance_now,
             ).with_command_let(
                 self._let.command_let,
                 dialect=self._operation_context.dialect,

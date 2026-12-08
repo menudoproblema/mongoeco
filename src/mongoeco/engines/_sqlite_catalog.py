@@ -64,7 +64,7 @@ def load_collection_options(
     ).fetchone()
     if row is None:
         return None
-    return DocumentCodec.decode(json_loads(row[0] or "{}"))
+    return DocumentCodec.decode_catalog_value(json_loads(row[0] or "{}"))
 
 
 def list_database_names(conn: sqlite3.Connection) -> list[str]:

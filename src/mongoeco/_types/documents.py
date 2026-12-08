@@ -291,6 +291,7 @@ class EngineIndexRecord:
     multikey: bool = False
     multikey_physical_name: str | None = None
     scalar_physical_name: str | None = None
+    wildcard_projection: Filter | None = None
 
     def __getitem__(self, key: str) -> object:
         return getattr(self, key)
@@ -311,6 +312,7 @@ class EngineIndexRecord:
             partial_filter_expression=deepcopy(self.partial_filter_expression),
             expire_after_seconds=self.expire_after_seconds,
             weights=deepcopy(self.weights),
+            wildcard_projection=deepcopy(self.wildcard_projection),
             default_language=self.default_language,
             language_override=self.language_override,
             min_value=self.min_value,

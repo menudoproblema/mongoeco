@@ -41,6 +41,7 @@ from mongoeco.core.query_plan import (
     compile_filter,
 )
 from mongoeco.core.server_errors import server_error
+from mongoeco.engines._wildcard_index import covers_path, validate_projection
 from mongoeco.errors import WriteError
 from mongoeco.types import (
     UNDEFINED,
@@ -59,6 +60,14 @@ INDEX_DOCUMENT_ERROR_CODES = frozenset({HASHED_ARRAY_ERROR, PARALLEL_ARRAY_ERROR
 
 def validate_index_definition(definition):
     """Server invariants shared by catalog construction in both engines."""
+    validate_projection(definition.keys, definition.wildcard_projection)
+    if definition.wildcard_projection is not None and (
+        definition.unique
+        or definition.sparse
+        or definition.expire_after_seconds is not None
+    ):
+        msg = "Wildcard indexes cannot use unique, sparse or expireAfterSeconds"
+        raise server_error(msg, code=67)
     if len(definition.keys) > 32:  # noqa: PLR2004 - server compound-key limit
         message = "Too many fields in compound key"
         raise server_error(message, code=13103)
@@ -159,6 +168,7 @@ def existing_index_for_definition(definition, indexes):
         "min_value",
         "max_value",
         "bucket_size",
+        "wildcard_projection",
     )
     for index in indexes:
         existing = index.to_definition()
@@ -420,6 +430,41 @@ def document_in_virtual_index(
     return True
 
 
+def _projection_allows_query(index, query_plan):
+    projection = index.get("wildcard_projection")
+    if projection is None:
+        return True
+    if isinstance(query_plan, AndCondition):
+        return any(
+            _projection_allows_query(index, clause) for clause in query_plan.clauses
+        )
+    if isinstance(query_plan, OrCondition):
+        return all(
+            _projection_allows_query(index, clause) for clause in query_plan.clauses
+        )
+    return _wildcard_leaf_allows_query(_index_key(index)[0][0], projection, query_plan)
+
+
+def _wildcard_leaf_allows_query(first_key, projection, query_plan):
+    if isinstance(query_plan, InCondition) and not query_plan.values:
+        return True
+    field = getattr(query_plan, "field", None)
+    if not field or not _plan_implies_exists_true(query_plan, field):
+        return False
+    if first_key != "$**":
+        return field == first_key
+    if not covers_path(projection, field) or isinstance(query_plan, SizeCondition):
+        return False
+    operands = (
+        query_plan.values if isinstance(query_plan, InCondition)
+        else (getattr(query_plan, "value", True),)
+    )
+    return all(
+        value is not None and not (isinstance(value, (list, dict)) and value)
+        for value in operands
+    )
+
+
 def query_can_use_index(
     index: EngineIndexRecord | dict[str, object],
     query_plan: QueryNode,
@@ -427,7 +472,7 @@ def query_can_use_index(
     dialect: MongoDialect = MONGODB_DIALECT_70,
     collation: CollationSpec | Filter | None = None,
 ) -> bool:
-    if _index_hidden(index):
+    if _index_hidden(index) or not _projection_allows_query(index, query_plan):
         return False
     keys = _index_key(index)
     if not isinstance(keys, list) or not is_ordered_index_spec(keys):
@@ -545,9 +590,17 @@ def describe_virtual_index_usage(
                 continue
             hinted_virtual = is_virtual_index(index)
             break
-    if not usable and hinted_virtual is None:
+    wildcard = [
+        _index_name(index) for index in indexes
+        if index.get("wildcard_projection") is not None and query_can_use_index(
+            index, query_plan, dialect=dialect, collation=collation
+        )
+    ]
+    if not usable and hinted_virtual is None and not wildcard:
         return None
     details: dict[str, object] = {}
+    if wildcard:
+        details["eligibleWildcardIndexes"] = wildcard
     if usable:
         details["usableVirtualIndexes"] = usable
     if hinted_virtual is not None:

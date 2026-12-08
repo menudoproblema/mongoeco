@@ -108,6 +108,49 @@ _ENTRY_FIELDS = {
 }
 
 
+def has_only_diagnosed_fields(spec, fields):
+    """Transport metadata can accompany an otherwise validated capability."""
+    return spec.keys() <= fields | {"$db", "$clusterTime", "lsid", "comment"}
+
+
+def validate_find_fields(spec):
+    fields = {
+        "find",
+        "filter",
+        "projection",
+        "sort",
+        "hint",
+        "skip",
+        "limit",
+        "batchSize",
+        "singleBatch",
+        "comment",
+        "maxTimeMS",
+        "max",
+        "min",
+        "returnKey",
+        "showRecordId",
+        "tailable",
+        "oplogReplay",
+        "noCursorTimeout",
+        "awaitData",
+        "allowPartialResults",
+        "collation",
+        "allowDiskUse",
+        "let",
+        "readOnce",
+        "term",
+        "ntoreturn",
+        "resumeAfter",
+        "startAt",
+        "requestResumeToken",
+    }
+    for field in spec:
+        if field not in fields and field not in _GENERIC_FIELDS:
+            message = f"BSON field 'find.{field}' is an unknown field."
+            raise server_error(message, code=40415, scope=ErrorScope.COMMAND)
+
+
 def validate_write_fields(spec, command, *, entry=False):
     allowed = (
         _ENTRY_FIELDS[command] if entry else _COMMAND_FIELDS[command] | _GENERIC_FIELDS

@@ -152,8 +152,8 @@ OPERATION_OPTION_SUPPORT_CATALOG = MappingProxyType(
                     "Accepted and type-checked for API parity; it does not schedule a background index build.",
                 ),
                 "wildcard_projection": OperationOptionSupport(
-                    _ACCEPTED_NOOP,
-                    "Accepted and type-checked for API parity in dialects 7.0/8.0; the projection is not passed to the engine. Mongoeco's supported subset under dialect 9.0 rejects it before index creation; MongoDB itself supports wildcardProjection.",
+                    _EFFECTIVE,
+                    "Preserves wildcard field inclusion and exclusion on Memory and SQLite indexes.",
                 ),
             }
         ),

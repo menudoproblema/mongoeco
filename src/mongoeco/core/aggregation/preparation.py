@@ -86,7 +86,7 @@ from mongoeco.core.expression_context import (
 )
 from mongoeco.core.runtime_metadata import requires_text_score
 from mongoeco.core.search import split_classic_text_filter
-from mongoeco.core.server_errors import operation_error, server_error
+from mongoeco.core.server_errors import capability_error, operation_error, server_error
 from mongoeco.errors import OperationFailure
 
 
@@ -574,11 +574,45 @@ def reject_transaction_write_stage(pipeline, index, dialect):
     raise server_error(message, code=263)
 
 
+def _reject_out_stage(spec, dialect):
+    message = "$out is recognized but outside Mongoeco's supported subset"
+    if isinstance(spec, str):
+        collection = spec
+    elif isinstance(spec, dict):
+        for key in spec:
+            if key not in {"db", "coll", "timeseries"}:
+                detail = f"BSON field '$out.{key}' is an unknown field."
+                raise server_error(detail, code=40415)
+        for key in ("db", "coll"):
+            if key not in spec:
+                detail = f"BSON field '$out.{key}' is required"
+                raise server_error(detail, code=40414)
+            if not isinstance(spec[key], str):
+                detail = f"BSON field '$out.{key}' must be a string"
+                raise server_error(detail, code=14)
+        # Complex destination options need their own grammar before they can
+        # be positively identified as a local capability limitation.
+        if "timeseries" in spec or not spec["db"].isidentifier():
+            raise server_error(message, code=115)
+        collection = spec["coll"]
+    else:
+        detail = "$out only supports a string or object argument"
+        raise server_error(detail, code=16990)
+    if not collection or "\x00" in collection:
+        detail = "Invalid $out target namespace"
+        raise server_error(detail, code=73)
+    if collection.startswith("system."):
+        detail = f"Can't $out to special collection: {collection}"
+        raise server_error(detail, code=17385)
+    if "$" in collection:
+        raise server_error(message, code=115)
+    raise capability_error(message, "aggregate", "$out", dialect=dialect.key)
+
+
 def _validate_stage_structure(operator, spec, dialect):
     _require_known_stage(operator)
-    if operator in UNIMPLEMENTED_AGGREGATION_STAGES:
-        message = f"{operator} is recognized but outside Mongoeco's supported subset"
-        raise server_error(message, code=115, reason="capability_unsupported")
+    if operator == "$out":
+        _reject_out_stage(spec, dialect)
     if operator == "$limit":
         _require_non_negative_int(operator, spec)
     if operator == "$match" and not isinstance(spec, dict):
@@ -1171,6 +1205,7 @@ def prepare_command_let(bindings, *, context, dialect, write=False):
     return ExpressionExecutionContext(
         result.bindings,
         now=context.now,
+        maintenance_now=context.maintenance_now,
         command_let=bindings,
         command_let_base=context.bindings,
     )

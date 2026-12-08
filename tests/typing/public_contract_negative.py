@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from mongoeco import AsyncMongoClient, MongoClient
-from mongoeco.api import AsyncCollection, Collection
+from mongoeco.api import AsyncCollection, AsyncDatabase, Collection, Database
 from mongoeco.compat import (
     DeprecationStatus,
     compare_public_api_manifests,
@@ -64,7 +64,15 @@ async def reject_invalid_projection_and_document_iterables(
     sync_collection: Collection,
     async_collection: AsyncCollection,
 ) -> None:
+    async_collection.find(read_at="yesterday")  # typing-error: arg-type
+    sync_collection.aggregate([], read_at=1)  # typing-error: arg-type
     sync_collection.find({}, [1])  # typing-error: list-item
     await async_collection.find_one({}, [1])  # typing-error: list-item
     sync_collection.insert_many((1, 2))  # typing-error: arg-type
     await async_collection.insert_many((n for n in range(2)))  # typing-error: misc
+
+async def reject_invalid_database_aggregate(db: AsyncDatabase, sync: Database) -> None:
+    await db.aggregate(23)  # typing-error: arg-type
+    sync.aggregate(23)  # typing-error: arg-type
+    cursor = await db.aggregate([])
+    await cursor.no_such_method()  # typing-error: attr-defined

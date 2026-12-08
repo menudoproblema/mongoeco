@@ -84,6 +84,25 @@ jobs:
           WHEEL="$(find dist -name 'mongoeco-*.whl' -print -quit)"
           python -m pip install "$WHEEL"
 
+      - name: Exercise base CRUD and SQLite vector support
+        run: |
+          python - <<'PYTHON'
+          from importlib.util import find_spec
+          from mongoeco import MongoClient
+          from mongoeco.backup import export_database, restore_database
+          from mongoeco.engines import MemoryEngine, SQLiteEngine
+
+          assert find_spec("usearch") is not None
+          assert "$vectorSearch" in SQLiteEngine.capabilities.search.operators
+          assert SQLiteEngine.capabilities.search.vector_similarities
+          assert "$vectorSearch" in MemoryEngine.capabilities.search.operators
+          for engine in (MemoryEngine, SQLiteEngine):
+              with MongoClient(engine()) as client:
+                  client.db.items.insert_one({"_id": 1})
+                  restore_database(client.copy, export_database(client.db))
+                  assert client.copy.items.find_one({"_id": 1}) == {"_id": 1}
+          PYTHON
+
       - name: Run clean-import smoke tests without wire extras
         run: |
           python -m unittest \
@@ -205,7 +224,7 @@ jobs:
           sha256sum -c artifact-manifest/SHA256SUMS
           WHEEL="$(find dist -name 'mongoeco-*.whl' -print -quit)"
           python -m pip install coverage hypothesis jsonschema mypy pytest pytest-cov ruff pytest-asyncio anyio pytest-xdist
-          python -m pip install "${WHEEL}[wire]"
+          python -m pip install "${WHEEL}[wire,vector]"
           python -m pip install -r benchmarks/requirements.txt
 
       - name: Verify tests import the immutable wheel

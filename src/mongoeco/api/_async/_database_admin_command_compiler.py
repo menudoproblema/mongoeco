@@ -7,7 +7,9 @@ from mongoeco.api._command_bson import (
     command_nonnegative,
     command_number_long,
     command_type_name,
+    has_only_diagnosed_fields,
     require_command_type,
+    validate_find_fields,
 )
 from mongoeco.api.admin_parsing import (
     normalize_aggregate_namespace,
@@ -35,7 +37,12 @@ from mongoeco.api.operations import (
     compile_find_selection_from_update_operation,
     compile_update_operation,
 )
-from mongoeco.core.server_errors import ErrorScope, operation_error, server_error
+from mongoeco.core.server_errors import (
+    ErrorScope,
+    capability_error,
+    operation_error,
+    server_error,
+)
 from mongoeco.errors import OperationFailure
 
 
@@ -108,9 +115,6 @@ class DatabaseAdminCommandCompiler:
             spec.get(collection_field),
             collection_field,
         )
-        if any(field in spec for field in ("returnKey", "showRecordId")):
-            message = "returnKey/showRecordId are outside Mongoeco's supported subset"
-            raise server_error(message, code=115, reason="capability_unsupported")
         dialect = self._admin._mongodb_dialect.key
         filter_spec = normalize_filter_document(
             spec.get(filter_field),
@@ -154,9 +158,7 @@ class DatabaseAdminCommandCompiler:
             )
         )
 
-        return (
-            collection_name,
-            compile_find_operation(
+        operation = compile_find_operation(
                 filter_spec,
                 projection=projection,
                 collation=normalize_command_collation(
@@ -172,8 +174,39 @@ class DatabaseAdminCommandCompiler:
                 batch_size=batch_size,
                 variables=None if let_field is None else spec.get(let_field),
                 dialect=self._admin._mongodb_dialect,
-            ),
         )
+        flags = [field for field in ("returnKey", "showRecordId") if field in spec]
+        if flags:
+            validate_find_fields(spec)
+            for field in flags:
+                require_command_type(spec[field], f"find.{field}", "bool")
+            message = "returnKey/showRecordId are outside Mongoeco's supported subset"
+            if not has_only_diagnosed_fields(
+                spec,
+                {
+                    "find",
+                    "filter",
+                    "returnKey",
+                    "showRecordId",
+                    "skip",
+                    "limit",
+                    "batchSize",
+                    "sort",
+                    "projection",
+                    "maxTimeMS",
+                    "hint",
+                    "collation",
+                },
+            ):
+                raise server_error(message, code=115)
+            raise capability_error(
+                message,
+                collection_field,
+                flags[0],
+                engine=self._admin._engine,
+                dialect=dialect,
+            )
+        return collection_name, operation
 
     def compile_aggregate_operation(
         self,
@@ -196,19 +229,13 @@ class DatabaseAdminCommandCompiler:
         pipeline = spec.get(pipeline_field)
         if not isinstance(pipeline, list):
             raise TypeError("pipeline must be a list")
-        if namespace is None and (
-            not pipeline
-            or not isinstance(pipeline[0], dict)
-            or "$documents" not in pipeline[0]
-        ):
-            message = (
-                "Database-level aggregation currently requires a $documents source"
-            )
-            raise server_error(message, code=115, reason="capability_unsupported")
         cursor_spec = spec.get(cursor_field, {})
         if not isinstance(cursor_spec, dict):
             message = "cursor field must be missing or an object"
             raise server_error(message, code=14, scope=ErrorScope.COMMAND)
+        for field in cursor_spec.keys() - {batch_size_field}:
+            message = f"BSON field 'cursor.{field}' is an unknown field."
+            raise server_error(message, code=40415, scope=ErrorScope.COMMAND)
         if allow_disk_use_field in spec and not isinstance(
             spec[allow_disk_use_field], bool
         ):
@@ -226,6 +253,18 @@ class DatabaseAdminCommandCompiler:
                 "with the explain argument"
             )
             raise server_error(message, code=9, scope=ErrorScope.COMMAND)
+        hint = self.normalize_hint(spec.get(hint_field))
+        batch_size = normalize_command_batch_size(
+            cursor_spec.get(batch_size_field),
+            dialect=self._admin._mongodb_dialect.key,
+            field=f"{cursor_field}.{batch_size_field}",
+        )
+        if namespace is None and (
+            not pipeline
+            or not isinstance(pipeline[0], dict)
+            or "$documents" not in pipeline[0]
+        ):
+            self._reject_collectionless_source(pipeline, spec)
         return (
             collection_name,
             compile_aggregate_operation(
@@ -234,18 +273,61 @@ class DatabaseAdminCommandCompiler:
                 collation=normalize_command_collation(
                     spec, field="aggregate.collation"
                 ),
-                hint=self.normalize_hint(spec.get(hint_field)),
+                hint=hint if namespace is not None else None,
                 comment=spec.get(comment_field),
                 max_time_ms=self.normalize_max_time_ms(spec.get(max_time_ms_field)),
-                batch_size=normalize_command_batch_size(
-                    cursor_spec.get(batch_size_field),
-                    dialect=self._admin._mongodb_dialect.key,
-                    field=f"{cursor_field}.{batch_size_field}",
-                ),
+                batch_size=batch_size,
                 allow_disk_use=spec.get(allow_disk_use_field),
                 let=spec.get(let_field),
                 dialect=self._admin._mongodb_dialect,
             ),
+        )
+
+    def _reject_collectionless_source(self, pipeline, spec):
+        message = "Database-level aggregation currently requires a $documents source"
+        if not pipeline or not isinstance(pipeline[0], dict) or len(pipeline[0]) != 1:
+            raise server_error(message, code=115)
+        stage, value = next(iter(pipeline[0].items()))
+        db = self._admin._db_name
+        if stage == "$currentOp":
+            require_command_type(value, stage, "object")
+            if db != "admin":
+                message = "$currentOp requires the admin database"
+                raise server_error(message, code=73)
+            for option, setting in value.items():
+                if option not in {
+                    "allUsers",
+                    "idleConnections",
+                    "idleCursors",
+                    "idleSessions",
+                    "localOps",
+                    "backtrace",
+                    "targetAllNodes",
+                    "truncateOps",
+                }:
+                    detail = f"BSON field '$currentOp.{option}' is an unknown field."
+                    raise server_error(detail, code=40415)
+                require_command_type(setting, f"{stage}.{option}", "bool")
+                if option == "targetAllNodes" and setting:
+                    detail = "$currentOp targetAllNodes requires a sharded cluster"
+                    raise server_error(detail, code=9)
+        elif value != {} or not (
+            stage == "$listLocalSessions"
+            or (stage == "$changeStream" and db not in {"admin", "config", "local"})
+            or (stage == "$listSampledQueries" and db == "admin")
+        ):
+            # Publish a capability only for source shapes we can validate.
+            raise server_error(message, code=115)
+        if len(pipeline) != 1 or not has_only_diagnosed_fields(
+            spec, {"aggregate", "pipeline", "cursor"}
+        ):
+            raise server_error(message, code=115)
+        raise capability_error(
+            message,
+            "aggregate",
+            stage,
+            engine=self._admin._engine,
+            dialect=self._admin._mongodb_dialect.key,
         )
 
     def compile_update_selection_operation(

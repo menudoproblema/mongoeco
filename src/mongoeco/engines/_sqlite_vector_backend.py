@@ -3,23 +3,25 @@ from __future__ import annotations
 import time
 
 from dataclasses import dataclass
+from importlib.util import find_spec
 from typing import TYPE_CHECKING
 
 import numpy as np
-
-from usearch.index import Index, MetricKind
 
 from mongoeco.core.paths import get_document_value
 from mongoeco.core.search import coerce_search_vector
 from mongoeco.core.search_filter_prefilter import (
     evaluate_candidate_filter,
-    scalar_filter_candidates,
     index_scalar_filter_fields,
+    scalar_filter_candidates,
 )
+from mongoeco.engines.capabilities import SearchEngineCapabilities
 from mongoeco.errors import OperationFailure
 
 
 if TYPE_CHECKING:
+    from usearch.index import Index, MetricKind
+
     from mongoeco.types import Document, SearchIndexDefinition
 
 
@@ -51,6 +53,30 @@ class SQLiteVectorBackendState:
     expired_storage_keys: frozenset[str]
 
 
+def sqlite_search_capabilities() -> SearchEngineCapabilities:
+    vector = all(find_spec(name) is not None for name in ("usearch", "numkong"))
+    return SearchEngineCapabilities(
+        metadata_collectors=True,
+        highlight=True,
+        explain_verbosity=True,
+        operators=frozenset({"$search", "$vectorSearch"} if vector else {"$search"}),
+        vector_similarities=frozenset(
+            {"cosine", "dotProduct", "euclidean"} if vector else ()
+        ),
+    )
+
+
+def require_vector_backend():
+    try:
+        from usearch import index  # noqa: PLC0415 - lazy native import
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"usearch", "numkong"}:
+            raise
+        msg = "SQLite vector indexes require the installed USearch dependency"
+        raise OperationFailure(msg, code=115) from exc
+    return index
+
+
 def build_sqlite_vector_backend(
     *,
     db_name: str,
@@ -62,13 +88,14 @@ def build_sqlite_vector_backend(
     documents: list[tuple[str, Document]],
     expired_storage_keys: frozenset[str] = frozenset(),
 ) -> SQLiteVectorBackendState:
+    backend = require_vector_backend()
     field_spec = _require_vector_field_spec(definition, path)
     num_dimensions = int(field_spec["numDimensions"])
     similarity = str(field_spec.get("similarity", "cosine"))
     connectivity = _optional_positive_int(field_spec.get("connectivity"))
     expansion_add = _optional_positive_int(field_spec.get("expansionAdd"))
     expansion_search = _optional_positive_int(field_spec.get("expansionSearch"))
-    index = Index(
+    index = backend.Index(
         ndim=num_dimensions,
         metric=_metric_kind(similarity),
         dtype=np.float32,
@@ -270,6 +297,8 @@ def _candidate_storage_keys_for_filter_node(
 
 
 def _metric_kind(similarity: str) -> MetricKind:
+    from usearch.index import MetricKind  # noqa: PLC0415 - lazy native import
+
     if similarity == "dotProduct":
         return MetricKind.IP
     if similarity == "euclidean":

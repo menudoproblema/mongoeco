@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from collections.abc import Callable, Iterable  # noqa: TC003 - mypy contract annotation
-from typing import assert_type
+from typing import Any, assert_type
 
 from mongoeco import AsyncMongoClient, MongoClient, ObjectId, ObjectIdLike
-from mongoeco.api import AsyncCollection, Collection  # noqa: TC001 - public method signature contract
+from mongoeco.api import (  # noqa: TC001 - public method signature contract
+    AsyncCollection,
+    AsyncDatabase,
+    Collection,
+    Database,
+)
+from mongoeco.backup import export_database, restore_database
 from mongoeco.compat import (
     MONGODB_DIALECT_90,
     PYMONGO_PROFILE_418,
@@ -159,8 +166,13 @@ async def validate_projection_comments_and_iterables(
     await async_collection.insert_many(({"name": "Tuple"},), comment=1)
     sync_collection.insert_many({"name": str(n)} for n in range(2))
     await async_collection.insert_many({"name": str(n)} for n in range(2))
-    sync_collection.find({}, ["name"])
-    async_collection.find({}, ["name"])
+    instant = datetime.now(UTC)
+    archive = export_database(sync_collection.database)
+    restore_database(sync_collection.database, archive)
+    sync_collection.aggregate([], read_at=instant)
+    async_collection.aggregate([], read_at=instant)
+    sync_collection.find({}, ["name"], read_at=instant)
+    async_collection.find({}, ["name"], read_at=instant)
     sync_collection.find_one({}, ("name",))
     await async_collection.find_one({}, ("name",))
     sync_collection.find_raw_batches({}, ["name"])
@@ -206,3 +218,11 @@ async def validate_change_stream_protocols(
         assert_type(await async_stream.try_next(), ChangeEventDocument | None)
         assert_type(async_stream.resume_token, dict[str, object] | None)
         await async_stream.close()
+
+async def database_cursor_contract(db: Database, async_db: AsyncDatabase) -> None:
+    sync_cursor = db.aggregate([{"$documents": []}], batchSize=0)
+    assert_type(sync_cursor.to_list(), list[dict[str, Any]])
+    sync_cursor.close()
+    cursor = await async_db.aggregate([{"$documents": []}], batchSize=1)
+    assert_type(await cursor.to_list(), list[dict[str, Any]])
+    await cursor.close()

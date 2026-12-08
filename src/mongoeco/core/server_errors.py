@@ -86,6 +86,52 @@ def server_error(message, *, code, scope=ErrorScope.ITEM, context=None, reason=N
     return error
 
 
+def storage_engine_name(engine):
+    name = type(engine).__name__
+    for backend in ("sqlite", "memory"):
+        if backend in name.lower():
+            return backend
+    return name
+
+
+def capability_error(  # noqa: PLR0913 - explicit diagnostic fields
+    message, operation, option, *, engine=None, dialect=None, code=115
+):
+    return server_error(
+        message,
+        code=code,
+        reason="capability_unsupported",
+        context={
+            "mongoecoUnsupportedCapability": {
+                "operation": operation,
+                "option": option,
+                "engine": storage_engine_name(engine) if engine is not None else None,
+                "dialect": dialect,
+            }
+        },
+    )
+
+
+def bind_capability_error(error, owner, dialect):
+    diagnostic = getattr(error, "_server_diagnostic", None)
+    if diagnostic is None or diagnostic.reason != "capability_unsupported":
+        return error
+    data = diagnostic.context["mongoecoUnsupportedCapability"]
+    if data["engine"] is not None:
+        return error
+    engine = getattr(owner, "_engine", None)
+    if engine is None:
+        return error
+    return capability_error(
+        diagnostic.message,
+        data["operation"],
+        data["option"],
+        engine=engine,
+        dialect=dialect or data["dialect"],
+        code=diagnostic.code,
+    )
+
+
 def transaction_index_error(db_name, coll_name):
     message = (
         f"Cannot create new indexes on existing collection {db_name}.{coll_name} "

@@ -7,6 +7,7 @@ import pytest
 from mongoeco import MongoClient
 from mongoeco.engines.memory import MemoryEngine
 from mongoeco.engines.sqlite import SQLiteEngine
+from mongoeco.errors import OperationFailure
 
 
 @pytest.mark.parametrize("engine_factory", [MemoryEngine, SQLiteEngine])
@@ -155,3 +156,18 @@ def test_direct_next_shares_position_exhaustion_and_rewind(engine_factory):
         finally:
             cursor.close()
         assert next(cursor, None) is None
+
+@pytest.mark.parametrize("engine_factory", [MemoryEngine, SQLiteEngine])
+def test_aggregate_get_more_after_abort_preserves_only_buffered_rows(engine_factory):
+    with MongoClient(engine_factory()) as client, client.start_session() as session:
+        items = client.test.records
+        items.insert_many([{"_id": 0}, {"_id": 1}])
+        session.start_transaction()
+        cursor = items.aggregate([{"$sort": {"_id": 1}}], session=session, batchSize=1)
+        session.abort_transaction()
+        assert cursor.to_list(1) == [{"_id": 0}]
+        with pytest.raises(OperationFailure) as caught:
+            cursor.to_list()
+        transaction_ended = 50740
+        assert caught.value.code == transaction_ended
+        cursor.close()

@@ -42,8 +42,8 @@ SAMPLES = (
     (
         "wildcardProjection",
         {"$**": 1},
-        {"private": 0},
         {"private": 2},
+        {"private": "include"},
         "wildcard_projection",
     ),
     ("defaultLanguage", {"text": "text"}, "english", "", "default_language"),
@@ -54,8 +54,8 @@ SAMPLES = (
     (
         "wildcard_projection",
         {"$**": 1},
-        {"private": 0},
         {"private": 2},
+        {"private": "include"},
         "wildcard_projection",
     ),
     ("default_language", {"text": "text"}, "english", "", "default_language"),
@@ -72,7 +72,7 @@ ALIASES = {
     "max_value": "max",
     "bucket_size": "bucketSize",
 }
-ACCEPTED_NOOP = {"background", "wildcardProjection", "wildcard_projection"}
+ACCEPTED_NOOP = {"background"}
 
 
 def _spec(
@@ -167,5 +167,5 @@ def test_accepted_noop_fields_are_not_installed_index_guarantees() -> None:
     assert response["ok"] == 1.0
     installed = collection.index_information()["wild_idx"]
     assert "background" not in installed
-    assert "wildcardProjection" not in installed
+    assert installed["wildcardProjection"] == {"private": 0}
     client.close()

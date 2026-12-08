@@ -4,7 +4,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Any
 
@@ -120,6 +120,13 @@ class ExpressionExecutionContext(Mapping[str, Any]):
         default=None, repr=False, compare=False
     )
 
+    maintenance_now: datetime | None = field(default=None, repr=False, kw_only=True)
+
+    @property
+    def ttl_now(self) -> datetime:
+        """Only the client clock authorizes collection-wide expiration."""
+        return (self.maintenance_now or self.now).replace(tzinfo=UTC)
+
     def __post_init__(self) -> None:
         source = self.bindings
         normalized = _freeze_bson(
@@ -174,6 +181,7 @@ class ExpressionExecutionContext(Mapping[str, Any]):
         return ExpressionExecutionContext(
             combined_bindings,
             now=self.now,
+            maintenance_now=self.maintenance_now,
             command_let=self.command_let,
             command_let_base=self.command_let_base,
         )

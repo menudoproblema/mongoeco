@@ -14,7 +14,7 @@ from mongoeco.types import IndexModel
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MATRIX = PROJECT_ROOT / "docs" / "cxp-index-model-conservation.csv"
-NOOP_FIELDS = {"background", "wildcard_projection"}
+NOOP_FIELDS = {"background"}
 EXPECTED_FIELD_COUNT = 17
 GIT_SHA_LENGTH = 40
 
@@ -66,7 +66,7 @@ def test_index_model_conservation_matrix_covers_every_field() -> None:
             assert "never an index option" in row["conditions_scope"]
         elif name == "wildcard_projection":
             assert row["status"] == (
-                "bounded accepted-noop verified for 7.0/8.0; rejected for 9.0"
+                "projected wildcard paths verified on local engines"
             )
         elif name in NOOP_FIELDS:
             assert row["status"] == "bounded accepted-noop verified"

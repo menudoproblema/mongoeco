@@ -73,6 +73,55 @@ del cierre, sin consultar recursos vivos desde el hilo de pytest.
 El formato es diagnóstico local y puede ampliarse; no es un reemplazo de los
 eventos de monitorización de PyMongo ni un protocolo de réplica.
 
+## Perder la respuesta de una escritura aplicada
+
+Con PyMongo sobre el proxy de Memory o SQLite, configura el failpoint desde
+una conexión y usa `retryWrites=False` para observar el primer intento. Este
+ejemplo aplica el incremento, cierra el socket antes de enviar la respuesta y
+comprueba la política de reintento de la aplicación.
+
+```python
+import pytest
+from pymongo.errors import AutoReconnect
+
+items = client.example.items
+items.insert_one({"_id": 1, "n": 0})
+client.admin.command({
+    "configureFailPoint": "failCommand", "mode": {"times": 1},
+    "data": {
+        "mongoecoPhase": "afterWrite", "failCommands": ["findAndModify"],
+        "namespace": "example.items", "closeConnection": True,
+    },
+})
+selector = {"_id": 1, "aplicadas": {"$ne": "request-1"}}
+update = {"$inc": {"n": 1}, "$addToSet": {"aplicadas": "request-1"}}
+with pytest.raises(AutoReconnect):
+    items.find_one_and_update(selector, update)
+assert items.find_one_and_update(selector, update) is None
+assert items.find_one({"_id": 1})["n"] == 1
+```
+
+`afterWrite` es una extensión local de `configureFailPoint`. Admite `insert`,
+`update`, `delete` y `findAndModify` por wire o mediante `Database.command`.
+En un comando directo la pérdida de respuesta produce `ConnectionFailure`.
+El contador del failpoint avanza al completar un comando confirmado sin
+errores. Las escrituras con `w: 0` y las operaciones dentro de una transacción
+dejan el contador disponible para el siguiente comando elegible. El filtro
+`namespace` admite el nombre completo de la colección.
+
+Con `writeConcernError` en lugar de `closeConnection`, el cliente recibe la
+respuesta de la escritura con los contadores originales y ese error añadido.
+La fase predeterminada sigue siendo `beforeCommand`. Un reintento de aplicación
+que repita un `$inc` sin condición puede incrementar dos veces. Las garantías
+de deduplicación del protocolo de escrituras reintentables y las de replicación
+se comprueban con MongoDB físico.
+
+Con un pool compartido, PyMongo puede pausar el pool al detectar el cierre.
+Otra operación concurrente puede recibir `AutoReconnect` antes de llegar al
+servidor. Para comprobar cuántas respuestas descartó el failpoint, cuenta
+los eventos `connection_closed` con `reason="failpoint_after_write"` en los
+diagnósticos del proxy.
+
 ## Provocar un timeout controlado
 
 Mongoeco ya admite el failpoint local `failCommand`. Esta receta comprueba el

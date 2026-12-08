@@ -65,6 +65,7 @@ def test_public_api_manifest_captures_contract_surfaces() -> None:
     assert set(manifest["modules"]) == {
         "mongoeco",
         "mongoeco.api",
+        "mongoeco.backup",
         "mongoeco.compat",
         "mongoeco.cxp.exchange",
         "mongoeco.engines",

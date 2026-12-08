@@ -234,7 +234,7 @@ class AsyncDatabaseCommandServiceTests(unittest.TestCase):
         )
         self.assertEqual(
             help_document["acceptedNoopIndexSpecFields"],
-            ["background", "wildcardProjection", "wildcard_projection"],
+            ["background"],
         )
         self.assertEqual(
             help_document["indexSpecAliases"],
@@ -286,7 +286,7 @@ class AsyncDatabaseCommandServiceTests(unittest.TestCase):
         )
         installed = client["db"]["items"].index_information()["wild_idx"]
         self.assertNotIn("background", installed)
-        self.assertNotIn("wildcardProjection", installed)
+        self.assertEqual(installed["wildcardProjection"], {"private": 0})
 
     def test_advertised_database_commands_have_owner_contracts(self):
         surface = WireSurface()

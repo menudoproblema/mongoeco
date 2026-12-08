@@ -1102,9 +1102,9 @@ class ArchitectureTypeMetadataTests(unittest.TestCase):
             [("$**", 1)],
             wildcardProjection={"private": False},
         )
-        self.assertEqual(
-            bool_wildcard_model.document["wildcardProjection"],
-            {"private": 0},
+        self.assertIs(
+            bool_wildcard_model.document["wildcardProjection"]["private"],
+            False,  # noqa: FBT003 - assert exact BSON boolean
         )
         self.assertEqual(
             bounded_definition.to_model_document()["min"],
@@ -1154,7 +1154,7 @@ class ArchitectureTypeMetadataTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             IndexModel([("$**", 1)], wildcardProjection={"": 0})
         with self.assertRaises(TypeError):
-            IndexModel([("$**", 1)], wildcardProjection={"tenant": 2})
+            IndexModel([("$**", 1)], wildcardProjection={"tenant": "2"})
         with self.assertRaises(ValueError):
             IndexDefinition(
                 [("tenant", 1)],

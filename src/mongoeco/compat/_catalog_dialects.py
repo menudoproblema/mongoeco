@@ -135,7 +135,7 @@ MONGODB_DIALECT_CATALOG = MappingProxyType(
                     "limits_trim_chars": True,
                     "rejects_cluster_time_expression": True,
                     "list_indexes_includes_simple_collation": True,
-                    "rejects_unimplemented_wildcard_projection": True,
+                    "rejects_unimplemented_wildcard_projection": False,
                     "merge_insert_preserves_incoming_field_order": True,
                 }
             ),
