@@ -111,9 +111,11 @@ def test_sqlite_unique_build_holds_the_writer_snapshot(tmp_path, monkeypatch):
         MongoClient(writer_engine) as writer,
     ):
         existing = builder.build.rows
-        existing.insert_one({"_id": 0, "v": 1})
         other = writer.build.rows
-        other.find_one({})
+        # Prime the competing writer's outbox before synchronizing its data write.
+        # A plain read intentionally leaves the writer unregistered.
+        other.insert_one({"_id": 0, "v": 1})
+        assert existing.find_one(0) == {"_id": 0, "v": 1}
         checking, writing = Event(), Event()
         original = virtual_indexes.UniqueIndexBuild.add_document
         begin_write = writer_engine._begin_write
