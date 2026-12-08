@@ -10,25 +10,33 @@ import pytest
 
 
 GUARD = """
+import asyncio
 import json
-import socket
 import threading
 from urllib.parse import urlsplit
 import pytest
 
 endpoints = []
 @pytest.fixture
-def mongoeco_uri(mongoeco_uri):
+def mongoeco_uri(mongoeco_uri, cleanup_guard):
+    address = urlsplit(mongoeco_uri)
+    bound = [sock.getsockname()[:2] for sock in cleanup_guard]
+    assert (address.hostname, address.port) in bound
     endpoints.append(mongoeco_uri)
     return mongoeco_uri
 
 @pytest.fixture(autouse=True)
-def cleanup_guard(tmp_path):
-    yield
-    for uri in endpoints:
-        address = urlsplit(uri)
-        with socket.socket() as sock:
-            assert sock.connect_ex((address.hostname, address.port)) != 0
+def cleanup_guard(tmp_path, monkeypatch):
+    listeners = []
+    start_server = asyncio.start_server
+    async def record_server(*args, **kwargs):
+        server = await start_server(*args, **kwargs)
+        listeners.extend(server.sockets)
+        return server
+    monkeypatch.setattr(asyncio, 'start_server', record_server)
+    yield listeners
+    # Another xdist worker may already own the same ephemeral port.
+    assert all(sock.fileno() == -1 for sock in listeners)
     assert not any(t.name == 'mongoeco-pytest-server' for t in threading.enumerate())
     assert not list(tmp_path.glob('mongoeco-*'))
     with open('cleanup.json', 'w') as f:
@@ -139,6 +147,35 @@ def test_native_clients_isolation_and_both_only_parametrizes_consumers(
     result.assert_outcomes(passed=5 if adapter == "pytest_plugin" else 9)
     receipt = json.loads((pytester.path / "cleanup.json").read_text())
     assert receipt["endpoints"] == (4 if adapter == "pytest_plugin" else 8)
+
+
+def test_cleanup_allows_a_new_listener_on_a_released_port(pytester, monkeypatch):
+    args = prepare(
+        pytester,
+        monkeypatch,
+        body="""
+import socket
+from urllib.parse import urlsplit
+import pytest
+
+@pytest.fixture(scope='module')
+def next_listener():
+    with socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        yield sock, []
+
+def test_release_endpoint(mongoeco_uri, next_listener):
+    _, released = next_listener
+    address = urlsplit(mongoeco_uri)
+    released.append((address.hostname, address.port))
+
+def test_reuse_endpoint(next_listener):
+    sock, released = next_listener
+    sock.bind(released[0])
+    sock.listen()
+""",
+    )
+    run_session(pytester, *args, "--mongoeco-backend=memory").assert_outcomes(passed=2)
 
 
 @pytest.mark.parametrize("workers", [2, 4])
