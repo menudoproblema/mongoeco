@@ -48,9 +48,8 @@ MongoDB real. [Configuración y ejemplos](wire-diagnostics.md#perder-la-respuest
 
 ## Evidencia del candidato
 
-La validación de CI registrada aquí es anterior al prefiltrado de `$in` con
-orden o igualdad adicional en SQLite. El SHA que incluya esa mejora requiere
-su propia validación antes de etiquetar.
+El candidato inicial se validó antes de incorporar el prefiltrado de `$in` con
+orden o igualdad adicional en SQLite.
 
 La CI de `main` pasó en `c3ce9588055004bffa882a066c0f05cabe13dab3`. Verificó
 el wheel en Python 3.13, 3.14 y 3.15, la matriz de doce combinaciones del kit
@@ -58,6 +57,23 @@ pytest y 51.141 de 51.646 líneas en Python 3.14 (99,02219 %). Los diferenciales
 con PyMongo 4.20.2 pasaron contra MongoDB 7.0.43, 8.0.32 y 9.0.2 en standalone
 y replica set. [CI del candidato](https://github.com/menudoproblema/mongoeco/actions/runs/48127100364)
 
-La publicación tiene su propio registro. Al cerrar la entrega se añadirán aquí
-el SHA etiquetado, la ejecución del tag, los enlaces a PyPI y GitHub Release y
-los SHA-256 del wheel y del sdist descargados de PyPI.
+## Evidencia de publicación
+
+MongoEco 6.1.0 se publicó en PyPI y GitHub con el tag `v6.1.0` sobre el commit
+`e6c8210b28a2e04048f466d98cb898a401738b3d`.
+[PyPI](https://pypi.org/project/mongoeco/6.1.0/) · [GitHub Release](https://github.com/menudoproblema/mongoeco/releases/tag/v6.1.0)
+
+La CI de `main` y la del tag pasaron sobre el commit publicado. Ambas ejecutaron
+las suites de Python 3.13, 3.14 y 3.15 y los diferenciales con PyMongo 4.20.2
+contra MongoDB 7.0.43, 8.0.32 y 9.0.2 en standalone y replica set.
+[CI de main](https://github.com/menudoproblema/mongoeco/actions/runs/48151559100) · [CI de v6.1.0](https://github.com/menudoproblema/mongoeco/actions/runs/48164115950)
+
+Tras la aprobación del entorno `pypi`, el trabajo de publicación verificó los
+hashes y publicó ambos archivos. Los SHA-256 calculados al descargarlos de PyPI
+coinciden con el manifiesto de la CI del tag.
+[Trabajo de publicación](https://github.com/menudoproblema/mongoeco/actions/runs/48164115950/job/147850529054) · [Archivos en PyPI](https://pypi.org/project/mongoeco/6.1.0/#files)
+
+| Archivo | SHA-256 |
+| --- | --- |
+| `mongoeco-6.1.0-py3-none-any.whl` | `dc6b75005f38143c1d13303db0a6171486161b486319100eb53fc5bba3b78556` |
+| `mongoeco-6.1.0.tar.gz` | `d39d1c952cc5a0097c67f6f3ae8a515d1db5de7fffd40c1689e47f94e9e458ef` |
