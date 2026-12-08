@@ -8,6 +8,12 @@ usa Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- Release tags promote the wheel and sdist tested by a successful CI push to
+  `main` at the same commit. Package versions and SHA-256 hashes are verified
+  before the PyPI approval.
+
 ## [6.1.0] - 2026-12-08
 
 [Release notes and upgrade from 6.0](docs/release-6.1.0.md)

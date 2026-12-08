@@ -25,8 +25,10 @@ covers reproducible wheel/sdist builds, typing, compatibility snapshots, clean
 installs, the pytest matrix and anonymous consumer evidence. A source-only
 pytest run is useful feedback and does not replace those artifact gates.
 
-Tagged releases are published by [GitHub Actions](../.github/workflows/ci.yml)
-through the `pypi` environment. The optional GitLab job `contract:pypi-release`
+For a release tag, [GitHub Actions](../.github/workflows/ci.yml) retrieves the
+wheel and sdist from a successful push to `main` at the tagged commit. It checks
+the versions and SHA-256 hashes before requesting approval from the `pypi`
+environment. The optional GitLab job `contract:pypi-release`
 probes the published version selected by `MONGOECO_PYPI_CONTRACT_VERSION`,
 whose default is 3.3.0. Set that variable to the release you intend to verify
 if using this job after publication. [GitLab configuration](../.gitlab-ci.yml)

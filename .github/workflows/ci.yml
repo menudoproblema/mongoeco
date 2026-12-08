@@ -32,6 +32,7 @@ jobs:
 
   pymongo-profiles:
     name: Isolated PyMongo API profiles
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -131,6 +132,7 @@ jobs:
 
   build:
     name: Build and reproduce release artifacts
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -395,58 +397,76 @@ jobs:
 
   release-differential:
     name: Required MongoDB release differential
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs:
       - build
     uses: ./.github/workflows/mongodb-differential.yml
     with:
       distribution_artifact: release-distributions
 
+  prepare-release:
+    name: Verify tested main distributions for the tag
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Fetch distributions and manifest from green main CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml \
+            --branch main --event push --commit "$sha" --status success \
+            --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [[ -z "$run_id" ]]; then
+            echo "::error::No successful ci.yml push on main for $sha"
+            exit 1
+          fi
+          echo "Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id ($sha)" >> "$GITHUB_STEP_SUMMARY"
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name release-distributions --dir dist
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name release-distribution-manifest --dir artifact-manifest
+
+      - name: Verify the tag, package versions and exact SHA-256 manifest
+        run: |
+          python3 scripts/verify_release_distributions.py "$GITHUB_REF_NAME"
+          cat artifact-manifest/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Preserve the verified pair for approval
+        id: bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verified-release-${{ github.run_attempt }}
+          path: |
+            dist/
+            artifact-manifest/SHA256SUMS
+          if-no-files-found: error
+
   publish:
     name: Publish tagged release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs:
-      - build
-      - pymongo-profiles
-      - minimal-imports
-      - test
-      - pytest-kit
-      - release-differential
+    needs: prepare-release
     runs-on: ubuntu-latest
     environment:
       name: pypi
       url: https://pypi.org/project/mongoeco/
     permissions:
-      contents: read
       id-token: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-
-      - name: Set up Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: "3.14"
-
-      - name: Verify tag matches package version
-        run: |
-          VERSION="$(python -c 'import runpy; print(runpy.run_path("src/mongoeco/_version.py")["__version__"])')"
-          test "$GITHUB_REF_NAME" = "v$VERSION"
-
-      - name: Download tested distributions
+      - name: Download the verified bundle by immutable ID
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: release-distributions
-          path: dist
+          artifact-ids: ${{ needs.prepare-release.outputs.artifact-id }}
+          merge-multiple: true
 
-      - name: Download tested distribution manifest
-        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
-        with:
-          name: release-distribution-manifest
-          path: artifact-manifest
-
-      - name: Verify tested distribution hashes before publishing
-        run: sha256sum -c artifact-manifest/SHA256SUMS
+      - name: Verify distribution hashes before publishing
+        run: sha256sum --strict -c artifact-manifest/SHA256SUMS
 
       - name: Publish distributions to PyPI
         uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1

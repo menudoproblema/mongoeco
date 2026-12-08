@@ -66,10 +66,20 @@ Esta lista prepara una release sin obligar a publicar nada.
   conservan la evidencia histórica del protocolo anterior y no se regeneran.
   Comparar JSON/Markdown actuales con `tests/snapshots/compat-current/` y
   ejecutar sus deltas estructurados contra las expectativas históricas.
-- en CI, comparar dos builds y promover solo una pareja verificada como
-  artifact inmutable para la suite completa, los smokes y Trusted Publishing;
-  verificar SHA-256 e import desde `site-packages` y no reconstruir en
-  `publish`.
+- esperar a que el workflow `ci.yml` del push a `main` termine en verde para
+  el SHA que se va a etiquetar. Esa ejecución compara dos builds, valida el
+  wheel instalado, prueba el sdist y ejecuta el diferencial con MongoDB real.
+  Conserva `release-distributions` y `release-distribution-manifest` siete días.
+- crear el tag sobre ese mismo commit. La CI del tag recupera ambas descargas
+  de la misma ejecución de `main`, comprueba la versión de la etiqueta, del
+  código y de ambos paquetes, y verifica sus SHA-256. El resumen del trabajo
+  enlaza la ejecución de origen y muestra los hashes para la revisión.
+- aprobar el entorno `pypi` cuando termine esa verificación. El trabajo de
+  publicación descarga por ID la copia inmutable verificada y vuelve a comprobar
+  los hashes. Si el tag llega antes de que termine la CI de `main`, reintentar el
+  trabajo fallido del tag cuando esa CI esté verde. Si los artefactos de origen
+  han caducado, volver a ejecutar todos los trabajos de la CI de `main` del
+  mismo SHA antes del reintento.
 - antes de crear una etiqueta, comprobar en PyPI que el Trusted Publisher del
   proyecto coincide exactamente con owner, repositorio, workflow y environment
   declarados por el [job de publicación](../.github/workflows/ci.yml). Para este proyecto
@@ -240,6 +250,6 @@ cardinalidad acredita el camino particionado y la entrega de la primera fila.
   - o seguir acumulando producto sin release.
 
 Tras publicar, comprueba los SHA-256 del wheel y del sdist descargados de PyPI
-contra el manifiesto generado por la CI del tag. Registra el commit etiquetado,
-la ejecución, los hashes y los enlaces a PyPI y GitHub Release en la nota de
-la versión. [Ejemplo de 6.0.0](release-6.0.0.md#evidencia-de-publicación)
+contra el manifiesto de la ejecución de `main` utilizada por el tag. Registra el
+commit, ambas ejecuciones, los hashes y los enlaces a PyPI y GitHub Release
+en la nota de la versión. [Ejemplo de 6.0.0](release-6.0.0.md#evidencia-de-publicación)
